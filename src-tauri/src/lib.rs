@@ -34,6 +34,7 @@ mod sessions;
 mod settings;
 #[cfg(all(windows, debug_assertions))]
 mod smoke;
+mod sound;
 mod theme;
 mod tray;
 mod ui_health;
@@ -242,6 +243,7 @@ pub fn run() {
             commands::set_settings,
             commands::open_settings,
             commands::pick_download_dir,
+            commands::pick_notification_sound,
             commands::choose_app_icon,
             commands::set_account_photo,
             commands::remove_account_photo,

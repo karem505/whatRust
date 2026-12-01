@@ -18,6 +18,12 @@ pub struct Settings {
     /// Play WhatsApp's own message alert tones and give the native toasts a
     /// sound. Off silences both; calls still ring. On by default.
     pub notification_sound: bool,
+    /// Windows: a sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
+    /// own toast sound. `None` keeps Windows' sound. Toasts of an unpackaged
+    /// app cannot point at a file, so the toast goes silent and whatRust plays
+    /// the file itself (see `sound`). A file that has gone away falls back to
+    /// Windows' sound.
+    pub notification_sound_file: Option<String>,
     pub notify_when_focused: bool,
     pub notify_active_chat: bool,
     pub respect_muted: bool,
@@ -114,6 +120,7 @@ impl Default for Settings {
             blur_hotkey: "CmdOrCtrl+Shift+B".to_string(),
             notifications: true,
             notification_sound: true,
+            notification_sound_file: None,
             notify_when_focused: true,
             notify_active_chat: true,
             respect_muted: true,
@@ -296,6 +303,9 @@ impl Settings {
         self.zoom = sanitize_zoom(self.zoom);
         self.language = crate::i18n::sanitize_code(&self.language);
         self.download_dir = self.download_dir.filter(|d| !d.trim().is_empty());
+        self.notification_sound_file = self
+            .notification_sound_file
+            .filter(|f| !f.trim().is_empty());
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);

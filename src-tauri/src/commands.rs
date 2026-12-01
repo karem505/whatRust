@@ -247,6 +247,13 @@ pub fn set_settings(
             crate::downloads::validate_dir(std::path::Path::new(dir))?;
         }
     }
+    if settings.notification_sound_file != stored.notification_sound_file {
+        if let Some(file) = &settings.notification_sound_file {
+            if !crate::sound::usable(std::path::Path::new(file)) {
+                return Err(tr("Esse arquivo de som não pode ser usado.").into());
+            }
+        }
+    }
     // The icon is only switched through choose_app_icon / reset_app_icon.
     settings.custom_icon = stored.custom_icon;
     crate::proxy::validate(&mut settings)?;
@@ -330,6 +337,7 @@ fn merge_backup(
     // Machine-specific: keep this computer's icon and download folder.
     settings.custom_icon = stored.custom_icon;
     settings.download_dir = stored.download_dir.clone();
+    settings.notification_sound_file = stored.notification_sound_file.clone();
     let mut list = backup.accounts;
     list.sort_by_key(|a| a.order);
     let mut order: Vec<String> = Vec::new();
@@ -509,6 +517,44 @@ pub async fn pick_download_dir(
     let path = picked.into_path().map_err(|e| e.to_string())?;
     crate::downloads::validate_dir(&path)?;
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Ask for a notification sound file (Windows). Returns the chosen path, or
+/// `None` if cancelled, and plays it once so the choice can be heard. The UI
+/// saves it with the other settings.
+#[tauri::command]
+pub async fn pick_notification_sound(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+) -> Result<Option<String>, String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    use tauri_plugin_dialog::DialogExt;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(tr("Som do aviso"))
+        .add_filter(tr("Áudio"), crate::sound::EXTENSIONS);
+    let stored = crate::settings::load(&app).notification_sound_file;
+    if let Some(dir) = stored
+        .as_deref()
+        .and_then(|f| std::path::Path::new(f).parent())
+        .filter(|d| d.is_dir())
+    {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(picked) = dialog.set_parent(&window.window()).blocking_pick_file() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    if !crate::sound::usable(&path) {
+        return Err(tr("Esse arquivo de som não pode ser usado.").into());
+    }
+    let path = path.to_string_lossy().into_owned();
+    crate::sound::play(&path);
+    Ok(Some(path))
 }
 
 /// Pick a PNG, validate it, keep a copy and use it as the app icon.

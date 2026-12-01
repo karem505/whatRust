@@ -60,6 +60,37 @@ function showDownloadDir() {
   document.getElementById("reset_download_dir").disabled = !downloadDir;
 }
 
+// The chosen notification sound file (null = Windows' own sound). Windows only.
+let notificationSoundFile = null;
+
+function showNotificationSound() {
+  const sub = document.getElementById("notification_sound_file_subtitle");
+  // The file's name: the whole path is in the tooltip.
+  sub.textContent = notificationSoundFile ? notificationSoundFile.split(/[\\/]/).pop() : "Som padrão do Windows";
+  sub.title = notificationSoundFile || "";
+  document.getElementById("reset_notification_sound").disabled = !notificationSoundFile;
+}
+
+async function chooseNotificationSound() {
+  try {
+    const file = await invoke("pick_notification_sound");
+    if (!file) return;
+    const previous = notificationSoundFile;
+    notificationSoundFile = file;
+    showNotificationSound();
+    if (!(await save())) {
+      notificationSoundFile = previous;
+      showNotificationSound();
+    }
+  } catch (e) { flash(String(e)); }
+}
+
+async function resetNotificationSound() {
+  notificationSoundFile = null;
+  showNotificationSound();
+  await save();
+}
+
 function showIcon(custom) {
   document.getElementById("icon_subtitle").textContent = custom ? "Personalizado" : "Padrão";
   document.getElementById("reset_icon").disabled = !custom;
@@ -191,6 +222,9 @@ async function load() {
   syncMenuBarIconRow();
   downloadDir = s.download_dir || null;
   showDownloadDir();
+  document.getElementById("notification_sound_file_row").hidden = s.platform !== "windows";
+  notificationSoundFile = s.notification_sound_file || null;
+  showNotificationSound();
   showIcon(!!s.custom_icon);
   loadProxy(s);
 }
@@ -250,6 +284,7 @@ async function save() {
   s.rendering = document.getElementById("rendering").value || "auto";
   s.language = document.getElementById("language").value;
   s.download_dir = downloadDir;
+  s.notification_sound_file = notificationSoundFile;
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
   s.quiet_start = document.getElementById("quiet_start").value || "22:00";
   s.quiet_end = document.getElementById("quiet_end").value || "08:00";
@@ -482,6 +517,8 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("record_blur_hotkey").addEventListener("click", () => toggleRecording("blur_hotkey", "record_blur_hotkey"));
   document.getElementById("choose_download_dir").addEventListener("click", chooseDownloadDir);
   document.getElementById("reset_download_dir").addEventListener("click", resetDownloadDir);
+  document.getElementById("choose_notification_sound").addEventListener("click", chooseNotificationSound);
+  document.getElementById("reset_notification_sound").addEventListener("click", resetNotificationSound);
   document.getElementById("choose_icon").addEventListener("click", chooseIcon);
   document.getElementById("reset_icon").addEventListener("click", resetIcon);
   // Zoom saves on change rather than on Save: picking a size you cannot see the
