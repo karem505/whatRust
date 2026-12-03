@@ -133,6 +133,193 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Menu entries exposed in the macOS application menu (`whatRust`) mapped to
+/// existing translation keys and shortcuts.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_app_menu_specs() -> [(&'static str, &'static str, Option<&'static str>); 4] {
+    [
+        (
+            "macos.settings",
+            "Configurações do whatRust",
+            Some("CmdOrCtrl+,"),
+        ),
+        ("macos.accounts", "Contas", Some("CmdOrCtrl+Shift+A")),
+        ("macos.reload", "Recarregar conta", Some("CmdOrCtrl+R")),
+        ("macos.lock", "Bloquear", None),
+    ]
+}
+
+#[cfg(target_os = "macos")]
+mod macos_menu {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::menu::{
+        AboutMetadata, Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
+    };
+    use tauri::{AppHandle, Manager, Wry};
+
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+
+    fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+        let pkg = app.package_info();
+        let cfg = app.config();
+        let about = AboutMetadata {
+            name: Some(pkg.name.clone()),
+            version: Some(pkg.version.to_string()),
+            copyright: cfg.bundle.copyright.clone(),
+            authors: cfg.bundle.publisher.clone().map(|p| vec![p]),
+            ..Default::default()
+        };
+
+        let specs = super::macos_app_menu_specs();
+        let mut custom_items = Vec::with_capacity(specs.len());
+        for (id, key, accel) in specs {
+            let mut b = MenuItemBuilder::with_id(id, crate::i18n::tr(key));
+            if let Some(a) = accel {
+                b = b.accelerator(a);
+            }
+            custom_items.push(b.build(app)?);
+        }
+
+        let app_menu = Submenu::with_items(
+            app,
+            pkg.name.clone(),
+            true,
+            &[
+                &PredefinedMenuItem::about(app, None, Some(about))?,
+                &PredefinedMenuItem::separator(app)?,
+                &custom_items[0],
+                &custom_items[1],
+                &custom_items[2],
+                &custom_items[3],
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::services(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::hide(app, None)?,
+                &PredefinedMenuItem::hide_others(app, None)?,
+                &PredefinedMenuItem::show_all(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::quit(app, None)?,
+            ],
+        )?;
+
+        let edit_menu = Submenu::with_items(
+            app,
+            "Edit",
+            true,
+            &[
+                &PredefinedMenuItem::undo(app, None)?,
+                &PredefinedMenuItem::redo(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::cut(app, None)?,
+                &PredefinedMenuItem::copy(app, None)?,
+                &PredefinedMenuItem::paste(app, None)?,
+                &PredefinedMenuItem::select_all(app, None)?,
+            ],
+        )?;
+
+        let view_menu = Submenu::with_items(
+            app,
+            "View",
+            true,
+            &[&PredefinedMenuItem::fullscreen(app, None)?],
+        )?;
+
+        let window_menu = Submenu::with_id_and_items(
+            app,
+            WINDOW_SUBMENU_ID,
+            "Window",
+            true,
+            &[
+                &PredefinedMenuItem::minimize(app, None)?,
+                &PredefinedMenuItem::maximize(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::close_window(app, None)?,
+            ],
+        )?;
+
+        Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])
+    }
+
+    pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+        let menu = build_menu(app)?;
+        app.set_menu(menu)?;
+        if !REGISTERED.swap(true, Ordering::SeqCst) {
+            app.on_menu_event(|app, event| {
+                let id = event.id().as_ref().to_string();
+                match id.as_str() {
+                    "macos.settings" | "macos.accounts" => {
+                        if !crate::lock::is_unlocked(app) {
+                            crate::lock::show_lock_window(app);
+                            return;
+                        }
+                        crate::window::open_settings_window(app);
+                    }
+                    "macos.reload" => {
+                        if !crate::lock::is_unlocked(app) {
+                            crate::lock::show_lock_window(app);
+                            return;
+                        }
+                        if let Some(label) = app
+                            .try_state::<crate::accounts::ActiveAccount>()
+                            .and_then(|s| s.lock().ok().map(|g| g.clone()))
+                        {
+                            if crate::sessions::enabled() {
+                                if let Some(v) = app.get_webview(&label) {
+                                    let _ = v.reload();
+                                }
+                            } else if let Some(w) = app.get_webview_window(&label) {
+                                let _ = w.eval("window.location.reload()");
+                            }
+                        }
+                    }
+                    "macos.lock" if crate::applock::load(app).is_active() => {
+                        crate::lock::lock_now(app);
+                    }
+                    _ => {}
+                }
+            });
+        }
+        Ok(())
+    }
+
+    pub fn refresh(app: &AppHandle) -> tauri::Result<()> {
+        let menu = build_menu(app)?;
+        app.set_menu(menu)?;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn setup_app_menu(app: &AppHandle) -> tauri::Result<()> {
+    macos_menu::setup(app)
+}
+
+#[cfg(target_os = "macos")]
+pub fn refresh_app_menu(app: &AppHandle) -> tauri::Result<()> {
+    macos_menu::refresh(app)
+}
+
+#[cfg(test)]
+mod macos_menu_tests {
+    use super::*;
+
+    #[test]
+    fn macos_app_menu_includes_settings_and_translated_labels() {
+        let specs = macos_app_menu_specs();
+        assert_eq!(
+            specs[0],
+            (
+                "macos.settings",
+                "Configurações do whatRust",
+                Some("CmdOrCtrl+,")
+            )
+        );
+        for (_, key, _) in specs {
+            assert!(!crate::i18n::tr(key).is_empty());
+        }
+    }
+}
+
 /// Rebuild the tray menu from the current accounts list: one `acct:<id>` item per
 /// account showing `name (n)`, then the static `Accounts… / Settings / Reload / [Update to X] / [Lock now] / Quit`.
 pub fn rebuild_menu(app: &AppHandle) {
