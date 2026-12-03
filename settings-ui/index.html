@@ -38,6 +38,14 @@
       </section>
       <section class="group" id="sec-notificacoes"><h2 class="group-title">Notificações</h2><div class="boxed-list">
 <label class="row"><span class="row-text"><span class="row-title">Receber notificações</span><span class="row-subtitle">Ativa os avisos de mensagens do whatRust.</span></span><input type="checkbox" class="switch" id="notifications"></label><label class="row"><span class="row-text"><span class="row-title">Som de notificação</span><span class="row-subtitle">Silencia os avisos sonoros de mensagens do WhatsApp. O toque de chamadas continua.</span></span><input type="checkbox" class="switch" id="notification_sound"></label>
+<div class="row" id="notification_sound_file_row" hidden>
+  <span class="row-text"><span class="row-title">Som do aviso</span>
+    <span class="row-subtitle" id="notification_sound_file_subtitle">Som padrão do Windows</span></span>
+  <div class="hotkey-row">
+    <button type="button" id="choose_notification_sound" class="secondary">Escolher som…</button>
+    <button type="button" id="reset_notification_sound" class="secondary">Restaurar padrão</button>
+  </div>
+</div>
 <label class="row">
   <span class="row-text">
     <span class="row-title">Silenciar som interno do WhatsApp Web</span>
