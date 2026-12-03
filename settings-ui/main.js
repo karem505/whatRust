@@ -274,6 +274,7 @@ async function save() {
       note.textContent = "Alterações salvas ✓";
       setTimeout(() => (note.textContent = ""), 1500);
     }
+    window.dispatchEvent(new Event("whatrust:settings-saved"));
     return true;
   } catch (e) {
     note.textContent = String(e);

@@ -57,6 +57,7 @@ node src-tauri/resources/bridge.test.mjs
 node settings-ui/comboToAccelerator.test.mjs
 node settings-ui/dialog.test.mjs
 node settings-ui/i18n.test.mjs
+node settings-ui/panel.test.mjs
 node src-tauri/resources/notifications.test.mjs
 node --test src-tauri/resources/privacy.test.mjs
 node --test src-tauri/resources/upsell.test.mjs
