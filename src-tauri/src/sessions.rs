@@ -182,6 +182,7 @@ pub fn initialize(app: &AppHandle, hidden: bool) -> tauri::Result<Window> {
         tauri::LogicalSize::new(1100., 800.),
     )?;
     prepare_view(&shell_view);
+    set_view_visible(app, &shell_view, false);
     #[cfg(target_os = "linux")]
     pin_shell_height(&shell_view);
     #[cfg(not(target_os = "linux"))]
@@ -550,6 +551,10 @@ pub fn refresh_titles(app: &AppHandle) {
     }
 }
 
+fn should_show_shell(visible: bool, panel_open: bool, has_active: bool, top_offset: u32) -> bool {
+    visible && !panel_open && (!has_active || top_offset > 0)
+}
+
 pub fn layout(app: &AppHandle, parent: &str) {
     let handle = app.clone();
     let parent = parent.to_string();
@@ -567,28 +572,13 @@ fn layout_on_main(app: &AppHandle, parent: &str) {
     let visible = w.is_visible().unwrap_or(false) && !minimized && crate::lock::is_unlocked(app);
     let active = selected(app, parent);
     let panel_open = crate::lock::guard(&state(app).panel_parent).as_deref() == Some(parent);
-    for (label, view) in app.webviews() {
-        if view.window().label() != parent {
-            continue;
-        }
-        if !visible {
-            set_view_visible(app, &view, false);
-        } else if label.starts_with("wa-") {
-            if !panel_open && active.as_deref() == Some(label.as_str()) {
-                set_view_visible(app, &view, true);
-            } else {
-                set_view_visible(app, &view, false);
-            }
-        } else if label == "settings" {
-            if panel_open {
-                set_view_visible(app, &view, true);
-            } else {
-                set_view_visible(app, &view, false);
-            }
-        }
-    }
     // Keep the last usable viewport while minimized; don't turn it into 1x1.
     if minimized {
+        for (_, view) in app.webviews() {
+            if view.window().label() == parent {
+                set_view_visible(app, &view, false);
+            }
+        }
         return;
     }
     let Ok(size) = w.inner_size() else { return };
@@ -598,13 +588,36 @@ fn layout_on_main(app: &AppHandle, parent: &str) {
     } else {
         0.
     };
-    for (label, v) in app.webviews() {
-        if v.window().label() != parent {
-            continue;
+    let offset = (top * scale).round() as u32;
+    let view_should_show = |label: &str| -> bool {
+        if !visible {
+            return false;
         }
+        if label.starts_with("wa-") {
+            !panel_open && active.as_deref() == Some(label)
+        } else if label == "settings" {
+            panel_open
+        } else if label.starts_with("shell-") {
+            should_show_shell(visible, panel_open, active.is_some(), offset)
+        } else {
+            false
+        }
+    };
+    let children: Vec<_> = app
+        .webviews()
+        .into_iter()
+        .filter(|(_, v)| v.window().label() == parent)
+        .collect();
+    // Hide inactive views before resizing, then show active ones after bounds land
+    // so a newly opened or resized child never flashes at stale geometry.
+    for (label, v) in &children {
+        if !view_should_show(label) {
+            set_view_visible(app, v, false);
+        }
+    }
+    for (label, v) in &children {
         // Use the current physical client size: no DPI rounding gap, and never
         // mutate the native menu from a resize callback (SetMenu emits WM_SIZE).
-        let offset = (top * scale).round() as u32;
         let is_account = label.starts_with("wa-");
         let y = if is_account { offset } else { 0 };
         let shell = label.starts_with("shell-");
@@ -628,7 +641,7 @@ fn layout_on_main(app: &AppHandle, parent: &str) {
             })
             .is_err()
             {
-                crate::lock::guard(&state(app).applied_bounds).remove(&label);
+                crate::lock::guard(&state(app).applied_bounds).remove(label);
             }
         }
         if shell {
@@ -636,11 +649,11 @@ fn layout_on_main(app: &AppHandle, parent: &str) {
             if let Ok(json) = serde_json::to_string(&theme) {
                 let _=v.eval(format!("if(document.documentElement&&document.documentElement.dataset.theme!=={json})document.documentElement.dataset.theme={json}"));
             }
-            if visible && !panel_open && (active.is_none() || offset > 0) {
-                set_view_visible(app, &v, true);
-            } else {
-                set_view_visible(app, &v, false);
-            }
+        }
+    }
+    for (label, v) in &children {
+        if view_should_show(label) {
+            set_view_visible(app, v, true);
         }
     }
 }
@@ -969,6 +982,13 @@ pub fn open_panel(app: &AppHandle, parent: Option<&str>) -> tauri::Result<()> {
     let theme = page_theme(app, selected(app, owner.label()).as_deref());
     let encoded_theme = serde_json::to_string(&theme).expect("theme string");
     let theme_script = format!("document.documentElement.dataset.theme={encoded_theme}");
+    let (init_w, init_h) = match (owner.inner_size(), owner.scale_factor()) {
+        (Ok(size), Ok(scale)) if scale > 0.0 => (
+            (f64::from(size.width) / scale).max(1.0),
+            (f64::from(size.height) / scale).max(1.0),
+        ),
+        _ => (800., 600.),
+    };
     let panel = if let Some(v) = app.get_webview("settings") {
         if v.window().label() != owner.label() {
             reparent_on_ui(app, &v, &owner).map_err(std::io::Error::other)?;
@@ -987,10 +1007,11 @@ pub fn open_panel(app: &AppHandle, parent: Option<&str>) -> tauri::Result<()> {
                 .data_directory(app.path().app_data_dir()?.join("management"))
                 .on_navigation(crate::integration::local_url),
             tauri::LogicalPosition::new(0., 0.),
-            tauri::LogicalSize::new(800., 600.),
+            tauri::LogicalSize::new(init_w, init_h),
         )?
     };
     prepare_view(&panel);
+    set_view_visible(app, &panel, false);
     let _ = panel.eval(theme_script);
     for (l, v) in app.webviews() {
         if l.starts_with("wa-") && v.window().label() == owner.label() {
@@ -1005,7 +1026,6 @@ pub fn open_panel(app: &AppHandle, parent: Option<&str>) -> tauri::Result<()> {
         crate::lock::show_lock_window(app);
         return Ok(());
     }
-    set_view_visible(app, &panel, true);
     let _ = owner.show();
     let _ = owner.unminimize();
     let _ = owner.set_focus();
@@ -1082,7 +1102,7 @@ pub fn account_focused(app: &AppHandle, label: &str) -> bool {
 
 #[cfg(test)]
 mod sleep_tests {
-    use super::idle_too_long;
+    use super::{idle_too_long, should_show_shell};
     use std::time::Duration;
 
     #[test]
@@ -1090,5 +1110,17 @@ mod sleep_tests {
         assert!(!idle_too_long(Duration::from_secs(10 * 3600), 0));
         assert!(!idle_too_long(Duration::from_secs(3599), 1));
         assert!(idle_too_long(Duration::from_secs(3600), 1));
+    }
+
+    #[test]
+    fn shell_visibility_avoids_startup_and_panel_overlap() {
+        // Hidden or covered by Settings panel -> never show shell.
+        assert!(!should_show_shell(false, false, false, 0));
+        assert!(!should_show_shell(true, true, false, 48));
+        // Active account with no top bar needed -> shell stays hidden.
+        assert!(!should_show_shell(true, false, true, 0));
+        // No active account (picker) or fallback top bar needed -> show shell.
+        assert!(should_show_shell(true, false, false, 0));
+        assert!(should_show_shell(true, false, true, 48));
     }
 }
