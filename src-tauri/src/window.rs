@@ -441,8 +441,9 @@ pub(crate) fn build_account_window(
     let url = "https://web.whatsapp.com/".parse().expect("valid url");
     let icon = crate::appicon::for_account(app, &account.id);
 
+    let prefix = accounts::account_title_prefix(&accounts::load(app), &account.id);
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-        .title(format!("whatRust — {}", account.name))
+        .title(format!("{prefix}whatRust — {}", account.name))
         .inner_size(1100.0, 800.0)
         .min_inner_size(560.0, 480.0)
         .decorations(crate::decorations::show(app))

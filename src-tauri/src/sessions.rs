@@ -519,7 +519,8 @@ pub fn window_title(app: &AppHandle, label: &str) -> String {
         .filter(|a| Some(a.id.as_str()) != shown)
         .collect();
     others.sort_by_key(|a| a.order);
-    let mut title = format!("whatRust — {name}");
+    let prefix = shown.map_or("", |id| accounts::account_title_prefix(&f, id));
+    let mut title = format!("{prefix}whatRust — {name}");
     for a in others {
         if let Some(n) = unread
             .get(&a.id)
