@@ -125,6 +125,33 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
+      # Provide an offline WebView2 NSIS installer for x64 Windows machines
+      # without internet access during setup (#145). Reuses the release build.
+      - name: Build Windows x64 offline NSIS installer
+        if: matrix.platform == 'windows-latest' && matrix.target == ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(src-tauri/target/release/bundle/nsis/*_x64-setup.exe)
+          if [ "${#installers[@]}" -ne 1 ]; then
+            echo "::error::expected one x64 NSIS installer, found ${#installers[@]}"
+            exit 1
+          fi
+          online="${installers[0]}"
+          backup="${RUNNER_TEMP}/$(basename "$online")"
+          cp "$online" "$backup"
+          npx --yes @tauri-apps/cli@2 build --bundles nsis --config src-tauri/tauri.offline.conf.json
+          offline="${online/_x64-setup.exe/_x64-offline-setup.exe}"
+          mv -f "$online" "$offline"
+          mv -f "$backup" "$online"
+          if [ -n "${RELEASE_TAG:-}" ]; then
+            gh release upload "$RELEASE_TAG" "$offline" --clobber
+          fi
+
       # Build-only runs (no tag) publish nothing, so keep the Windows installers
       # as run artifacts for testing a branch before it is released.
       - name: Keep Windows installers (build-only runs)
@@ -238,7 +265,7 @@ jobs:
           done < assets.txt
           # A release must carry the bundles the updater looks for; fail rather than
           # publish one it cannot use.
-          for pattern in '*_x64-setup.exe' '*_x64_en-US.msi' '*_arm64-setup.exe' \
+          for pattern in '*_x64-setup.exe' '*_x64-offline-setup.exe' '*_x64_en-US.msi' '*_arm64-setup.exe' \
                          '*_aarch64.dmg' '*_x64.dmg' '*_aarch64.app.tar.gz' '*_x64.app.tar.gz' \
                          '*_amd64.deb' '*_amd64.AppImage' '*_arm64.deb' '*_aarch64.AppImage' \
                          '*.x86_64.rpm' '*.aarch64.rpm' \
