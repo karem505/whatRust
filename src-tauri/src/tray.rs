@@ -272,10 +272,8 @@ mod macos_menu {
                             }
                         }
                     }
-                    "macos.lock" => {
-                        if crate::applock::load(app).is_active() {
-                            crate::lock::lock_now(app);
-                        }
+                    "macos.lock" if crate::applock::load(app).is_active() => {
+                        crate::lock::lock_now(app);
                     }
                     _ => {}
                 }
