@@ -264,6 +264,9 @@ macro_rules! account_webview {
                                 crate::downloads::place_in(dir, destination);
                             }
                         }
+                        #[cfg(windows)]
+                        downloads.requested_staged(url.as_str(), destination);
+                        #[cfg(not(windows))]
                         downloads.requested(url.as_str(), destination);
                         // Log routing only — never the file name (matches dlog's no-PII rule).
                         crate::dlog::log(&format!(
@@ -278,32 +281,40 @@ macro_rules! account_webview {
                             path.is_some()
                         ));
                         #[cfg(windows)]
-                        if let (true, Some(staged)) = (
-                            success,
-                            path.clone().filter(|p| crate::downloads::is_staged(p)),
-                        ) {
-                            // Issue #122: ask where to save only now, off the engine's callback.
-                            let (webview, url, owner) = (
-                                webview.clone(),
-                                url.clone(),
-                                webview.window().hwnd().ok().map(|h| h.0 as isize),
-                            );
-                            std::thread::spawn(move || {
-                                let app = webview.app_handle().clone();
-                                let staged = crate::downloads::add_sniffed_extension(staged);
-                                let chosen = save_staged_download(&app, &staged, owner);
-                                if chosen.is_none() {
-                                    crate::dlog::log("download: save dialog cancelled");
-                                    crate::downloads::discard_staged(&staged);
+                        {
+                            let staged = downloads.take_staged(url.as_str(), path.as_deref());
+                            crate::dlog::log(&format!(
+                                "download: windows staging resolved={}",
+                                staged.is_some()
+                            ));
+                            if success {
+                                if let Some(staged) = staged {
+                                    // Issue #122 / #151: ask where to save only now, off the engine's callback.
+                                    let (webview, url, owner) = (
+                                        webview.clone(),
+                                        url.clone(),
+                                        webview.window().hwnd().ok().map(|h| h.0 as isize),
+                                    );
+                                    std::thread::spawn(move || {
+                                        let app = webview.app_handle().clone();
+                                        let staged = crate::downloads::add_sniffed_extension(staged);
+                                        let chosen = save_staged_download(&app, &staged, owner);
+                                        if chosen.is_none() {
+                                            crate::dlog::log("download: save dialog cancelled");
+                                            crate::downloads::discard_staged(&staged);
+                                        }
+                                        match chosen {
+                                            Some(path) => {
+                                                finish_download(&webview, &url, true, Some(path), false)
+                                            }
+                                            None => finish_download(&webview, &url, false, None, true),
+                                        }
+                                    });
+                                    return true;
                                 }
-                                match chosen {
-                                    Some(path) => {
-                                        finish_download(&webview, &url, true, Some(path), false)
-                                    }
-                                    None => finish_download(&webview, &url, false, None, true),
-                                }
-                            });
-                            return true;
+                            } else if let Some(staged) = staged {
+                                crate::downloads::discard_staged(&staged);
+                            }
                         }
                         finish_download(&webview, &url, success, path.clone(), false);
                     }
@@ -579,13 +590,33 @@ fn choose_download_destination(
 ) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
     use windows::Win32::UI::Controls::Dialogs::{
-        GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
-        OPENFILENAMEW,
+        CommDlgExtendedError, GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+        OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
 
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+    // Save dialog shell extensions require STA COM on worker threads (same pattern as opener.rs).
+    let _com = ComGuard(
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok(),
+    );
+
     let mut buffer = vec![0u16; 32_768];
-    for (slot, unit) in buffer.iter_mut().zip(suggested_name.encode_utf16()) {
+    let max_units = buffer.len() - 1;
+    for (slot, unit) in buffer[..max_units]
+        .iter_mut()
+        .zip(suggested_name.encode_utf16())
+    {
         *slot = unit;
     }
     // Issue #90: our own strings follow the app language (the dialog's buttons
@@ -621,6 +652,10 @@ fn choose_download_destination(
         ..Default::default()
     };
     if !unsafe { GetSaveFileNameW(&mut dialog) }.as_bool() {
+        let err = unsafe { CommDlgExtendedError() };
+        if err.0 != 0 {
+            crate::dlog::log(&format!("download: save dialog error code=0x{:x}", err.0));
+        }
         return None;
     }
     let end = buffer.iter().position(|unit| *unit == 0)?;
