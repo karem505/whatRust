@@ -322,6 +322,32 @@ pub fn gen_store_uuid() -> [u8; 16] {
     b
 }
 
+const TITLE_MARKERS: [&str; 6] = ["🟢 ", "🔵 ", "🟠 ", "🟣 ", "🩵 ", "🔴 "];
+
+/// Leading account marker for multi-account window titles, matching the
+/// 6-colour palette order in [`crate::accent`]. Single-account windows keep an
+/// unprefixed title.
+pub fn title_prefix(position: Option<usize>, count: usize) -> &'static str {
+    if count <= 1 {
+        return "";
+    }
+    match position {
+        Some(pos) => TITLE_MARKERS[pos % TITLE_MARKERS.len()],
+        None => "",
+    }
+}
+
+/// Colour marker prefix for `id` within `file`, ordered by `Account::order`.
+pub fn account_title_prefix(file: &AccountsFile, id: &str) -> &'static str {
+    if file.accounts.len() <= 1 {
+        return "";
+    }
+    let mut ordered: Vec<&Account> = file.accounts.iter().collect();
+    ordered.sort_by_key(|a| a.order);
+    let pos = ordered.iter().position(|a| a.id == id);
+    title_prefix(pos, ordered.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,5 +598,46 @@ mod tests {
         m.insert("acct-1".to_string(), 0);
         assert_eq!(aggregate_unread(&m), 0);
         assert_eq!(aggregate_unread(&HashMap::new()), 0);
+    }
+
+    #[test]
+    fn title_prefix_is_empty_for_single_or_unknown_account() {
+        assert_eq!(title_prefix(Some(0), 1), "");
+        assert_eq!(title_prefix(Some(0), 0), "");
+        assert_eq!(title_prefix(None, 2), "");
+
+        let f = AccountsFile::default();
+        assert_eq!(account_title_prefix(&f, "default"), "");
+        assert_eq!(account_title_prefix(&f, "missing"), "");
+    }
+
+    #[test]
+    fn title_prefix_follows_account_order_and_wraps() {
+        let mut f = AccountsFile::default();
+        for n in 1..=6 {
+            add(&mut f, &format!("Acct {n}"));
+        }
+        assert_eq!(account_title_prefix(&f, "default"), "🟢 ");
+        assert_eq!(account_title_prefix(&f, &f.accounts[1].id), "🔵 ");
+        assert_eq!(account_title_prefix(&f, &f.accounts[2].id), "🟠 ");
+        assert_eq!(account_title_prefix(&f, &f.accounts[3].id), "🟣 ");
+        assert_eq!(account_title_prefix(&f, &f.accounts[4].id), "🩵 ");
+        assert_eq!(account_title_prefix(&f, &f.accounts[5].id), "🔴 ");
+        assert_eq!(account_title_prefix(&f, &f.accounts[6].id), "🟢 ");
+        assert_eq!(account_title_prefix(&f, "unknown"), "");
+
+        // Reversed `order` values determine marker, not Vec insertion index.
+        let mut reordered = f.clone();
+        reordered.accounts.truncate(2);
+        reordered.accounts[0].order = 10;
+        reordered.accounts[1].order = 2;
+        assert_eq!(
+            account_title_prefix(&reordered, &reordered.accounts[1].id),
+            "🟢 "
+        );
+        assert_eq!(
+            account_title_prefix(&reordered, &reordered.accounts[0].id),
+            "🔵 "
+        );
     }
 }
