@@ -23,12 +23,17 @@ struct Inner {
     /// Destination chosen at request time, by URL. macOS reports no path when a
     /// download finishes, so the toast needs the one we picked.
     requested: HashMap<String, PathBuf>,
+    /// Windows staged destination by URL (issue #151): avoids relying solely on
+    /// engine-reported path string matching when a download finishes.
+    #[cfg(any(windows, test))]
+    staged: HashMap<String, PathBuf>,
 }
 
 /// How many finished downloads stay openable from their toast.
 const KEEP: usize = 200;
 
 impl Downloads {
+    #[cfg(any(not(windows), test))]
     pub fn requested(&self, url: &str, destination: &Path) {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if inner.requested.len() >= KEEP {
@@ -37,6 +42,45 @@ impl Downloads {
         inner
             .requested
             .insert(url.to_string(), destination.to_path_buf());
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn requested_staged(&self, url: &str, destination: &Path) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.requested.len() >= KEEP {
+            inner.requested.clear();
+        }
+        if inner.staged.len() >= KEEP {
+            inner.staged.clear();
+        }
+        inner
+            .requested
+            .insert(url.to_string(), destination.to_path_buf());
+        inner
+            .staged
+            .insert(url.to_string(), destination.to_path_buf());
+    }
+
+    /// Resolve a staged Windows download when `Finished` fires: accepts either an
+    /// engine-reported path inside [`staging_dir`] or the destination recorded by
+    /// [`requested_staged`] for `url` (so short/long path or case differences from
+    /// WebView2 never bypass the Save As dialog).
+    #[cfg(any(windows, test))]
+    pub fn take_staged(&self, url: &str, reported: Option<&Path>) -> Option<PathBuf> {
+        let tracked = {
+            let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            inner.staged.remove(url)
+        };
+        if let Some(p) = reported.filter(|p| is_staged(p)) {
+            return Some(p.to_path_buf());
+        }
+        if let Some(tracked) = tracked {
+            if let Some(p) = reported.filter(|p| p.exists()) {
+                return Some(p.to_path_buf());
+            }
+            return Some(tracked);
+        }
+        None
     }
 
     /// Record a finished download and return its id. `path` is what the engine
@@ -60,6 +104,8 @@ impl Downloads {
     pub fn failed(&self, url: &str) {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         inner.requested.remove(url);
+        #[cfg(any(windows, test))]
+        inner.staged.remove(url);
     }
 
     pub fn path(&self, id: u64) -> Option<PathBuf> {
@@ -340,13 +386,96 @@ pub fn add_sniffed_extension(path: PathBuf) -> PathBuf {
     renamed
 }
 
+#[cfg(any(windows, test))]
+fn strip_verbatim(path: &Path) -> PathBuf {
+    let s = path.as_os_str().to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Canonicalize `path` (or its nearest existing ancestor) and drop Windows'
+/// `\\?\` verbatim prefix so 8.3 short paths (`HYPEAM~1`) and long paths
+/// compare equal without pulling in an external crate.
+#[cfg(any(windows, test))]
+fn normalize_existing_or_parent(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return strip_verbatim(&canon);
+    }
+    let mut cur = path;
+    let mut tail = Vec::new();
+    while let (Some(name), Some(parent)) = (cur.file_name(), cur.parent()) {
+        tail.push(name.to_os_string());
+        if let Ok(canon) = std::fs::canonicalize(parent) {
+            let mut out = strip_verbatim(&canon);
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        cur = parent;
+    }
+    strip_verbatim(path)
+}
+
+#[cfg(any(windows, test))]
+fn sanitize_stage_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .filter(|&c| {
+            !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        "download".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn path_starts_with(path: &Path, base: &Path) -> bool {
+    let cand = normalize_existing_or_parent(path);
+    let base = normalize_existing_or_parent(base);
+    #[cfg(windows)]
+    {
+        let mut base_it = base.components();
+        let mut cand_it = cand.components();
+        loop {
+            match (base_it.next(), cand_it.next()) {
+                (None, _) => return true,
+                (Some(_), None) => return false,
+                (Some(b), Some(c)) => {
+                    if !b
+                        .as_os_str()
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&c.as_os_str().to_string_lossy())
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        cand.starts_with(&base)
+    }
+}
+
 /// Windows (issue #122): the Save As dialog used to run inside WebView2's
 /// download-starting callback, and from the second download of a session on it
 /// never produced a file. Downloads now land in a private staging folder first
 /// and the dialog runs afterwards, off that callback, when the file is complete.
 #[cfg(any(windows, test))]
 pub fn staging_dir() -> PathBuf {
-    std::env::temp_dir().join("whatrust-downloads")
+    normalize_existing_or_parent(&std::env::temp_dir().join("whatrust-downloads"))
 }
 
 /// A fresh, empty folder under [`staging_dir`] for one download, with the
@@ -361,19 +490,16 @@ pub fn stage_destination(name: &str) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = staging_dir().join(format!("{}-{nanos}-{n}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    // Keep only the final component of a name that came from the page.
-    let name = Path::new(name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|n| !n.is_empty())
-        .unwrap_or("download");
-    dir.join(name)
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        crate::dlog::log(&format!("download: staging dir create failed: {e}"));
+    }
+    let dir = normalize_existing_or_parent(&dir);
+    dir.join(sanitize_stage_filename(name))
 }
 
 #[cfg(any(windows, test))]
 pub fn is_staged(path: &Path) -> bool {
-    path.starts_with(staging_dir())
+    path_starts_with(path, &staging_dir())
 }
 
 /// Move a finished file to where the user chose (rename, or copy + delete across
@@ -393,7 +519,8 @@ pub fn move_staged(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn discard_staged(path: &Path) {
     let _ = std::fs::remove_file(path);
     if let Some(dir) = path.parent() {
-        if dir != staging_dir() && is_staged(dir) {
+        let root = staging_dir();
+        if path_starts_with(dir, &root) && !path_starts_with(&root, dir) {
             let _ = std::fs::remove_dir(dir);
         }
     }
@@ -667,5 +794,110 @@ mod tests {
         discard_staged(&b);
         discard_staged(&c);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stage_destination_sanitizes_invalid_windows_chars_and_avoids_verbatim_prefix() {
+        let p = stage_destination("bad<name>:test|?.pdf");
+        let s = p.to_string_lossy();
+        assert!(!s.starts_with(r"\\?\"), "unexpected verbatim prefix: {s}");
+        let name = p.file_name().unwrap().to_string_lossy();
+        assert!(
+            !name.contains(['<', '>', ':', '"', '|', '?', '*']),
+            "invalid Windows filename char left in: {name}"
+        );
+        assert!(name.ends_with(".pdf"), "{name}");
+        discard_staged(&p);
+
+        let empty = stage_destination("<>:?*.");
+        assert_eq!(empty.file_name().unwrap(), "download");
+        discard_staged(&empty);
+    }
+
+    #[test]
+    fn is_staged_matches_canonical_long_and_case_variants_but_not_siblings() {
+        let p = stage_destination("check.bin");
+        assert!(is_staged(&p));
+
+        // Differing ASCII case (Windows paths are case-insensitive).
+        #[cfg(windows)]
+        {
+            let upper = PathBuf::from(p.to_string_lossy().to_ascii_uppercase());
+            assert!(is_staged(&upper), "case variant should match: {upper:?}");
+
+            // Canonical long path vs 8.3 short path form of TEMP.
+            if let Ok(canon) = std::fs::canonicalize(p.parent().unwrap()) {
+                let long = canon.to_string_lossy();
+                let long =
+                    PathBuf::from(long.strip_prefix(r"\\?\").unwrap_or(&long)).join("check.bin");
+                assert!(
+                    is_staged(&long),
+                    "canonical long path should match: {long:?}"
+                );
+            }
+
+            // Raw std::env::temp_dir() (which may be an 8.3 short path like HYPEAM~1).
+            let raw_short = std::env::temp_dir()
+                .join("whatrust-downloads")
+                .join(p.parent().unwrap().file_name().unwrap())
+                .join("check.bin");
+            assert!(
+                is_staged(&raw_short),
+                "short temp_dir path should match: {raw_short:?}"
+            );
+        }
+
+        // Sibling directory with same prefix must never match.
+        let mut sibling_dir = staging_dir();
+        let dir_name = sibling_dir
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        sibling_dir.set_file_name(format!("{dir_name}-other"));
+        assert!(!is_staged(&sibling_dir.join("check.bin")));
+
+        discard_staged(&p);
+    }
+
+    #[test]
+    fn staged_tracking_resolves_reported_missing_and_redirected_urls() {
+        let d = Downloads::default();
+        let staged_a = stage_destination("a.pdf");
+        std::fs::write(&staged_a, b"%PDF-1").unwrap();
+        d.requested_staged("blob:https://web.whatsapp.com/1", &staged_a);
+
+        // Reported path matches even when passed without waiting for string equality, or with None.
+        assert_eq!(
+            d.take_staged("blob:https://web.whatsapp.com/1", None),
+            Some(staged_a.clone())
+        );
+        // Consumed once.
+        assert_eq!(d.take_staged("blob:https://web.whatsapp.com/1", None), None);
+
+        // Failed download clears staged tracking.
+        let staged_b = stage_destination("b.pdf");
+        d.requested_staged("blob:https://web.whatsapp.com/2", &staged_b);
+        d.failed("blob:https://web.whatsapp.com/2");
+        assert_eq!(d.take_staged("blob:https://web.whatsapp.com/2", None), None);
+
+        // Redirected URL (unknown to tracked map) still resolves when reported path is staged.
+        assert_eq!(
+            d.take_staged("https://cdn.example/redirected", Some(&staged_a)),
+            Some(staged_a.clone())
+        );
+
+        // Non-staged request is never treated as staged.
+        d.requested("https://example.com/plain", Path::new("/dl/plain.txt"));
+        assert_eq!(
+            d.take_staged(
+                "https://example.com/plain",
+                Some(Path::new("/dl/plain.txt"))
+            ),
+            None
+        );
+
+        discard_staged(&staged_a);
+        discard_staged(&staged_b);
     }
 }
