@@ -647,6 +647,12 @@ fn layout_on_main(app: &AppHandle, parent: &str) {
 
 // Tauri holds its menu mutex while SetMenu synchronously dispatches WM_SIZE.
 // Changing menus inside layout re-enters that mutex and freezes the UI thread.
+fn should_hide_native_menu(parent: &str, needs_bar: bool) -> bool {
+    // `main` already provides the slim shell top bar (clickable logo + Settings),
+    // so only detached windows need the native menu bar when fallback chrome is active.
+    parent == "main" || !needs_bar
+}
+
 // Record transitions before invoking native APIs; resize only changes bounds.
 fn sync_menu(app: &AppHandle, parent: &str) {
     // The native window menu exists on Windows only.
@@ -654,10 +660,10 @@ fn sync_menu(app: &AppHandle, parent: &str) {
         return;
     }
     let _health = crate::ui_health::enter("native menu");
-    // Shown only when the chat list loaded but the in-page controls could not
-    // attach. Before the first report, and with no account selected (the shell
-    // page has its own controls), the window keeps a single title bar.
-    let hidden = selected(app, parent).is_none_or(|label| !needs_top_bar(app, &label));
+    // Shown only on detached windows when the chat list loaded but the in-page
+    // controls could not attach. On `main`, the slim shell top bar replaces it.
+    let needs_bar = selected(app, parent).is_some_and(|label| needs_top_bar(app, &label));
+    let hidden = should_hide_native_menu(parent, needs_bar);
     let changed = {
         let s = state(app);
         let mut menus = crate::lock::guard(&s.menus_hidden);
@@ -1082,7 +1088,7 @@ pub fn account_focused(app: &AppHandle, label: &str) -> bool {
 
 #[cfg(test)]
 mod sleep_tests {
-    use super::idle_too_long;
+    use super::{idle_too_long, should_hide_native_menu};
     use std::time::Duration;
 
     #[test]
@@ -1090,5 +1096,13 @@ mod sleep_tests {
         assert!(!idle_too_long(Duration::from_secs(10 * 3600), 0));
         assert!(!idle_too_long(Duration::from_secs(3599), 1));
         assert!(idle_too_long(Duration::from_secs(3600), 1));
+    }
+
+    #[test]
+    fn main_window_hides_redundant_native_menu_bar() {
+        assert!(should_hide_native_menu("main", false));
+        assert!(should_hide_native_menu("main", true));
+        assert!(should_hide_native_menu("detached-1", false));
+        assert!(!should_hide_native_menu("detached-1", true));
     }
 }
