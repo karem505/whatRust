@@ -409,6 +409,8 @@ pub fn run() {
             #[cfg(windows)]
             ui_health::start(handle);
             tray::setup(handle)?;
+            #[cfg(target_os = "macos")]
+            tray::setup_app_menu(handle)?;
             update_service::start(handle);
             memory::start(handle);
             // Let setup return before accessing tray/window APIs again. This
