@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
+  function L(pt, en, tr) { return window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt; }
   if (!(window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) || location.origin !== "https://web.whatsapp.com") return;
   var state = { accounts: [], current_id: "", native_notifications: false };
   var misses = 0, host, root, menu, gear, accountButton, accountName, accountBadge, status, lastReport = "", observer, scheduled, resizeObserver, resizeTarget, themeObserver;
@@ -14,18 +14,18 @@
     var focusKey=root.activeElement && root.activeElement.dataset.item;
     var keepFocus=menu.open && !!focusKey;
     var own=state.accounts.find(function(a){return a.id===state.current_id;});
-    accountName.textContent=own ? own.name : L("Contas","Accounts");
+    accountName.textContent=own ? own.name : L("Contas","Accounts","Hesaplar");
     accountBadge.textContent=own && own.unread ? String(own.unread>99?"99+":own.unread) : "";
     accountBadge.hidden=!accountBadge.textContent;
-    accountButton.setAttribute("aria-label",L("Trocar conta","Switch account")+(own?": "+own.name:"")+(own&&own.unread?" · "+own.unread+L(" conversas não lidas"," unread chats"):""));
-    accountButton.title=own ? L("Conta: ","Account: ")+own.name+L(" — Trocar conta"," — Switch account") : L("Trocar conta do WhatsApp","Switch WhatsApp account");
-    gear.setAttribute("aria-label",L("Configurações do whatRust","whatRust settings"));gear.title=L("Configurações do whatRust","whatRust settings");menu.setAttribute("aria-label",L("Contas do whatRust","whatRust accounts"));
+    accountButton.setAttribute("aria-label",L("Trocar conta","Switch account","Hesap değiştir")+(own?": "+own.name:"")+(own&&own.unread?" · "+own.unread+L(" conversas não lidas"," unread chats"," okunmamış sohbet"):""));
+    accountButton.title=own ? L("Conta: ","Account: ","Hesap: ")+own.name+L(" — Trocar conta"," — Switch account"," — Hesap değiştir") : L("Trocar conta do WhatsApp","Switch WhatsApp account","WhatsApp hesabını değiştir");
+    gear.setAttribute("aria-label",L("Configurações do whatRust","whatRust settings","whatRust ayarları"));gear.title=L("Configurações do whatRust","whatRust settings","whatRust ayarları");menu.setAttribute("aria-label",L("Contas do whatRust","whatRust accounts","whatRust hesapları"));
     menu.replaceChildren();
-    var title=document.createElement("h2");title.textContent=L("Suas contas","Your accounts");menu.appendChild(title);
-    state.accounts.forEach(function(a){var b=button(a.name+(a.unread?" · "+a.unread+L(" conversas não lidas"," unread chats"):""),function(){menu.close();call("switch_account",{id:a.id});});b.setAttribute("aria-current",String(a.id===state.current_id));b.dataset.item=a.id;menu.appendChild(b);});
-    var manage=button(L("Gerenciar contas e configurações","Manage accounts and settings"),openPanel);manage.dataset.item="manage";menu.appendChild(manage);
-    var close=button(L("Fechar","Close"),function(){menu.close();});close.dataset.item="close";menu.appendChild(close);
-    status=document.createElement("p");status.setAttribute("role","status");status.textContent=own?L("Conta atual: ","Current account: ")+own.name:L("Escolha uma conta","Choose an account");menu.appendChild(status);
+    var title=document.createElement("h2");title.textContent=L("Suas contas","Your accounts","Hesaplarınız");menu.appendChild(title);
+    state.accounts.forEach(function(a){var b=button(a.name+(a.unread?" · "+a.unread+L(" conversas não lidas"," unread chats"," okunmamış sohbet"):""),function(){menu.close();call("switch_account",{id:a.id});});b.setAttribute("aria-current",String(a.id===state.current_id));b.dataset.item=a.id;menu.appendChild(b);});
+    var manage=button(L("Gerenciar contas e configurações","Manage accounts and settings","Hesapları ve ayarları yönet"),openPanel);manage.dataset.item="manage";menu.appendChild(manage);
+    var close=button(L("Fechar","Close","Kapat"),function(){menu.close();});close.dataset.item="close";menu.appendChild(close);
+    status=document.createElement("p");status.setAttribute("role","status");status.textContent=own?L("Conta atual: ","Current account: ","Geçerli hesap: ")+own.name:L("Escolha uma conta","Choose an account","Bir hesap seçin");menu.appendChild(status);
     if(menu.open)positionMenu();
     if(keepFocus){var restore=Array.from(menu.querySelectorAll("button")).find(function(b){return b.dataset.item===focusKey;})||menu.querySelector("button");if(restore)restore.focus();}
   }

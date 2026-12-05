@@ -288,7 +288,7 @@ async function check(name, fn) {
   }
 }
 
-for (const lang of ["id", "es", "ar", "en", "pt-BR"]) {
+for (const lang of ["id", "es", "ar", "tr", "en", "pt-BR"]) {
   await check(`saving after switching language to ${lang} clears dirty so Back does not prompt`, async () => {
     const h = createHarness({ initialLang: "en" });
     try {
