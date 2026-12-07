@@ -468,6 +468,14 @@ pub fn run() {
         .build(context)
         .expect("error while building whatRust")
         .run(|_app_handle, _event| {
+            // Release global hotkeys before exit/restart so a relaunched instance
+            // never hits "HotKey already registered" on Windows.
+            #[cfg(desktop)]
+            if let tauri::RunEvent::Exit = &_event {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                let _ = _app_handle.global_shortcut().unregister_all();
+            }
+
             // Give restyled panels their real geometry back before the exit
             // saves window state. The tray Quit path does the same.
             #[cfg(target_os = "macos")]

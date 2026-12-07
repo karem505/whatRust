@@ -431,7 +431,11 @@ pub fn restart_app(window: tauri::Webview, app: tauri::AppHandle) -> Result<(), 
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
-    app.restart();
+    // Use request_restart() instead of restart(): synchronous commands run on
+    // the main thread, where restart() skips RunEvent::ExitRequested / Exit and
+    // spawns the new process while single-instance's Windows mutex is still held.
+    app.request_restart();
+    Ok(())
 }
 
 /// Everything Settings → Updates shows. Local settings window only, and not while locked.
@@ -1316,11 +1320,29 @@ pub fn reset_app_lock(
         return Err(tr("A redefinição precisa ser confirmada.").into());
     }
     crate::applock::request_reset(&app)?;
-    app.restart();
+    app.request_restart();
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    /// Sync commands run on the main thread, where `AppHandle::restart()` skips
+    /// `RunEvent::Exit` and starts the new process while this one still holds the
+    /// single-instance lock and the hotkeys (tauri 2.12 `app.rs`). Commands must use
+    /// `request_restart()`, which exits through the event loop first.
+    #[test]
+    fn commands_restart_through_the_event_loop() {
+        let prod = include_str!("commands.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !prod.contains(".restart()"),
+            "use request_restart() in commands"
+        );
+        assert!(prod.matches("request_restart()").count() >= 2);
+    }
+
     use super::is_remote_label;
     use super::{merge_backup, Backup, BackupAccount, BACKUP_APP};
     use crate::accounts;
