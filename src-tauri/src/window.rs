@@ -60,6 +60,9 @@ fn safari_ua(macos_major: u64) -> String {
 }
 
 const BRIDGE_JS: &str = include_str!("../resources/bridge.js");
+/// Recovers WhatsApp Web's Bootloader from failed lazy-module loads so modals
+/// like the image viewer do not get stuck on an infinite loading spinner.
+const BOOTLOADER_JS: &str = include_str!("../resources/bootloader.js");
 /// Hides WhatsApp's "get the desktop app" prompts (issue #83, upsell.js).
 const UPSELL_JS: &str = include_str!("../resources/upsell.js");
 /// Opens (or closes) the privacy blur panel in an account page (privacy.js).
@@ -168,6 +171,7 @@ macro_rules! account_webview {
             })
             .initialization_script(MEDIA_JS)
             .initialization_script(include_str!("../resources/privacy.js"))
+            .initialization_script(BOOTLOADER_JS)
             .initialization_script(if crate::settings::load($app).hide_app_banner {
                 UPSELL_JS
             } else {

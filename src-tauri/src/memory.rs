@@ -6,12 +6,19 @@
 //! scripts and timers keep running, so WhatsApp Web still receives messages and
 //! notifications. The level goes back to `NORMAL` when the window is shown.
 //!
-//! Windows only (one main window holds every account's webview); a no-op
-//! elsewhere. There is no event for "the window was hidden" that covers every
-//! way the app hides it (close button, tray click, lock, shortcut), so a small
-//! poller watches the main window's visibility and reacts to changes only.
+//! Transitions to `LOW` are debounced so startup loading and brief hides/tray
+//! flips do not squeeze WebView2 mid-fetch, and each webview follows the
+//! visibility of its own hosting window (main or detached).
 
-/// What to do after observing the main window's visibility.
+#[cfg(any(windows, test))]
+use std::time::{Duration, Instant};
+
+/// Wait until a window has stayed hidden/minimized this long before trimming
+/// WebView2's working set, so initial page load and quick switches stay fast.
+#[cfg(any(windows, test))]
+const LOW_DELAY: Duration = Duration::from_secs(30);
+
+/// What to do after observing a window's visibility.
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Level {
@@ -21,25 +28,55 @@ pub enum Level {
 
 /// Tracks the level last applied; yields a level only when it must change.
 #[cfg(any(windows, test))]
-#[derive(Default)]
 pub struct Tracker {
     applied: Option<Level>,
+    hidden_since: Option<Instant>,
+    low_delay: Duration,
+}
+
+#[cfg(any(windows, test))]
+impl Default for Tracker {
+    fn default() -> Self {
+        Self::with_delay(LOW_DELAY)
+    }
 }
 
 #[cfg(any(windows, test))]
 impl Tracker {
-    pub fn observe(&mut self, visible: bool) -> Option<Level> {
-        let wanted = if visible { Level::Normal } else { Level::Low };
-        match (self.applied, wanted) {
-            // Webviews start at NORMAL: nothing to do until the window is hidden.
-            (None, Level::Normal) => {
-                self.applied = Some(wanted);
-                None
-            }
-            (Some(prev), w) if prev == w => None,
+    pub fn with_delay(low_delay: Duration) -> Self {
+        Self {
+            applied: None,
+            hidden_since: None,
+            low_delay,
+        }
+    }
+
+    pub fn observe_at(&mut self, visible: bool, now: Instant) -> Option<Level> {
+        if visible {
+            self.hidden_since = None;
+            return match self.applied {
+                // Webviews start at NORMAL: nothing to do until the window is hidden.
+                None => {
+                    self.applied = Some(Level::Normal);
+                    None
+                }
+                Some(Level::Normal) => None,
+                Some(Level::Low) => {
+                    self.applied = Some(Level::Normal);
+                    Some(Level::Normal)
+                }
+            };
+        }
+
+        let since = *self.hidden_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < self.low_delay {
+            return None;
+        }
+        match self.applied {
+            Some(Level::Low) => None,
             _ => {
-                self.applied = Some(wanted);
-                Some(wanted)
+                self.applied = Some(Level::Low);
+                Some(Level::Low)
             }
         }
     }
@@ -47,19 +84,39 @@ impl Tracker {
 
 #[cfg(windows)]
 pub fn start(app: &tauri::AppHandle) {
+    use std::collections::HashMap;
     use tauri::Manager;
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut tracker = Tracker::default();
+        let mut trackers: HashMap<String, Tracker> = HashMap::new();
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(1500));
-            let Some(main) = app.get_window("main") else {
-                continue;
-            };
-            let visible =
-                main.is_visible().unwrap_or(true) && !main.is_minimized().unwrap_or(false);
-            if let Some(level) = tracker.observe(visible) {
-                apply(&app, level);
+            std::thread::sleep(Duration::from_millis(1500));
+            let now = Instant::now();
+            let views: Vec<(String, tauri::Webview)> = app
+                .webviews()
+                .into_iter()
+                .filter(|(label, _)| label.starts_with("wa-"))
+                .collect();
+            trackers.retain(|label, _| views.iter().any(|(l, _)| l == label));
+            let mut low_views = Vec::new();
+            let mut normal_views = Vec::new();
+            for (label, view) in views {
+                let win = view.window();
+                let visible =
+                    win.is_visible().unwrap_or(true) && !win.is_minimized().unwrap_or(false);
+                let tracker = trackers.entry(label).or_default();
+                if let Some(level) = tracker.observe_at(visible, now) {
+                    match level {
+                        Level::Low => low_views.push(view),
+                        Level::Normal => normal_views.push(view),
+                    }
+                }
+            }
+            if !low_views.is_empty() {
+                apply_views(low_views, Level::Low);
+            }
+            if !normal_views.is_empty() {
+                apply_views(normal_views, Level::Normal);
             }
         }
     });
@@ -68,10 +125,9 @@ pub fn start(app: &tauri::AppHandle) {
 #[cfg(not(windows))]
 pub fn start(_app: &tauri::AppHandle) {}
 
-/// Set the level on every account webview.
+/// Set the level on a batch of account webviews.
 #[cfg(windows)]
-fn apply(app: &tauri::AppHandle, level: Level) {
-    use tauri::Manager;
+fn apply_views(views: Vec<tauri::Webview>, level: Level) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -81,11 +137,8 @@ fn apply(app: &tauri::AppHandle, level: Level) {
         Level::Low => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         Level::Normal => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
-    let mut done = 0;
-    for (label, view) in app.webviews() {
-        if !label.starts_with("wa-") {
-            continue;
-        }
+    let done = views.len();
+    for view in views {
         let _ = view.with_webview(move |platform| {
             // SAFETY: with_webview runs on the UI thread that owns the controller.
             unsafe {
@@ -96,7 +149,6 @@ fn apply(app: &tauri::AppHandle, level: Level) {
                 }
             }
         });
-        done += 1;
     }
     crate::dlog::log(&format!("memory: target {level:?} on {done} webview(s)"));
 }
@@ -106,19 +158,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_changes_are_applied() {
-        let mut t = Tracker::default();
-        assert_eq!(t.observe(true), None);
-        assert_eq!(t.observe(true), None);
-        assert_eq!(t.observe(false), Some(Level::Low));
-        assert_eq!(t.observe(false), None);
-        assert_eq!(t.observe(true), Some(Level::Normal));
-        assert_eq!(t.observe(false), Some(Level::Low));
+    fn only_changes_are_applied_after_low_delay() {
+        let mut t = Tracker::with_delay(Duration::from_secs(30));
+        let t0 = Instant::now();
+        assert_eq!(t.observe_at(true, t0), None);
+        assert_eq!(t.observe_at(true, t0 + Duration::from_secs(5)), None);
+        // Brief hide does not drop to Low.
+        assert_eq!(t.observe_at(false, t0 + Duration::from_secs(10)), None);
+        assert_eq!(t.observe_at(false, t0 + Duration::from_secs(39)), None);
+        // Re-showing before delay resets the timer and stays Normal.
+        assert_eq!(t.observe_at(true, t0 + Duration::from_secs(39)), None);
+        assert_eq!(t.observe_at(false, t0 + Duration::from_secs(40)), None);
+        assert_eq!(
+            t.observe_at(false, t0 + Duration::from_secs(70)),
+            Some(Level::Low)
+        );
+        assert_eq!(t.observe_at(false, t0 + Duration::from_secs(75)), None);
+        // Showing returns to Normal immediately.
+        assert_eq!(
+            t.observe_at(true, t0 + Duration::from_secs(76)),
+            Some(Level::Normal)
+        );
     }
 
     #[test]
-    fn hidden_from_the_start_goes_low() {
-        let mut t = Tracker::default();
-        assert_eq!(t.observe(false), Some(Level::Low));
+    fn hidden_from_the_start_goes_low_after_delay() {
+        let mut t = Tracker::with_delay(Duration::from_secs(30));
+        let t0 = Instant::now();
+        assert_eq!(t.observe_at(false, t0), None);
+        assert_eq!(
+            t.observe_at(false, t0 + Duration::from_secs(30)),
+            Some(Level::Low)
+        );
     }
 }

@@ -84,6 +84,9 @@ jobs:
       - name: app-banner hook tests
         run: node --test src-tauri/resources/upsell.test.mjs
 
+      - name: bootloader recovery tests
+        run: node --test src-tauri/resources/bootloader.test.mjs
+
       # Linux video attach (WebKitGTK): blob media preload, canplaythrough,
       # parking detached videos, refusing a video given to <img>.
       - name: media.js tests
