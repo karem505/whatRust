@@ -484,7 +484,7 @@ fn net_err(e: impl std::fmt::Display) -> UErr {
     err(Kind::Network, trf("Falha de rede: {0}", &[&e]))
 }
 
-fn fetch_text(net: &Net, url: &str) -> Res<String> {
+pub(crate) fn fetch_text(net: &Net, url: &str) -> Res<String> {
     if let Some(p) = local_path(url) {
         return std::fs::read_to_string(&p)
             .map_err(|e| err(Kind::Io, format!("{}: {e}", p.display())));
