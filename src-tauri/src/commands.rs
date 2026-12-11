@@ -493,6 +493,77 @@ pub fn open_release_page(window: tauri::Webview, app: tauri::AppHandle) -> Resul
     Ok(())
 }
 
+/// Issues shown by Settings → Problems. `refresh` bypasses the in-memory cache;
+/// otherwise the first call for a tab fetches and later calls reuse the result.
+/// A read-only GitHub request, never a background poll.
+#[tauri::command]
+pub fn get_issues(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    state: String,
+    refresh: bool,
+) -> Result<Vec<crate::issues::Issue>, String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::list(&app, &state, refresh)
+}
+
+/// Open an issue from the list. The address is built here from the number, so
+/// the page can never make the app open an arbitrary site.
+#[tauri::command]
+pub fn open_issue(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    number: u64,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let url = crate::issues::issue_url(number)?;
+    crate::opener::open_url(&app, url);
+    Ok(())
+}
+
+/// Create an issue without leaving the app. The relay holds the GitHub token;
+/// whatRust only sends the title, body and label names. The returned issue is
+/// already in the Open cache so the list updates immediately.
+#[tauri::command]
+pub fn create_issue(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    labels: String,
+) -> Result<crate::issues::Issue, String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::create(&app, &title, &body, &labels)
+}
+
+/// Open GitHub's new-issue form with the title, body and labels prefilled. The
+/// fallback when no relay is configured; whatRust never handles a GitHub token.
+#[tauri::command]
+pub fn open_new_issue(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    labels: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let url = crate::issues::new_issue_url(&title, &body, &labels)?;
+    crate::opener::open_url(&app, url);
+    Ok(())
+}
+
 /// Ask for a download folder with the system's folder picker. Returns the
 /// chosen path (already checked as writable), or `None` if cancelled. The UI
 /// saves it with the other settings. In the Flatpak the picker is the

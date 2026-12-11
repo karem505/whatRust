@@ -481,6 +481,120 @@ async function addAccount() {
   });
 }
 
+// --- Problems (GitHub issues) ---
+// Fetched only when this page opens or when Refresh is clicked. Switching tabs
+// reuses the in-memory result, so there is no polling and no extra requests.
+
+const issueCache = { open: null, closed: null };
+let currentIssueState = "open";
+let issueRequest = 0;
+
+function issueDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat(I18n.locale(), { dateStyle: "medium" }).format(d);
+  } catch (e) {
+    return d.toLocaleDateString();
+  }
+}
+
+function issueMatches(issue, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const labels = (issue.labels || []).map((l) => l.name);
+  return [`#${issue.number}`, issue.title, issue.author, ...labels]
+    .some((v) => String(v || "").toLowerCase().includes(q));
+}
+
+function renderIssues(error) {
+  const list = document.getElementById("issues_list");
+  const note = document.getElementById("issues_note");
+  if (!list || !note) return;
+  list.replaceChildren();
+  const items = issueCache[currentIssueState];
+  if (items === null) {
+    note.textContent = t("Carregando issues…");
+    return;
+  }
+  const shown = items.filter((issue) =>
+    issueMatches(issue, document.getElementById("issues_filter").value));
+  note.textContent = error || (shown.length ? "" : t("Nenhuma issue encontrada."));
+  for (const issue of shown) {
+    const li = document.createElement("li");
+    li.className = "issue";
+    const link = document.createElement("a");
+    link.href = issue.url || `https://github.com/karem505/whatRust/issues/${issue.number}`;
+    link.textContent = `#${issue.number} ${issue.title}`;
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      invoke("open_issue", { number: issue.number }).catch((err) => flash(String(err)));
+    });
+    li.appendChild(link);
+
+    const meta = document.createElement("span");
+    meta.className = "issue-meta";
+    const parts = [];
+    if (issue.author) parts.push(t("por {0}", [issue.author]));
+    const when = issueDate(issue.created_at);
+    if (when) parts.push(when);
+    parts.push(t("{0} comentários", [issue.comments]));
+    meta.textContent = parts.join(" · ");
+    li.appendChild(meta);
+
+    if (issue.labels && issue.labels.length) {
+      const labels = document.createElement("span");
+      labels.className = "issue-labels";
+      for (const item of issue.labels) {
+        const tag = document.createElement("span");
+        tag.className = "issue-label";
+        tag.textContent = item.name;
+        if (/^[0-9a-f]{6}$/i.test(item.color || "")) {
+          tag.style.borderColor = `#${item.color}`;
+          tag.style.backgroundColor = `#${item.color}22`;
+        }
+        labels.appendChild(tag);
+      }
+      li.appendChild(labels);
+    }
+    list.appendChild(li);
+  }
+}
+
+async function loadIssues(refresh) {
+  const state = currentIssueState;
+  const request = ++issueRequest;
+  if (refresh) {
+    issueCache.open = null;
+    issueCache.closed = null;
+  } else if (issueCache[state]) {
+    renderIssues();
+    return;
+  }
+  issueCache[state] = null;
+  renderIssues();
+  try {
+    const items = await invoke("get_issues", { state, refresh: Boolean(refresh) });
+    if (request !== issueRequest) return;
+    issueCache[state] = items;
+    renderIssues();
+  } catch (e) {
+    if (request !== issueRequest) return;
+    issueCache[state] = [];
+    renderIssues(t("Não foi possível carregar as issues: {0}", [String(e)]));
+  }
+}
+
+function setIssuesTab(state) {
+  if (state === currentIssueState) return;
+  currentIssueState = state;
+  for (const [name, button] of [["open", "issues_tab_open"], ["closed", "issues_tab_closed"]]) {
+    document.getElementById(button).setAttribute("aria-selected", String(name === state));
+  }
+  document.getElementById("issues_filter").value = "";
+  loadIssues(false);
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   // The macOS rows stay hidden until load() knows the platform.
   document.getElementById("menubar_only").addEventListener("change", syncMenuBarIconRow);
@@ -507,6 +621,60 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("add_account").addEventListener("click", addAccount);
   renderContributors();
+  document.getElementById("issues_refresh").addEventListener("click", () => loadIssues(true));
+  document.getElementById("issues_tab_open").addEventListener("click", () => setIssuesTab("open"));
+  document.getElementById("issues_tab_closed").addEventListener("click", () => setIssuesTab("closed"));
+  document.getElementById("issues_filter").addEventListener("input", () => renderIssues());
+  document.getElementById("issues_new").addEventListener("click", () => {
+    document.getElementById("issues_form").hidden = false;
+    document.getElementById("issue_title").focus();
+  });
+  document.getElementById("issue_cancel").addEventListener("click", () => {
+    document.getElementById("issues_form").hidden = true;
+  });
+  document.getElementById("issues_form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = document.getElementById("issues_form");
+    const submit = document.getElementById("issue_submit");
+    const fields = {
+      title: document.getElementById("issue_title"),
+      body: document.getElementById("issue_body"),
+      labels: document.getElementById("issue_labels"),
+    };
+    submit.disabled = true;
+    try {
+      const issue = await invoke("create_issue", {
+        title: fields.title.value,
+        body: fields.body.value,
+        labels: fields.labels.value,
+      });
+      form.hidden = true;
+      for (const field of Object.values(fields)) field.value = "";
+      issueCache.open = Array.isArray(issueCache.open)
+        ? [issue, ...issueCache.open.filter((i) => i.number !== issue.number)]
+        : [issue];
+      if (currentIssueState !== "open") setIssuesTab("open");
+      else renderIssues();
+      flash(t("Issue #{0} enviada.", [issue.number]), 6000);
+    } catch (err) {
+      // No relay deployed for this build, or it is unreachable: keep the old
+      // path so the user can still file the issue on GitHub.
+      try {
+        await invoke("open_new_issue", {
+          title: fields.title.value,
+          body: fields.body.value,
+          labels: fields.labels.value,
+        });
+        form.hidden = true;
+        flash(t("O GitHub foi aberto. Envie a issue por lá e clique em Atualizar."), 6000);
+      } catch (fallback) {
+        flash(String(err || fallback), 6000);
+      }
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  loadIssues(false);
   document.getElementById('startup_account').addEventListener('change', event => {
     const id = event.target.value;
     accountAction(() => invoke('set_default_account', { id }));

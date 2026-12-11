@@ -10,7 +10,7 @@
   </head>
   <body>
     <header class="app-header"><div><strong>Configurações</strong><span>whatRust</span></div><button id="back-to-chat" type="button" class="secondary back-button" aria-label="Voltar ao WhatsApp" title="Voltar ao WhatsApp" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5 M12 5l-7 7 7 7"/></svg><span>Voltar ao WhatsApp</span></button></header>
-    <div class="settings-layout"><nav class="settings-nav" aria-label="Configurações"><a href="#sec-contas">Contas</a><a href="#sec-notificacoes">Notificações</a><a href="#sec-aparencia">Aparência</a><a href="#sec-seguranca">Segurança</a><a href="#sec-sistema">Inicialização</a><a href="#sec-rede">Rede</a><a href="#sec-atalhos">Atalhos</a><a href="#sec-diagnostico">Diagnóstico</a><a class="nav-about" href="#sec-atualizacoes"><span class="nav-about-text"><span>Sobre o whatRust</span><span class="nav-version" id="nav_version"></span></span></a></nav>
+    <div class="settings-layout"><nav class="settings-nav" aria-label="Configurações"><a href="#sec-contas">Contas</a><a href="#sec-notificacoes">Notificações</a><a href="#sec-aparencia">Aparência</a><a href="#sec-seguranca">Segurança</a><a href="#sec-sistema">Inicialização</a><a href="#sec-rede">Rede</a><a href="#sec-atalhos">Atalhos</a><a href="#sec-diagnostico">Diagnóstico</a><a href="#sec-problemas">Problemas</a><a class="nav-about" href="#sec-atualizacoes"><span class="nav-about-text"><span>Sobre o whatRust</span><span class="nav-version" id="nav_version"></span></span></a></nav>
     <!-- Local preferences use familiar WhatsApp rows: titled
          groups of boxed-list rows, a title + subtitle on the left and the control
          on the right. Element ids are what main.js uses; keep them stable. -->
@@ -309,6 +309,39 @@
       <p id="diagnostic-note" class="group-note" role="status"></p><div id="route-status" class="boxed-list"></div>
       <h3>Atividade desta sessão</h3><p class="group-note">Somente horário, conta e resultado. Não armazena o texto das mensagens.</p>
       <div class="boxed-list"><label class="row"><span class="row-text"><span class="row-title">Registrar atividade</span><span class="row-subtitle">Desative para pausar: novos eventos não aparecem aqui. O registro volta a vazio ao reiniciar o whatRust.</span></span><input type="checkbox" class="switch" id="activity-recording" checked></label><div class="row"><span class="row-text">Apagar o registro atual</span><button id="clear-activity" class="secondary" type="button">Limpar</button></div></div><div id="notification-history" class="boxed-list"></div>
+      </section>
+      <section class="group" id="sec-problemas">
+        <div class="issues-head">
+          <button type="button" id="issues_refresh" class="secondary">Atualizar</button>
+          <h2 class="group-title">Problemas</h2>
+        </div>
+        <div class="issues-tabs" role="tablist" aria-label="Problemas">
+          <button type="button" id="issues_tab_open" role="tab" aria-selected="true">Abertas</button>
+          <button type="button" id="issues_tab_closed" role="tab" aria-selected="false">Fechadas</button>
+          <button type="button" id="issues_new" class="secondary">Nova issue</button>
+        </div>
+        <input type="text" id="issues_filter" placeholder="Filtrar por título ou etiqueta" aria-label="Filtrar por título ou etiqueta" />
+        <p id="issues_note" class="group-note" role="status" aria-live="polite"></p>
+        <ul id="issues_list" class="issues-list"></ul>
+        <form id="issues_form" class="issues-form" hidden>
+          <label class="issue-field">
+            <span class="row-title">Título</span>
+            <input type="text" id="issue_title" maxlength="256" required />
+          </label>
+          <label class="issue-field">
+            <span class="row-title">Descrição (Markdown)</span>
+            <textarea id="issue_body" rows="8" maxlength="8192"></textarea>
+          </label>
+          <label class="issue-field">
+            <span class="row-title">Etiquetas (separadas por vírgula)</span>
+            <input type="text" id="issue_labels" maxlength="256" />
+          </label>
+          <p class="group-note">A issue é enviada pelo relay do whatRust, sem sair do aplicativo.</p>
+          <div class="group-actions">
+            <button type="submit" id="issue_submit">Enviar issue</button>
+            <button type="button" id="issue_cancel" class="secondary">Cancelar</button>
+          </div>
+        </form>
       </section>
       <section class="group" id="sec-atualizacoes">
         <h2 class="group-title">Sobre o whatRust</h2>
