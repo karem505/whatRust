@@ -184,8 +184,11 @@ pub fn initialize(app: &AppHandle, hidden: bool) -> tauri::Result<Window> {
     prepare_view(&shell_view);
     #[cfg(target_os = "linux")]
     pin_shell_height(&shell_view);
-    #[cfg(not(target_os = "linux"))]
-    let _ = shell_view;
+    // Issue #143: a child view is visible as soon as it is added, so the shell
+    // (profile picker and top bar) painted for a frame before layout had decided
+    // whether to show the account or the picker. Start hidden; layout reveals it
+    // when it is actually needed.
+    set_view_visible(app, &shell_view, false);
     let a = app.clone();
     w.on_window_event(move |event| match event {
         tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
