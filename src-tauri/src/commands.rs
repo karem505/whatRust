@@ -431,7 +431,12 @@ pub fn restart_app(window: tauri::Webview, app: tauri::AppHandle) -> Result<(), 
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
-    app.restart();
+    // request_restart() exits through the event loop, so RunEvent::Exit fires
+    // (single-instance socket and global shortcut released) before the new
+    // process starts. restart() skips that when a command runs on the main
+    // thread.
+    app.request_restart();
+    Ok(())
 }
 
 /// Everything Settings → Updates shows. Local settings window only, and not while locked.
@@ -1316,7 +1321,8 @@ pub fn reset_app_lock(
         return Err(tr("A redefinição precisa ser confirmada.").into());
     }
     crate::applock::request_reset(&app)?;
-    app.restart();
+    app.request_restart();
+    Ok(())
 }
 
 #[cfg(test)]
