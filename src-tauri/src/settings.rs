@@ -76,6 +76,11 @@ pub struct Settings {
     /// Theme: `system` (default, follows WhatsApp and the OS), `light` or
     /// `dark`. Applies immediately. See `theme`.
     pub theme: String,
+    /// How to reach accounts when several are configured (issue #180):
+    /// `tabs` shows a colour-coded tab bar, `classic` keeps the account button
+    /// and its menu. The classic value is the default, so existing users keep
+    /// the behaviour they already have; a single account is unaffected.
+    pub account_switch: String,
     /// Linux: `auto` uses the GPU, except on GPUs too old for WebKit's GPU
     /// compositor; `software` always renders in software (issue #87). Read at
     /// startup, so a change applies after a restart. See `gpu`.
@@ -140,6 +145,7 @@ impl Default for Settings {
             auto_update_install: true,
             title_bar: crate::decorations::AUTO.to_string(),
             theme: crate::theme::SYSTEM.to_string(),
+            account_switch: SWITCH_CLASSIC.to_string(),
             rendering: RENDERING_AUTO.to_string(),
             hide_app_banner: true,
             page_overlays: true,
@@ -150,6 +156,19 @@ impl Default for Settings {
             quiet_start: "22:00".to_string(),
             quiet_end: "08:00".to_string(),
         }
+    }
+}
+
+/// Settings → Accounts: how to switch between several accounts (issue #180).
+pub const SWITCH_CLASSIC: &str = "classic";
+pub const SWITCH_TABS: &str = "tabs";
+
+/// Unknown values fall back to the classic account button, so an older or
+/// hand-edited settings.json never silently changes how accounts are reached.
+pub fn sanitize_account_switch(value: &str) -> String {
+    match value {
+        SWITCH_TABS => SWITCH_TABS.to_string(),
+        _ => SWITCH_CLASSIC.to_string(),
     }
 }
 
@@ -308,6 +327,7 @@ impl Settings {
             .filter(|f| !f.trim().is_empty());
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
+        self.account_switch = sanitize_account_switch(&self.account_switch);
         self.rendering = sanitize_rendering(&self.rendering);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
         if parse_hhmm(&self.quiet_start).is_none() {
@@ -598,6 +618,18 @@ mod tests {
         let off = off.sanitized();
         assert!(!off.show_unread_counts);
         assert!(!off.show_profile_picker);
+    }
+
+    #[test]
+    fn account_switch_defaults_to_classic_and_sanitizes() {
+        use super::{SWITCH_CLASSIC, SWITCH_TABS};
+        let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
+        assert_eq!(s.account_switch, SWITCH_CLASSIC);
+        assert_eq!(s.sanitized().account_switch, SWITCH_CLASSIC);
+        let tabs: Settings = serde_json::from_str(r#"{"account_switch":"tabs"}"#).unwrap();
+        assert_eq!(tabs.sanitized().account_switch, SWITCH_TABS);
+        let bad: Settings = serde_json::from_str(r#"{"account_switch":"<script>"}"#).unwrap();
+        assert_eq!(bad.sanitized().account_switch, SWITCH_CLASSIC);
     }
 
     #[test]

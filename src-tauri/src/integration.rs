@@ -56,23 +56,42 @@ pub struct DisplayAccount {
     pub unread: u32,
     pub detached: bool,
     pub is_default: bool,
+    /// Identity colour for tabs/cards (issue #180).
+    pub color: String,
+    /// Effective theme for this account (its override or the global one).
+    pub theme: String,
 }
 pub fn display_accounts(app: &AppHandle) -> Vec<DisplayAccount> {
     let f = accounts::load(app);
+    let global_theme = crate::settings::load(app).theme;
     let counts = app.state::<accounts::UnreadMap>().lock().unwrap().clone();
     let startup = accounts::startup_account(&f).map(|a| a.id.clone());
     let mut list = f.accounts.clone();
     list.sort_by_key(|a| a.order);
     list.into_iter()
-        .map(|a| DisplayAccount {
-            id: a.id.clone(),
-            name: a.name,
-            unread: crate::unread::visible(counts.get(&a.id).copied().unwrap_or(0)),
-            detached: cfg!(windows)
+        .enumerate()
+        .map(|(position, a)| {
+            // Read every field before moving `name` into the view; touching a
+            // partially moved `Account` here was a borrow-check failure.
+            let id = a.id.clone();
+            let name = a.name.clone();
+            let color = accounts::color_for(&a, position);
+            let theme = accounts::theme_for(&a, &global_theme);
+            let unread = crate::unread::visible(counts.get(&id).copied().unwrap_or(0));
+            let detached = cfg!(windows)
                 && app
-                    .get_webview(&accounts::window_label(&a.id))
-                    .is_some_and(|v| v.window().label().starts_with("detached-")),
-            is_default: startup.as_deref() == Some(&a.id),
+                    .get_webview(&accounts::window_label(&id))
+                    .is_some_and(|v| v.window().label().starts_with("detached-"));
+            let is_default = startup.as_deref() == Some(&id);
+            DisplayAccount {
+                id,
+                name,
+                unread,
+                detached,
+                is_default,
+                color,
+                theme,
+            }
         })
         .collect()
 }
@@ -84,9 +103,14 @@ pub struct BridgeState {
     pub notification_epoch: u64,
     pub notifications_locked: bool,
     pub windows: bool,
+    /// `tabs` shows the account tab bar; `classic` keeps the button/menu.
+    pub switch_style: String,
 }
 fn bridge_state(app: &AppHandle, label: &str) -> BridgeState {
     BridgeState {
+        switch_style: crate::settings::sanitize_account_switch(
+            &crate::settings::load(app).account_switch,
+        ),
         accounts: if crate::lock::is_unlocked(app) {
             display_accounts(app)
         } else {
