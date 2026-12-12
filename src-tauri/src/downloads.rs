@@ -10,6 +10,7 @@
 //! file someone sent in a chat must not be one call away from running.
 
 use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -83,6 +84,14 @@ impl Downloads {
         None
     }
 
+    /// The destination recorded when the download was requested, if it has not
+    /// finished yet. macOS reports no path on finish, so this is the only way to
+    /// find the file for auto-extraction (issue #160).
+    pub fn requested_path(&self, url: &str) -> Option<PathBuf> {
+        let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.requested.get(url).cloned()
+    }
+
     /// Record a finished download and return its id. `path` is what the engine
     /// reported; without it, the destination chosen at request time is used.
     pub fn finished(&self, url: &str, path: Option<PathBuf>) -> Option<(u64, PathBuf)> {
@@ -136,6 +145,13 @@ pub fn is_risky(path: &Path) -> bool {
     };
     let ext = ext.to_ascii_lowercase();
     !SAFE_TO_OPEN.contains(&ext.as_str())
+}
+
+/// Whether this download is a `.zip` archive (issue #160).
+pub fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
 /// The page call that shows the toast. Only the file *name* goes to the page.
@@ -384,6 +400,173 @@ pub fn add_sniffed_extension(path: PathBuf) -> PathBuf {
         return path;
     }
     renamed
+}
+
+/// A path inside `root` for one ZIP entry name, or `None` when the entry could
+/// escape it (`../`, an absolute path, a drive letter). Backslashes are treated
+/// as separators so an archive built on Windows cannot sneak past the check.
+fn safe_entry_path(root: &Path, name: &str) -> Option<PathBuf> {
+    let mut out = root.to_path_buf();
+    let mut any = false;
+    for part in name.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || part.contains(':') {
+            return None;
+        }
+        out.push(part);
+        any = true;
+    }
+    any.then_some(out)
+}
+
+/// A path that does not overwrite an existing file, using the same
+/// `name (1).ext` scheme as [`place_in`].
+fn unique_file(path: PathBuf) -> PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (base, ext) = name
+        .split_once('.')
+        .map(|(b, e)| (b.to_string(), format!(".{e}")))
+        .unwrap_or((name.clone(), String::new()));
+    let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut counter = 1;
+    loop {
+        let candidate = parent.join(format!("{base} ({counter}){ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
+fn read_at(file: &mut std::fs::File, at: u64, buf: &mut [u8]) -> Result<(), String> {
+    file.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
+    file.read_exact(buf).map_err(|e| e.to_string())
+}
+
+fn le16(b: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(..2)?.try_into().ok()?))
+}
+
+fn le32(b: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?))
+}
+
+/// Issue #160: extract a finished `.zip` download into `dir` and delete the
+/// archive. Returns how many files were written. Entries that would leave
+/// `dir`, encrypted entries and ZIP64 archives abort the extraction (the
+/// caller keeps the archive so nothing is lost). Existing files are never
+/// overwritten.
+pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
+    const EOCD: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+    const CENTRAL: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
+    const LOCAL: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
+
+    let mut file = std::fs::File::open(zip).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    // The end-of-central-directory record is 22 bytes plus an optional comment
+    // of up to 65,535 bytes.
+    let tail_len = std::cmp::min(len, 22 + 65_535) as usize;
+    if tail_len < 22 {
+        return Err("ZIP vazio ou truncado".into());
+    }
+    let mut tail = vec![0u8; tail_len];
+    read_at(&mut file, len - tail_len as u64, &mut tail)?;
+    let eocd = (0..=tail.len() - 22)
+        .rev()
+        .find(|&i| tail[i..i + 4] == EOCD)
+        .ok_or_else(|| "fim do diretório ZIP não encontrado".to_string())?;
+    let entries = le16(&tail[eocd + 10..]).unwrap_or(0) as usize;
+    let cd_size = le32(&tail[eocd + 12..]).unwrap_or(0) as u64;
+    let cd_offset = le32(&tail[eocd + 16..]).unwrap_or(0) as u64;
+    if cd_offset == u32::MAX as u64 || cd_size == u32::MAX as u64 || entries == u16::MAX as usize {
+        return Err("ZIP64 não é suportado".into());
+    }
+    if cd_offset + cd_size > len {
+        return Err("diretório ZIP corrompido".into());
+    }
+
+    let mut pos = cd_offset;
+    let mut written = 0usize;
+    for _ in 0..entries {
+        let mut header = [0u8; 46];
+        read_at(&mut file, pos, &mut header)?;
+        if header[..4] != CENTRAL {
+            return Err("entrada ZIP inválida".into());
+        }
+        let flags = le16(&header[8..]).unwrap_or(0);
+        let method = le16(&header[10..]).unwrap_or(0);
+        let compressed = le32(&header[20..]).unwrap_or(0) as u64;
+        let name_len = le16(&header[28..]).unwrap_or(0) as u64;
+        let extra_len = le16(&header[30..]).unwrap_or(0) as u64;
+        let comment_len = le16(&header[32..]).unwrap_or(0) as u64;
+        let local_offset = le32(&header[42..]).unwrap_or(0) as u64;
+        if compressed == u32::MAX as u64 || local_offset == u32::MAX as u64 {
+            return Err("ZIP64 não é suportado".into());
+        }
+        let mut raw_name = vec![0u8; name_len as usize];
+        read_at(&mut file, pos + 46, &mut raw_name)?;
+        let name = String::from_utf8_lossy(&raw_name);
+        pos += 46 + name_len + extra_len + comment_len;
+
+        if flags & 0x1 != 0 {
+            return Err("ZIP protegido por senha não é suportado".into());
+        }
+        let Some(dest) = safe_entry_path(dir, &name) else {
+            crate::dlog::log("download: skipping a ZIP entry that leaves the folder");
+            continue;
+        };
+        if name.ends_with('/') || name.ends_with('\\') {
+            std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+            continue;
+        }
+
+        let mut local = [0u8; 30];
+        read_at(&mut file, local_offset, &mut local)?;
+        if local[..4] != LOCAL {
+            return Err("cabeçalho ZIP inválido".into());
+        }
+        let local_name_len = le16(&local[26..]).unwrap_or(0) as u64;
+        let local_extra_len = le16(&local[28..]).unwrap_or(0) as u64;
+        let data_start = local_offset + 30 + local_name_len + local_extra_len;
+
+        let Some(parent) = dest.parent() else {
+            continue;
+        };
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let dest = unique_file(dest);
+        let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+        let mut input =
+            std::io::BufReader::new(std::fs::File::open(zip).map_err(|e| e.to_string())?);
+        input
+            .seek(SeekFrom::Start(data_start))
+            .map_err(|e| e.to_string())?;
+        let mut input = input.take(compressed);
+        match method {
+            0 => {
+                std::io::copy(&mut input, &mut out).map_err(|e| e.to_string())?;
+            }
+            8 => {
+                let mut decoder = flate2::read::DeflateDecoder::new(input);
+                std::io::copy(&mut decoder, &mut out).map_err(|e| e.to_string())?;
+            }
+            other => {
+                return Err(format!("método de compressão ZIP {other} não suportado"));
+            }
+        }
+        out.flush().map_err(|e| e.to_string())?;
+        written += 1;
+    }
+
+    std::fs::remove_file(zip).map_err(|e| e.to_string())?;
+    Ok(written)
 }
 
 #[cfg(any(windows, test))]
@@ -662,6 +845,18 @@ mod tests {
     }
 
     #[test]
+    fn the_requested_destination_is_visible_until_the_download_finishes() {
+        let d = Downloads::default();
+        d.requested("https://x/zip", Path::new("/dl/media.zip"));
+        assert_eq!(
+            d.requested_path("https://x/zip"),
+            Some(PathBuf::from("/dl/media.zip"))
+        );
+        d.failed("https://x/zip");
+        assert_eq!(d.requested_path("https://x/zip"), None);
+    }
+
+    #[test]
     fn the_record_is_bounded() {
         let d = Downloads::default();
         let (first, _) = d.finished("u", Some("/dl/0".into())).unwrap();
@@ -899,5 +1094,117 @@ mod tests {
 
         discard_staged(&staged_a);
         discard_staged(&staged_b);
+    }
+
+    /// Build a small ZIP archive. `deflate` chooses method 8 over stored (0), so
+    /// both extraction paths are covered without a zip-writing dependency.
+    fn make_zip(path: &Path, entries: &[(&str, &[u8], bool)]) {
+        use flate2::write::DeflateEncoder;
+        use flate2::Compression;
+
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data, deflate) in entries {
+            let payload = if *deflate {
+                let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+                enc.write_all(data).unwrap();
+                enc.finish().unwrap()
+            } else {
+                data.to_vec()
+            };
+            let method: u16 = if *deflate { 8 } else { 0 };
+            let offset = out.len() as u32;
+            let name = name.as_bytes();
+            out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&method.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name);
+            out.extend_from_slice(&payload);
+
+            central.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&method.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = central.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn zips_extract_into_the_folder_and_the_archive_is_removed() {
+        let d = scratch("unzip");
+        let zip = d.join("media.zip");
+        make_zip(
+            &zip,
+            &[
+                ("chat/photo.jpg", b"JPEG", false),
+                ("chat/clip.mp4", b"MP4DATA", true),
+                ("../escape.txt", b"no", false),
+            ],
+        );
+        let dest = d.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert_eq!(extract_zip(&zip, &dest).unwrap(), 2);
+        assert!(!zip.exists());
+        assert_eq!(std::fs::read(dest.join("chat/photo.jpg")).unwrap(), b"JPEG");
+        assert_eq!(
+            std::fs::read(dest.join("chat/clip.mp4")).unwrap(),
+            b"MP4DATA"
+        );
+        assert!(!d.join("escape.txt").exists(), "zip slip wrote outside");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn zips_never_overwrite_existing_files() {
+        let d = scratch("unzip-unique");
+        std::fs::write(d.join("photo.jpg"), b"old").unwrap();
+        let zip = d.join("media.zip");
+        make_zip(&zip, &[("photo.jpg", b"new", false)]);
+        assert_eq!(extract_zip(&zip, &d).unwrap(), 1);
+        assert!(!zip.exists());
+        assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), b"old");
+        assert_eq!(std::fs::read(d.join("photo (1).jpg")).unwrap(), b"new");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn zip_detection_ignores_case_and_other_extensions() {
+        assert!(is_zip(Path::new("/dl/media.ZIP")));
+        assert!(is_zip(Path::new("/dl/media.zip")));
+        assert!(!is_zip(Path::new("/dl/media.7z")));
+        assert!(!is_zip(Path::new("/dl/zip")));
     }
 }
