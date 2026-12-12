@@ -44,5 +44,6 @@ window.refresh=async(currentId)=>{
 document.getElementById("settings").onclick=()=>invoke("open_app_panel");
 // The logo opens the same account menu as the switcher next to it (issue #128).
 document.getElementById("logo").onclick=()=>{select.focus();try{select.showPicker();}catch{}};
+document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key===","){e.preventDefault();invoke("open_app_panel");}});
 select.onchange=()=>{fitSelectedName();invoke("open_account",{id:select.value}).catch(()=>refresh());};
 refresh();
