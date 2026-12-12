@@ -64,10 +64,12 @@ pub fn sanitize_color(value: Option<&str>) -> Option<String> {
     }
 }
 
-/// The colour shown for an account: its own choice, or the palette by position.
-pub fn color_for(account: &Account, position: usize) -> String {
+/// The colour shown for an account: its own choice, or the palette by its stable
+/// `order`. Using `order` rather than the current index in the UI list keeps the
+/// other accounts' automatic colours from shifting when an earlier one is removed.
+pub fn color_for(account: &Account) -> String {
     sanitize_color(account.color.as_deref())
-        .unwrap_or_else(|| PALETTE[position % PALETTE.len()].to_string())
+        .unwrap_or_else(|| PALETTE[account.order as usize % PALETTE.len()].to_string())
 }
 
 /// The theme in effect for an account: its override wins over the global one.
@@ -79,12 +81,21 @@ pub fn theme_for(account: &Account, global: &str) -> String {
         .unwrap_or_else(|| crate::theme::sanitize(global))
 }
 
-/// Set (or clear with `None`) one account's identity colour.
+/// Set one account's identity colour. A blank value clears it and restores the
+/// automatic palette colour; anything non-blank must be a valid `#RRGGBB`, or
+/// the caller gets an error instead of silently losing the colour it had.
 pub fn set_color(f: &mut AccountsFile, id: &str, value: Option<&str>) -> Result<(), String> {
     let Some(acct) = f.accounts.iter_mut().find(|a| a.id == id) else {
         return Err(trf("Conta não encontrada: {0}", &[&id]));
     };
-    acct.color = sanitize_color(value);
+    let value = value.map(str::trim).filter(|s| !s.is_empty());
+    acct.color = match value {
+        None => None,
+        Some(raw) => Some(
+            sanitize_color(Some(raw))
+                .ok_or_else(|| trf("Cor de conta inválida: {0}", &[&raw]))?,
+        ),
+    };
     Ok(())
 }
 
@@ -415,8 +426,23 @@ mod tests {
     #[test]
     fn identity_colours_default_are_automatic_and_wrap() {
         let f = AccountsFile::default();
-        assert_eq!(color_for(&f.accounts[0], 0), PALETTE[0]);
-        assert_eq!(color_for(&f.accounts[0], PALETTE.len()), PALETTE[0]);
+        assert_eq!(color_for(&f.accounts[0]), PALETTE[0]);
+        let mut wrapped = f.accounts[0].clone();
+        wrapped.order = PALETTE.len() as u32;
+        assert_eq!(color_for(&wrapped), PALETTE[0]);
+    }
+
+    #[test]
+    fn automatic_colours_do_not_shift_when_an_earlier_account_is_removed() {
+        let mut f = AccountsFile::default();
+        let second = add(&mut f, "Work");
+        let third = add(&mut f, "Personal");
+        let second_color = color_for(&f.accounts[1]);
+        let third_color = color_for(&f.accounts[2]);
+        remove(&mut f, "default").unwrap();
+        assert_eq!(color_for(&f.accounts[0]), second_color);
+        assert_eq!(color_for(&f.accounts[1]), third_color);
+        assert_ne!(second.id, third.id);
     }
 
     #[test]
@@ -432,9 +458,12 @@ mod tests {
         let mut f = AccountsFile::default();
         let other = add(&mut f, "Work");
         set_color(&mut f, &other.id, Some("#123abc")).unwrap();
-        assert_eq!(color_for(&f.accounts[1], 1), "#123ABC");
-        set_color(&mut f, &other.id, None).unwrap();
-        assert_eq!(color_for(&f.accounts[1], 1), PALETTE[1]);
+        assert_eq!(color_for(&f.accounts[1]), "#123ABC");
+        let err = set_color(&mut f, &other.id, Some("not-a-colour")).unwrap_err();
+        assert!(err.contains("inválida"), "{err}");
+        assert_eq!(color_for(&f.accounts[1]), "#123ABC", "an invalid value must not wipe the colour");
+        set_color(&mut f, &other.id, Some("  ")).unwrap();
+        assert_eq!(color_for(&f.accounts[1]), PALETTE[1]);
         assert!(set_color(&mut f, "nope", None).is_err());
     }
 

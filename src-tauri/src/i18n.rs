@@ -241,6 +241,7 @@ static EN_TABLE: &[(&str, &str)] = &[
     ("Não é possível remover a última conta.", "The last account cannot be removed."),
     ("Conta não encontrada: {0}", "Account not found: {0}"),
     ("Conta não encontrada", "Account not found"),
+    ("Cor de conta inválida: {0}", "Invalid account colour: {0}"),
     ("A ordem deve conter todas as contas uma única vez", "The order must contain every account exactly once"),
     ("Conta não está aberta", "The account is not open"),
     ("{0}; e não foi possível restaurar a conta: {1}", "{0}; and the account could not be restored: {1}"),

@@ -463,6 +463,9 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
     crate::appicon::apply(app, s.custom_icon, false);
     crate::decorations::apply_all(app, &s.title_bar);
     crate::theme::apply(app, &s.theme);
+    // The account switch style is read by the in-page adapter; push it now so
+    // choosing tabs (or going back to the button) takes effect without a reload.
+    crate::integration::broadcast(app);
 
     // Menu-bar mode is only available where a hidden WKWebView keeps running
     // (macOS 14+); elsewhere the setting is ignored rather than dropping every
