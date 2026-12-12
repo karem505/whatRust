@@ -330,6 +330,14 @@
     "Redefinir o whatRust?": "Reset whatRust?",
     "Redefinir": "Reset",
     "Não foi possível redefinir o aplicativo. Tente novamente.": "Could not reset the app. Try again.",
+    // account tabs and per-account themes (issue #180)
+    "Acesso às contas": "Account access",
+    "Escolha entre abas coloridas no topo ou o botão de contas tradicional.": "Choose between coloured tabs at the top or the classic account button.",
+    "Botão de contas": "Account button",
+    "Abas de contas": "Account tabs",
+    "Cor da conta": "Account colour",
+    "Cor automática": "Automatic colour",
+    "Tema da conta": "Account theme",
     // dialogs
     "Cancelar": "Cancel",
     "Este campo não pode ficar vazio.": "This field cannot be empty."

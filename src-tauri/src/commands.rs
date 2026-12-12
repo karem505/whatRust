@@ -701,10 +701,20 @@ pub struct AccountView {
     pub photo: Option<String>,
     /// Whether this account may raise OS notifications and play alert tones.
     pub notifications: bool,
+    /// Identity colour for tabs/cards (issue #180).
+    pub color: String,
+    /// Whether that colour was chosen by the user (false = automatic palette).
+    pub color_custom: bool,
+    /// Effective theme for this account (its override or the global one).
+    pub theme: String,
+    /// This account's own theme setting: `system` means it follows the app.
+    /// The settings page edits this value, not the effective `theme`.
+    pub theme_override: String,
 }
 
 fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
     let f = accounts::load(app);
+    let global_theme = crate::settings::load(app).theme;
     let map = app.state::<UnreadMap>();
     let map = crate::lock::guard(&map);
     let mut views: Vec<AccountView> = f
@@ -723,6 +733,10 @@ fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
             is_default: accounts::startup_account(&f).is_some_and(|startup| startup.id == a.id),
             photo: crate::accountphoto::data_url(app, &a.id),
             notifications: a.notifications,
+            color: accounts::color_for(a),
+            color_custom: a.color.is_some(),
+            theme: accounts::theme_for(a, &global_theme),
+            theme_override: crate::theme::sanitize(a.theme.as_deref().unwrap_or(crate::theme::SYSTEM)),
         })
         .collect();
     views.sort_by_key(|v| v.order);
@@ -879,6 +893,9 @@ pub async fn add_account(
     }
 
     let is_default = accounts::startup_account(&f).is_some_and(|startup| startup.id == acct.id);
+    // Read the new account before moving its fields into the view.
+    let color = accounts::color_for(&acct);
+    let theme = accounts::theme_for(&acct, &crate::settings::load(&app).theme);
     Ok(AccountView {
         id: acct.id,
         name: acct.name,
@@ -889,6 +906,10 @@ pub async fn add_account(
         detached: false,
         photo: None,
         notifications: true,
+        color,
+        color_custom: false,
+        theme,
+        theme_override: crate::theme::SYSTEM.to_string(),
     })
 }
 
@@ -975,6 +996,48 @@ pub async fn set_account_notifications(
     accounts::set_notifications(&mut f, &id, on)?;
     accounts::save(&app, &f).map_err(|e| e.to_string())?;
     crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::integration::broadcast(&app);
+    Ok(())
+}
+
+/// Per-account identity colour (issue #180). `null` restores the automatic
+/// palette colour; a hex value is validated before it reaches any page.
+#[tauri::command]
+pub async fn set_account_color(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    id: String,
+    color: Option<String>,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let _guard = accounts::lock_mutations();
+    let mut f = accounts::load(&app);
+    accounts::set_color(&mut f, &id, color.as_deref())?;
+    accounts::save(&app, &f).map_err(|e| e.to_string())?;
+    crate::integration::broadcast(&app);
+    Ok(())
+}
+
+/// Per-account theme override (issue #180). `system` clears the override so
+/// the account follows the app-wide theme again.
+#[tauri::command]
+pub async fn set_account_theme(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    id: String,
+    theme: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let _guard = accounts::lock_mutations();
+    let mut f = accounts::load(&app);
+    accounts::set_theme(&mut f, &id, &theme)?;
+    accounts::save(&app, &f).map_err(|e| e.to_string())?;
     crate::integration::broadcast(&app);
     Ok(())
 }

@@ -229,6 +229,44 @@ async function testPasswordIsNotTrimmed() {
   assert((await p) === " hunter2 ", "value passed through untrimmed");
 }
 
+async function testNativeColourPicker() {
+  console.log("a colour prompt uses the native input and validates the initial value");
+  const { doc, Dlg } = makeHarness();
+
+  let p = Dlg.prompt("", { title: "Account colour", inputType: "color", value: "#1DAA61" });
+  await settled();
+  const input = backdropOf(doc).find("dlg-input");
+  assert(input.tagName === "INPUT" && input.type === "color", "a colour input, not a text box");
+  assert(input.value === "#1DAA61", "prefilled with the current colour");
+  input.value = "#A855F7";
+  clickOk(doc);
+  assert((await p) === "#A855F7", "resolves the chosen colour");
+
+  p = Dlg.prompt("", { title: "Account colour", inputType: "color", value: "red" });
+  await settled();
+  assert(backdropOf(doc).find("dlg-input").value === "#1DAA61", "invalid values fall back to a valid colour");
+  clickCancel(doc);
+  await p;
+}
+
+async function testSelectOptions() {
+  console.log("a choice prompt renders a native select with the given options");
+  const { doc, Dlg } = makeHarness();
+  const p = Dlg.prompt("", {
+    title: "Account theme",
+    options: [["system", "System"], ["light", "Light"], ["dark", "Dark"]],
+    value: "light",
+  });
+  await settled();
+  const input = backdropOf(doc).find("dlg-input");
+  assert(input.tagName === "SELECT", "a select element");
+  assert(input.children.length === 3, "all choices are offered");
+  assert(input.value === "light", "the current choice is selected");
+  input.value = "dark";
+  doc.key("Enter");
+  assert((await p) === "dark", "Enter resolves the chosen value");
+}
+
 async function testFocusIsRestored() {
   console.log("focus returns to whatever opened the dialog");
   const { doc, Dlg } = makeHarness();
@@ -262,6 +300,8 @@ const tests = [
   testEnterAccepts,
   testEmptyInputIsRefusedNotResolved,
   testPasswordIsNotTrimmed,
+  testNativeColourPicker,
+  testSelectOptions,
   testFocusIsRestored,
   testKeyListenerIsReleased,
 ];

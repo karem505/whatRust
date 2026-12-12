@@ -3,14 +3,79 @@
   function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
   if (!(window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) || location.origin !== "https://web.whatsapp.com") return;
   var state = { accounts: [], current_id: "", native_notifications: false };
-  var misses = 0, host, root, menu, gear, accountButton, accountName, accountBadge, status, lastReport = "", observer, scheduled, resizeObserver, resizeTarget, themeObserver;
+  var misses = 0, host, root, menu, gear, accountButton, accountName, accountBadge, status, lastReport = "", observer, scheduled, resizeObserver, resizeTarget, themeObserver, tabs, appliedAccountTheme = "", tintStyle, tintApplied = "";
   function call(cmd, args) { var t=window.__TAURI__;if(!t||!t.core)return Promise.resolve(null);return t.core.invoke(cmd, args).catch(function () { return null; }); }
   function button(text, fn) { var b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",function(e){e.stopPropagation();fn();});return b; }
   function openPanel() { if(menu.open)menu.close();call("open_app_panel"); }
   function positionMenu(){var r=accountButton.getBoundingClientRect(),below=Math.max(0,innerHeight-12-r.bottom-8),above=Math.max(0,r.top-20),natural=menu.scrollHeight+2,down=below>=natural||below>=above;menu.style.maxHeight=Math.max(40,Math.min(innerHeight-24,down?below:above))+"px";var height=menu.offsetHeight;menu.style.top=Math.max(12,Math.min(down?r.bottom+8:r.top-height-8,innerHeight-height-12))+"px";menu.style.left=Math.max(12,Math.min(r.left,innerWidth-menu.offsetWidth-12))+"px";}
 
+  // Issue #180: an account may override the app-wide theme. Set it once per
+  // change (a mutation here re-triggers the observer below), then let the
+  // account's own colour identify its tab.
+  function applyAccountTheme(){
+    var own=state.accounts.find(function(a){return a.id===state.current_id;});
+    var theme=own&&own.theme;
+    theme=theme==="light"||theme==="dark"?theme:"";
+    if(theme===appliedAccountTheme)return;
+    appliedAccountTheme=theme;
+    var el=document.documentElement;
+    if(theme){el.style.colorScheme=theme;el.setAttribute("data-wr-account-theme",theme);}
+    else{el.style.removeProperty("color-scheme");el.removeAttribute("data-wr-account-theme");}
+  }
+  // Mix an identity colour with the surface it tints, so the text of outgoing
+  // bubbles stays readable instead of turning black-on-green.
+  function mixColor(hex, dark, amount){
+    var base=dark?16:255;
+    var channel=function(from,to){return Math.round(from*amount+to*(1-amount)).toString(16).padStart(2,"0");};
+    return "#"+channel(parseInt(hex.slice(1,3),16),base)+channel(parseInt(hex.slice(3,5),16),base)+channel(parseInt(hex.slice(5,7),16),base);
+  }
+  // Issue #180: carry the shown account's identity colour into WhatsApp's own
+  // chat surface. A single <style> in <head> is enough: text edits there are
+  // not observed (the observer watches attributes), so this cannot loop.
+  function applyAccountTint(){
+    if(window.__WHATRUST_NO_OVERLAY)return;
+    var own=state.accounts.find(function(a){return a.id===state.current_id;});
+    var color=own&&own.color;
+    if(!/^#[0-9a-f]{6}$/i.test(color||""))color="";
+    var dark=appliedAccountTheme==="dark"||(!appliedAccountTheme&&matchMedia("(prefers-color-scheme: dark)").matches);
+    var signature=color+"|"+dark;
+    if(signature===tintApplied)return;
+    tintApplied=signature;
+    if(!tintStyle){tintStyle=document.createElement("style");tintStyle.id="__whatrust_chat_tint";document.head.appendChild(tintStyle);}
+    if(!color){tintStyle.textContent="";return;}
+    var bubble=mixColor(color,dark,dark?0.38:0.18);
+    tintStyle.textContent=":root{--wr-account-color:"+color+"!important;--outgoing-background:"+bubble+"!important;--outgoing-background-lighter:"+bubble+"!important}"
+      +'[data-id^="true_"] .bubble{background:var(--outgoing-background)!important}';
+  }
   function draw() {
     if(!accountButton)return;
+    applyAccountTheme();
+    applyAccountTint();
+    // An explicit "tabs" choice is exclusive, even with a single account:
+    // falling back to the dropdown button would ignore what the user chose.
+    var tabsOn=state.switch_style==="tabs";
+    if(tabs){
+      tabs.hidden=!tabsOn;
+      if(tabsOn){
+        tabs.replaceChildren();
+        state.accounts.forEach(function(a){
+          var tab=button("",function(){if(menu.open)menu.close();call("switch_account",{id:a.id});});
+          tab.className="tab";tab.setAttribute("role","tab");
+          tab.setAttribute("aria-selected",String(a.id===state.current_id));
+          tab.style.setProperty("--tab-color",/^#[0-9a-f]{6}$/i.test(a.color||"")?a.color:"#1DAA61");
+          var dot=document.createElement("span");dot.className="tab-dot";dot.setAttribute("aria-hidden","true");
+          var label=document.createElement("span");label.className="tab-name";label.textContent=a.name;
+          tab.append(dot,label);
+          if(a.unread){var count=document.createElement("span");count.className="tab-count";count.textContent=a.unread>99?"99+":String(a.unread);tab.appendChild(count);}
+          tab.title=a.name+(a.unread?" · "+a.unread:"");
+          tabs.appendChild(tab);
+        });
+      }
+    }
+    accountButton.hidden=tabsOn;
+    host.style.cssText=tabsOn
+      ?"display:inline-flex;align-items:center;flex:1 1 auto;min-width:0;max-width:none;margin-inline-start:8px;align-self:center"
+      :"display:inline-flex;align-items:center;flex:0 0 auto;min-width:84px;max-width:200px;margin-inline-start:8px;align-self:center";
     var focusKey=root.activeElement && root.activeElement.dataset.item;
     var keepFocus=menu.open && !!focusKey;
     var own=state.accounts.find(function(a){return a.id===state.current_id;});
@@ -42,6 +107,18 @@
       .bar{display:flex;align-items:center;gap:4px;flex:none;height:40px}
       .bar>button{display:inline-flex;align-items:center;justify-content:center;flex:none;height:40px;min-width:40px;padding:8px;border-radius:50%}
       .bar>.account{position:relative;gap:6px;border-radius:20px}
+       /* Windows 11 / Fluent inspired light tab strip. The strip stays a calm
+          neutral surface; each tab's own colour is the dot and the underline
+          of the selected tab, so several accounts read at a glance. */
+       .tabs{display:flex;align-items:stretch;gap:2px;flex:1 1 auto;min-width:0;height:40px;padding:3px 4px 0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border-radius:9px;color-scheme:light dark;background:light-dark(#f3f3f3,#303030)}
+       .tabs::-webkit-scrollbar{display:none}
+       .tab{position:relative;display:inline-flex;align-items:center;gap:6px;flex:0 1 168px;min-width:52px;max-width:168px;height:32px;margin:0;padding:0 10px;border-radius:7px 7px 0 0;background:transparent;color:light-dark(#242424,#f2f2f2);font-weight:500;white-space:nowrap;overflow:hidden}
+       .tab:hover:not([aria-selected="true"]){background:light-dark(#00000010,#ffffff12)}
+       .tab[aria-selected="true"]{background:light-dark(#fff,#3b3b3b);box-shadow:0 -1px 4px #0000001f;color:light-dark(#111,#fff)}
+       .tab[aria-selected="true"]::after{content:"";position:absolute;inset-inline:8px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:var(--tab-color,#1DAA61)}
+       .tab-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--tab-color,#1DAA61)}
+       .tab-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+       .tab-count{flex:none;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--tab-color,#1DAA61);color:#0a0a0a;font:10px/16px system-ui;text-align:center}
       .account-name{max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
       :host([data-compact="true"]) .account-name{display:none}
       .badge{flex:none;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#21c063;color:#0a0a0a;font:10px/16px system-ui;text-align:center}
@@ -53,6 +130,7 @@
       h2{font-size:16px;font-weight:600;margin:4px 12px 10px}p{overflow-wrap:anywhere;font-size:12px;opacity:.65;margin:12px 12px 4px}dialog [aria-current=true]{background:#8696a01f;font-weight:600}
     `;
     var bar=document.createElement("span");bar.className="bar";
+    tabs=document.createElement("span");tabs.className="tabs";tabs.setAttribute("role","tablist");tabs.setAttribute("aria-label",L("Contas","Accounts"));tabs.hidden=true;
     accountButton=button("Contas",function(){draw();if(!menu.open)menu.showModal();positionMenu();accountButton.setAttribute("aria-expanded","true");var b=menu.querySelector("button");if(b)b.focus();});accountButton.className="account";accountButton.textContent="";
     var people=document.createElementNS("http://www.w3.org/2000/svg","svg"),peoplePath=document.createElementNS("http://www.w3.org/2000/svg","path");people.setAttribute("viewBox","0 0 24 24");people.setAttribute("aria-hidden","true");peoplePath.setAttribute("d","M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M13 7a4 4 0 1 1-8 0a4 4 0 0 1 8 0");people.appendChild(peoplePath);
     accountName=document.createElement("span");accountName.className="account-name";
@@ -63,7 +141,7 @@
     // Gear path: Lucide "settings" icon (ISC licence, https://lucide.dev).
     var svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),path=document.createElementNS("http://www.w3.org/2000/svg","path");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");path.setAttribute("d","M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0");svg.appendChild(path);gear.appendChild(svg);
     menu=document.createElement("dialog");menu.setAttribute("aria-label","Contas do whatRust");menu.addEventListener("click",function(e){var r=menu.getBoundingClientRect();if(e.target===menu&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))menu.close();});menu.addEventListener("close",function(){accountButton.setAttribute("aria-expanded","false");accountButton.focus();});
-    bar.append(accountButton,gear);root.append(style,bar,menu);draw();
+    bar.append(tabs,accountButton,gear);root.append(style,bar,menu);draw();
   }
   function resolvedTheme(){
     var candidate=(!host||!host.isConnected)&&anchor();var header=(host&&host.closest("header"))||(candidate&&candidate.header),c=header&&getComputedStyle(header).color;
@@ -179,7 +257,7 @@
     window.addEventListener("resize",mount);
     mount();call("integration_state").then(window.__whatrustState);
     setInterval(function(){call("integration_state").then(window.__whatrustState);mount();},10000);
-    window.addEventListener("pagehide",function(){observer.disconnect();if(resizeObserver)resizeObserver.disconnect();themeObserver.disconnect();window.removeEventListener("resize",mount);});
+    window.addEventListener("pagehide",function(){observer.disconnect();if(resizeObserver)resizeObserver.disconnect();themeObserver.disconnect();window.removeEventListener("resize",mount);if(tintStyle){tintStyle.remove();tintStyle=null;}});
   }
   if(document.body)start();else document.addEventListener("DOMContentLoaded",start,{once:true});
 })();

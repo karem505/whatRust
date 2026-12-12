@@ -21,6 +21,8 @@
     "allow-remove-account",
     "allow-rename-account",
     "allow-set-account-notifications",
+    "allow-set-account-color",
+    "allow-set-account-theme",
     "allow-open-account",
     "allow-set-default-account",
     "allow-get-lock-status",
