@@ -3,14 +3,51 @@
   function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
   if (!(window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) || location.origin !== "https://web.whatsapp.com") return;
   var state = { accounts: [], current_id: "", native_notifications: false };
-  var misses = 0, host, root, menu, gear, accountButton, accountName, accountBadge, status, lastReport = "", observer, scheduled, resizeObserver, resizeTarget, themeObserver;
+  var misses = 0, host, root, menu, gear, accountButton, accountName, accountBadge, status, lastReport = "", observer, scheduled, resizeObserver, resizeTarget, themeObserver, tabs, appliedAccountTheme = "";
   function call(cmd, args) { var t=window.__TAURI__;if(!t||!t.core)return Promise.resolve(null);return t.core.invoke(cmd, args).catch(function () { return null; }); }
   function button(text, fn) { var b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",function(e){e.stopPropagation();fn();});return b; }
   function openPanel() { if(menu.open)menu.close();call("open_app_panel"); }
   function positionMenu(){var r=accountButton.getBoundingClientRect(),below=Math.max(0,innerHeight-12-r.bottom-8),above=Math.max(0,r.top-20),natural=menu.scrollHeight+2,down=below>=natural||below>=above;menu.style.maxHeight=Math.max(40,Math.min(innerHeight-24,down?below:above))+"px";var height=menu.offsetHeight;menu.style.top=Math.max(12,Math.min(down?r.bottom+8:r.top-height-8,innerHeight-height-12))+"px";menu.style.left=Math.max(12,Math.min(r.left,innerWidth-menu.offsetWidth-12))+"px";}
 
+  // Issue #180: an account may override the app-wide theme. Set it once per
+  // change (a mutation here re-triggers the observer below), then let the
+  // account's own colour identify its tab.
+  function applyAccountTheme(){
+    var own=state.accounts.find(function(a){return a.id===state.current_id;});
+    var theme=own&&own.theme;
+    theme=theme==="light"||theme==="dark"?theme:"";
+    if(theme===appliedAccountTheme)return;
+    appliedAccountTheme=theme;
+    var el=document.documentElement;
+    if(theme){el.style.colorScheme=theme;el.setAttribute("data-wr-account-theme",theme);}
+    else{el.style.removeProperty("color-scheme");el.removeAttribute("data-wr-account-theme");}
+  }
   function draw() {
     if(!accountButton)return;
+    applyAccountTheme();
+    var tabsOn=state.switch_style==="tabs" && state.accounts.length>1;
+    if(tabs){
+      tabs.hidden=!tabsOn;
+      if(tabsOn){
+        tabs.replaceChildren();
+        state.accounts.forEach(function(a){
+          var tab=button("",function(){if(menu.open)menu.close();call("switch_account",{id:a.id});});
+          tab.className="tab";tab.setAttribute("role","tab");
+          tab.setAttribute("aria-selected",String(a.id===state.current_id));
+          tab.style.setProperty("--tab-color",/^#[0-9a-f]{6}$/i.test(a.color||"")?a.color:"#1DAA61");
+          var dot=document.createElement("span");dot.className="tab-dot";dot.setAttribute("aria-hidden","true");
+          var label=document.createElement("span");label.className="tab-name";label.textContent=a.name;
+          tab.append(dot,label);
+          if(a.unread){var count=document.createElement("span");count.className="tab-count";count.textContent=a.unread>99?"99+":String(a.unread);tab.appendChild(count);}
+          tab.title=a.name+(a.unread?" · "+a.unread:"");
+          tabs.appendChild(tab);
+        });
+      }
+    }
+    accountButton.hidden=tabsOn;
+    host.style.cssText=tabsOn
+      ?"display:inline-flex;align-items:center;flex:1 1 auto;min-width:0;max-width:none;margin-inline-start:8px;align-self:center"
+      :"display:inline-flex;align-items:center;flex:0 0 auto;min-width:84px;max-width:200px;margin-inline-start:8px;align-self:center";
     var focusKey=root.activeElement && root.activeElement.dataset.item;
     var keepFocus=menu.open && !!focusKey;
     var own=state.accounts.find(function(a){return a.id===state.current_id;});

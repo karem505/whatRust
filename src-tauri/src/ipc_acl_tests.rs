@@ -48,6 +48,8 @@ const SETTINGS_COMMANDS: &[&str] = &[
     "remove_account",
     "rename_account",
     "set_account_notifications",
+    "set_account_color",
+    "set_account_theme",
     "open_account",
     "set_default_account",
     "get_lock_status",
