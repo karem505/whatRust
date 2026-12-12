@@ -1,0 +1,45 @@
+name: Build x64 EXE Release
+
+on:
+  push:
+    branches:
+      - main # Runs automatically on every push to main
+  workflow_dispatch: # Enables the manual "Run workflow" button in GitHub Actions
+
+permissions:
+  contents: write # Required to create/update the release and upload the .exe
+
+jobs:
+  build-x64-exe:
+    runs-on: windows-latest # Defaults to x64 architecture
+
+    steps:
+      - name: Checkout latest code
+        uses: actions/checkout@v4
+
+      - name: Set up Python (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: 'x64'
+
+      - name: Install dependencies and compile x64 EXE
+        run: |
+          python -m pip install --upgrade pip
+          if (Test-Path requirements.txt) { pip install -r requirements.txt }
+          pip install pyinstaller
+
+          # Automatically find the entry Python file (or replace $entry with your exact filename)
+          $entry = Get-ChildItem -Filter *.py -Recurse | Where-Object { $_.FullName -notmatch '\\(\.venv|venv|build|dist|__pycache__)\\' } | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $entry) { Write-Error "No .py file found in repository!"; exit 1 }
+          Write-Host "Building EXE from: $entry"
+
+          pyinstaller --onefile --name MyApp-x64 "$entry"
+
+      - name: Upload to Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build (x64)
+          files: dist/MyApp-x64.exe
+          make_latest: true
