@@ -17,7 +17,6 @@ jobs:
       - name: Checkout latest code
         uses: actions/checkout@v4
 
-      # --- START: Replace this block with your language's x64 build ---
       - name: Set up Python (x64)
         uses: actions/setup-python@v5
         with:
@@ -29,8 +28,13 @@ jobs:
           python -m pip install --upgrade pip
           if (Test-Path requirements.txt) { pip install -r requirements.txt }
           pip install pyinstaller
-          pyinstaller --onefile --name MyApp-x64 main.py
-      # --- END: Language build block ---
+
+          # Automatically find the entry Python file (or replace $entry with your exact filename)
+          $entry = Get-ChildItem -Filter *.py -Recurse | Where-Object { $_.FullName -notmatch '\\(\.venv|venv|build|dist|__pycache__)\\' } | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $entry) { Write-Error "No .py file found in repository!"; exit 1 }
+          Write-Host "Building EXE from: $entry"
+
+          pyinstaller --onefile --name MyApp-x64 "$entry"
 
       - name: Upload to Latest Release
         uses: softprops/action-gh-release@v2
