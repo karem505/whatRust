@@ -949,6 +949,21 @@
       }
       return null;
     };
+    // WhatsApp Web now renders icons as inline <svg><title>ic-…</title></svg> instead of
+    // <span data-icon="…">, so the data-icon selectors below no longer match. The <title>
+    // is NOT localised, which makes it the only stable hook when the UI is non-English.
+    // CSS cannot select on text, so titles are matched in JS and mapped to their host.
+    drop.iconTitleHosts = function (titles) {
+      var out = [], ts = document.querySelectorAll("svg > title");
+      for (var i = 0; i < ts.length; i++) {
+        var t = (ts[i].textContent || "").trim();
+        if (titles.indexOf(t) === -1) continue;
+        var svg = ts[i].parentNode;
+        var host = svg && (svg.closest('button,[role="button"],[role="menuitem"],li') || svg.parentNode);
+        if (host && out.indexOf(host) === -1) out.push(host);
+      }
+      return out;
+    };
     drop.openMenu = function () {
       var b = drop.qs([
         '[data-icon="plus"]',
@@ -958,7 +973,7 @@
         'button[title="Attach"]',
         '[aria-label="Attach"]',
         '[title="Attach"]',
-      ]);
+      ]) || drop.iconTitleHosts(["ic-attach-file", "ic-attach-menu-plus", "ic-plus", "ic-clip"])[0];
       if (!b) return false;
       (b.closest('button,[role="button"],div[role="button"]') || b).click();
       return true;
@@ -969,12 +984,23 @@
         ? ['[data-testid="attach-image"]', '[data-icon="media-multiple"]', '[aria-label*="Photos"]', '[aria-label*="hoto"]']
         : ['[data-testid="attach-document"]', '[data-icon="document"]', '[aria-label*="Document"]', '[aria-label*="ocument"]'];
     };
+    // Non-localised <svg><title> names for the same entries. "ic-filter-filled" is the
+    // photo/gallery entry in current WhatsApp Web; "ic-description-filled" is Document.
+    drop.menuItemIconTitles = function (kind) {
+      return kind === "media"
+        ? ["ic-filter-filled", "ic-media-multiple", "ic-image", "ic-photos"]
+        : ["ic-description-filled", "ic-document", "ic-description"];
+    };
     // Every element on the page that matches a menu-item selector.
     drop.menuItemMatches = function (kind) {
       var sels = drop.menuItemSelectors(kind), out = [];
       for (var i = 0; i < sels.length; i++) {
         var found = document.querySelectorAll(sels[i]);
         for (var j = 0; j < found.length; j++) out.push(found[j]);
+      }
+      var byTitle = drop.iconTitleHosts(drop.menuItemIconTitles(kind));
+      for (var k = 0; k < byTitle.length; k++) {
+        if (out.indexOf(byTitle[k]) === -1) out.push(byTitle[k]);
       }
       return out;
     };
@@ -992,9 +1018,9 @@
       (e.closest('li,button,[role="button"],div[role="button"]') || e).click();
     };
     drop.clickMenuItem = function (kind) {
-      var e = drop.qs(drop.menuItemSelectors(kind));
-      if (!e) return false;
-      drop.clickElement(e);
+      var all = drop.menuItemMatches(kind);
+      if (!all.length) return false;
+      drop.clickElement(all[0]);
       return true;
     };
     drop.poll = function (fn, ms) {
