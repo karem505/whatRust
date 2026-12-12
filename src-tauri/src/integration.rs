@@ -69,13 +69,12 @@ pub fn display_accounts(app: &AppHandle) -> Vec<DisplayAccount> {
     let mut list = f.accounts.clone();
     list.sort_by_key(|a| a.order);
     list.into_iter()
-        .enumerate()
-        .map(|(position, a)| {
+        .map(|a| {
             // Read every field before moving `name` into the view; touching a
             // partially moved `Account` here was a borrow-check failure.
             let id = a.id.clone();
             let name = a.name.clone();
-            let color = accounts::color_for(&a, position);
+            let color = accounts::color_for(&a);
             let theme = accounts::theme_for(&a, &global_theme);
             let unread = crate::unread::visible(counts.get(&id).copied().unwrap_or(0));
             let detached = cfg!(windows)
