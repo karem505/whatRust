@@ -54,6 +54,9 @@ pub struct Settings {
     /// folder. Checked when saved and again before each download; a folder that
     /// has gone away or is no longer writable falls back to Downloads.
     pub download_dir: Option<String>,
+    /// Extract a finished `.zip` download into the download folder and delete
+    /// the archive (issue #160). Off by default.
+    pub auto_extract_zips: bool,
     /// Use the PNG copied into the config dir as the app icon (issue #54).
     pub custom_icon: bool,
     /// Network proxy for the WhatsApp webviews: `off`, `socks5` or `http`
@@ -132,6 +135,7 @@ impl Default for Settings {
             menu_bar_icon: true,
             language: crate::i18n::system_default().to_string(),
             download_dir: None,
+            auto_extract_zips: false,
             custom_icon: false,
             proxy_mode: crate::proxy::MODE_OFF.to_string(),
             proxy_host: String::new(),
@@ -581,6 +585,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
         assert_eq!(s.download_dir, None);
         assert!(!s.custom_icon);
+        assert!(!s.auto_extract_zips);
         let blank = Settings {
             download_dir: Some("  ".into()),
             ..Settings::default()
