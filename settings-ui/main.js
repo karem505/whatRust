@@ -163,6 +163,12 @@ async function importBackup() {
 async function load() {
   const s = await invoke("get_settings");
   setMacRows(s.platform === "macos");
+  // Extra accounts need WKWebView's isolated data stores (macOS 14+). On older
+  // Macs the backend refuses the add, so say why up front and disable the row.
+  accountsSupported = s.accounts_supported !== false;
+  document.getElementById("macos-note").hidden = accountsSupported;
+  document.getElementById("new_account_name").disabled = !accountsSupported;
+  document.getElementById("add_account").disabled = !accountsSupported;
   // Title bar (Linux): auto hides it on tiling window managers like Hyprland.
   document.getElementById("theme").value = ["light", "dark"].includes(s.theme) ? s.theme : "system";
   document.getElementById("title_bar_row").hidden = s.platform !== "linux";
@@ -319,6 +325,7 @@ async function save() {
 
 // --- Accounts ---
 let accountsBusy = false;
+let accountsSupported = true;
 
 async function accountAction(action) {
   if (accountsBusy) return;
@@ -334,8 +341,8 @@ async function accountAction(action) {
     note.textContent = String(error);
   } finally {
     accountsBusy = false;
-    document.getElementById('new_account_name').disabled = false;
-    document.getElementById('add_account').disabled = false;
+    document.getElementById('new_account_name').disabled = !accountsSupported;
+    document.getElementById('add_account').disabled = !accountsSupported;
     document.getElementById('startup_account').disabled = false;
     await loadAccounts();
   }
