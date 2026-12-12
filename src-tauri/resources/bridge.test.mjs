@@ -191,6 +191,15 @@ function makeHarness(options = {}) {
     querySelectorAll(sel) {
       if (sel === 'input[type="file"]') return menu.mounted ? [mediaInput, docInput] : [];
       if (!options.lazyInputs) return [];
+      // `svgIcons` mimics a non-English WhatsApp Web (issue #159): icons are inline
+      // <svg><title>ic-...</title></svg>, no data-icon, and the aria-labels are localised.
+      if (options.svgIcons) {
+        if (sel !== "svg > title") return [];
+        const title = (text, host) => ({ textContent: text, parentNode: { closest: () => host } });
+        const out = [title("ic-attach-file", plusButton)];
+        if (menu.open) out.push(title("ic-filter-filled", mediaItem), title("ic-description-filled", docItem));
+        return out;
+      }
       if (sel === '[aria-label*="hoto"]') return menu.open ? [profilePhoto, mediaItem] : [profilePhoto];
       if (sel === '[data-icon="document"]' && menu.open) return [docItem];
       return [];
@@ -199,7 +208,7 @@ function makeHarness(options = {}) {
       if (sel === "title") return options.titleEl || null;
       if (sel === "#pane-side") return options.paneEl || null;
       if (options.lazyInputs) {
-        if (sel === '[data-icon="plus"]') return plusButton;
+        if (sel === '[data-icon="plus"]' && !options.svgIcons) return plusButton;
         const first = this.querySelectorAll(sel)[0];
         if (first) return first;
       }
@@ -1056,7 +1065,24 @@ async function testElementsOnThePageBeforeTheMenuAreNeverClicked() {
   assert(h.mediaInput.batches.length === 1, "the photo still attaches once the menu renders");
 }
 
+async function testAttachMenuFoundByIconTitleInANonEnglishUi() {
+  console.log("attach menu is found by its svg <title> when the UI is not English (#159)");
+  for (const [kind, name, type, input, item] of [
+    ["media", "photo.png", "image/png", "mediaInput", "media item"],
+    ["document", "report.pdf", "application/pdf", "docInput", "document item"],
+  ]) {
+    const h = makeHarness({ lazyInputs: true, svgIcons: true, menuDelayMs: 30 });
+    feedFile(h.window, 60, 0, name, type, "data");
+    h.window.__whatrustDropFeed({ op: "commit", drop: 60, files: 1 });
+    const t0 = Date.now();
+    while (!h[input].batches.length && Date.now() - t0 < 2500) await sleep(10);
+    assert(h[input].batches.length === 1, kind + ": the file reaches the " + kind + " input");
+    assert(h.menu.clicks.join(",") === "plus," + item, kind + ": opens the menu, then clicks only its entry");
+  }
+}
+
 const tests = [
+  testAttachMenuFoundByIconTitleInANonEnglishUi,
   testMenuEntryIsClickedAsSoonAsTheMenuRenders,
   testElementsOnThePageBeforeTheMenuAreNeverClicked,
   testEmptyPasteAttachesTheClipboardImage,
