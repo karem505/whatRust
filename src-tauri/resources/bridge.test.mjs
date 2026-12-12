@@ -615,6 +615,22 @@ async function testChromeShimsOnlyForAChromeUserAgent() {
   assert(safari.window.chrome === undefined, "Safari UA gets no window.chrome");
 }
 
+async function testMinimumHardwareConcurrencyForReactions() {
+  console.log("low hardwareConcurrency is raised to 4 so WhatsApp keeps reactions");
+  const low = {
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+    hardwareConcurrency: 2,
+  };
+  makeHarness({ navigator: low });
+  assert(low.hardwareConcurrency === 4, "two cores are reported as four");
+  const plenty = {
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+    hardwareConcurrency: 8,
+  };
+  makeHarness({ navigator: plenty });
+  assert(plenty.hardwareConcurrency === 8, "eight cores are left alone");
+}
+
 function toastsIn(document) {
   const host = document.body.children.find((c) => c.attrs["data-whatrust"] === "downloads");
   if (!host) return [];
@@ -1079,6 +1095,7 @@ const tests = [
   testDownloadToastOffersOpenAndShowInFolder,
   testRiskyDownloadsAndFailures,
   testChromeShimsOnlyForAChromeUserAgent,
+  testMinimumHardwareConcurrencyForReactions,
   testUnreadFollowsTitleAndChatListImmediately,
   testNotificationsReachTheNativeNotifyCommand,
   testNotificationPictureIsForwardedAsPng,

@@ -414,6 +414,27 @@
     }
   } catch (e) {}
 
+  // 1c) Core-count floor. WhatsApp Web switches off reactions (the reaction
+  //     pill renders blank) and parts of the Group Info UI when
+  //     navigator.hardwareConcurrency is below 4. WebKitGTK derives that value
+  //     from the process's CPU affinity, which a Flatpak sandbox, a VM or a
+  //     container can limit to 1-3 even on a capable machine. The page caches
+  //     the first value it reads, so a plain reload keeps the broken UI while a
+  //     fresh profile can randomly fix it — exactly issue #147. Report at least
+  //     four cores, keeping the real (higher) value untouched. Never replace a
+  //     non-configurable property; if a browser locks it down, leave it alone.
+  try {
+    var cores = navigator.hardwareConcurrency;
+    if (typeof cores === "number" && cores >= 1 && cores < 4) {
+      Object.defineProperty(navigator, "hardwareConcurrency", {
+        configurable: true,
+        get: function () {
+          return 4;
+        },
+      });
+    }
+  } catch (e) {}
+
   // Privacy blur (privacy.js) decides what a notification may show while the
   // blur is on; without it, or on any error, the notification is unchanged.
   function privacyMask(title, options) {
