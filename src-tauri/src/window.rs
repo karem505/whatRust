@@ -1652,21 +1652,27 @@ fn apply_isolation<'a>(
     }
 }
 
+/// Pure macOS gate for WKWebView's `data_store_identifier`: macOS 14 introduced
+/// `WKWebsiteDataStore(forIdentifier:)`, so older systems cannot keep per-account
+/// sessions apart. Kept free of AppKit so the rule is unit-tested on every host.
+pub(crate) fn isolation_supported_from_version(major: i64) -> bool {
+    major >= 14
+}
+
 /// Whether the platform can isolate additional accounts. macOS needs >= 14 for
 /// `data_store_identifier`. Linux/Windows always can. Returns an `Err` message
 /// suitable for surfacing in the Accounts UI.
 pub fn ensure_isolation_supported() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
-        // data_store_identifier requires macOS >= 14.
-        let required = NSOperatingSystemVersion {
-            majorVersion: 14,
-            minorVersion: 0,
-            patchVersion: 0,
-        };
-        let ok = NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(required);
-        if ok {
+        use objc2_foundation::NSProcessInfo;
+        // data_store_identifier requires macOS >= 14. Read the major version
+        // directly so the check shares the pure, tested rule above and keeps
+        // working with macOS's year-based version numbering (26, 27, ...).
+        let major = NSProcessInfo::processInfo()
+            .operatingSystemVersion()
+            .majorVersion;
+        if isolation_supported_from_version(major) {
             Ok(())
         } else {
             Err("Multiple accounts require macOS 14 or newer.".into())
@@ -2245,9 +2251,10 @@ fn open_settings_legacy(app: &AppHandle) {
 mod tests {
     use super::{
         base64_encode, drop_ack_failed, drop_msg_begin, drop_msg_chunk_prefix_parts,
-        drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin, mime_for,
-        plan_drop, run_drop_queue, safari_ua, stream_chunks, summarize_skips, toggle_decision,
-        DropSkips, StreamAbort, ToggleAct, CHUNKS_PER_EVAL, DROP_CHUNK_BYTES,
+        drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin,
+        isolation_supported_from_version, mime_for, plan_drop, run_drop_queue, safari_ua,
+        stream_chunks, summarize_skips, toggle_decision, DropSkips, StreamAbort, ToggleAct,
+        CHUNKS_PER_EVAL, DROP_CHUNK_BYTES,
         DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
     };
 
@@ -2272,6 +2279,16 @@ mod tests {
                 (42, std::path::PathBuf::from("second-small.mp4")),
             ]
         );
+    }
+
+    #[test]
+    fn per_account_isolation_needs_macos_14_including_year_numbered_releases() {
+        assert!(!isolation_supported_from_version(12));
+        assert!(!isolation_supported_from_version(13));
+        assert!(isolation_supported_from_version(14));
+        assert!(isolation_supported_from_version(15));
+        assert!(isolation_supported_from_version(26));
+        assert!(isolation_supported_from_version(27));
     }
 
     #[cfg(not(target_os = "macos"))]
