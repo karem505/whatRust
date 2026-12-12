@@ -198,6 +198,9 @@ pub struct SettingsView {
     /// Whether the single-window option is offered (not on Windows, where it is
     /// always on; not on macOS < 14, which stays single-account).
     pub single_window_supported: bool,
+    /// Whether additional accounts can be added: macOS < 14 cannot give them an
+    /// isolated WKWebsiteDataStore, so the Accounts add row is disabled there.
+    pub accounts_supported: bool,
 }
 
 #[tauri::command]
@@ -224,6 +227,7 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         single_window_active: crate::sessions::enabled(),
         single_window_supported: !cfg!(windows)
             && crate::window::ensure_isolation_supported().is_ok(),
+        accounts_supported: crate::window::ensure_isolation_supported().is_ok(),
     })
 }
 
