@@ -165,6 +165,51 @@ pub fn sanitize_rendering(value: &str) -> String {
     }
 }
 
+/// The settings this process was started with. Initialization-only values are
+/// baked into the window set and account WebViews at startup, so comparing the
+/// saved values against this snapshot lets Settings offer a restart instead of
+/// leaving already-open windows on stale values.
+static STARTUP: std::sync::Mutex<Option<Settings>> = std::sync::Mutex::new(None);
+
+/// Remember the values this run is using. Called once from setup, before the
+/// first WebView is created.
+pub fn note_startup(s: &Settings) {
+    *crate::lock::guard(&STARTUP) = Some(s.clone());
+}
+
+/// Keep the snapshot in step with a zoom change applied live by the page's
+/// shortcuts, so using them never leaves the restart banner pending.
+pub fn note_zoom_applied(zoom: f64) {
+    if let Some(s) = crate::lock::guard(&STARTUP).as_mut() {
+        s.zoom = zoom;
+    }
+}
+
+/// Does saving `saved` leave values this run cannot apply without starting a
+/// fresh window set / WebView? See `settings-ui/main.js` (`RESTART_SETTINGS`).
+pub fn restart_required(saved: &Settings) -> bool {
+    let startup = crate::lock::guard(&STARTUP);
+    startup
+        .as_ref()
+        .is_some_and(|startup| restart_fields_differ(startup, saved))
+}
+
+fn restart_fields_differ(startup: &Settings, saved: &Settings) -> bool {
+    startup.single_window != saved.single_window
+        || startup.menubar_only != saved.menubar_only
+        || startup.hide_dock_icon != saved.hide_dock_icon
+        || startup.menu_bar_icon != saved.menu_bar_icon
+        || startup.zoom != saved.zoom
+        || startup.rendering != saved.rendering
+        || startup.hide_app_banner != saved.hide_app_banner
+        || startup.page_overlays != saved.page_overlays
+        || startup.suppress_web_notification_sounds != saved.suppress_web_notification_sounds
+        || startup.show_profile_picker != saved.show_profile_picker
+        || startup.proxy_mode != saved.proxy_mode
+        || startup.proxy_host != saved.proxy_host
+        || startup.proxy_port != saved.proxy_port
+}
+
 /// Do two accelerator strings name the same key combination? Compared after
 /// parsing, so "CmdOrCtrl+Shift+B" and "Shift+CmdOrCtrl+B" match. Unparseable
 /// strings never match (registration reports those separately).
@@ -571,7 +616,10 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_zoom, step_zoom, Settings, ZoomAction, ZOOM_MAX, ZOOM_MIN, ZOOM_STEPS};
+    use super::{
+        restart_fields_differ, sanitize_zoom, step_zoom, Settings, ZoomAction, ZOOM_MAX, ZOOM_MIN,
+        ZOOM_STEPS,
+    };
 
     #[cfg(target_os = "linux")]
     use super::{flatpak_autostart_entry, is_valid_flatpak_id};
@@ -696,6 +744,44 @@ mod tests {
         for z in [0.75, 0.85, 1.0, 1.15] {
             assert_eq!(sanitize_zoom(z), z);
         }
+    }
+
+    #[test]
+    fn startup_only_settings_are_recognized_as_needing_a_restart() {
+        let base = Settings::default();
+        let changed = |edit: fn(&mut Settings)| {
+            let mut s = base.clone();
+            edit(&mut s);
+            assert!(
+                restart_fields_differ(&base, &s),
+                "a change to a startup-only setting must request a restart"
+            );
+        };
+        changed(|s| s.single_window = !s.single_window);
+        changed(|s| s.menubar_only = !s.menubar_only);
+        changed(|s| s.hide_dock_icon = !s.hide_dock_icon);
+        changed(|s| s.menu_bar_icon = !s.menu_bar_icon);
+        changed(|s| s.zoom = 1.15);
+        changed(|s| s.rendering = "software".into());
+        changed(|s| s.hide_app_banner = !s.hide_app_banner);
+        changed(|s| s.page_overlays = !s.page_overlays);
+        changed(|s| s.suppress_web_notification_sounds = !s.suppress_web_notification_sounds);
+        changed(|s| s.show_profile_picker = !s.show_profile_picker);
+        changed(|s| s.proxy_mode = "socks5".into());
+        changed(|s| s.proxy_host = "127.0.0.1".into());
+        changed(|s| s.proxy_port = 1080);
+    }
+
+    #[test]
+    fn live_settings_do_not_wait_for_a_restart() {
+        let base = Settings::default();
+        let mut s = base.clone();
+        s.theme = "dark".into();
+        s.language = "en".into();
+        s.notifications = !s.notifications;
+        s.close_to_tray = !s.close_to_tray;
+        s.show_unread_counts = !s.show_unread_counts;
+        assert!(!restart_fields_differ(&base, &s));
     }
 
     #[test]

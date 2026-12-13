@@ -4,6 +4,49 @@ const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications",
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
+// Values baked into the window set or into each account WebView when it is
+// created. Changing one leaves already-open windows on the old value, so the
+// page offers a restart. Keep in sync with settings::restart_fields_differ.
+const RESTART_SETTINGS = [
+  { key: "single_window", requiresRestart: true },
+  { key: "menubar_only", requiresRestart: true },
+  { key: "hide_dock_icon", requiresRestart: true },
+  { key: "menu_bar_icon", requiresRestart: true },
+  { key: "zoom", requiresRestart: true },
+  { key: "rendering", requiresRestart: true },
+  { key: "hide_app_banner", requiresRestart: true },
+  { key: "page_overlays", requiresRestart: true },
+  { key: "suppress_web_notification_sounds", requiresRestart: true },
+  { key: "show_profile_picker", requiresRestart: true },
+  { key: "proxy_mode", requiresRestart: true },
+  { key: "proxy_host", requiresRestart: true },
+  { key: "proxy_port", requiresRestart: true },
+];
+
+// The values nothing was pending for. Used when get_settings cannot report a
+// restart itself (older backend or a test harness), and to notice a change in
+// the same visit to Settings before the next get_settings round-trip.
+let restartBaseline = null;
+
+function restartValues(s) {
+  const values = {};
+  for (const { key } of RESTART_SETTINGS) values[key] = s[key];
+  return values;
+}
+
+function restartChanged(s) {
+  if (!restartBaseline) return false;
+  return RESTART_SETTINGS.some(({ key }) =>
+    String(s[key] ?? "") !== String(restartBaseline[key] ?? "")
+  );
+}
+
+function syncRestartBanner(s) {
+  if (!s.restart_required && !restartBaseline) restartBaseline = restartValues(s);
+  const banner = document.getElementById("restart_banner");
+  if (banner) banner.hidden = !(s.restart_required === true || restartChanged(s));
+}
+
 // The menu-bar rows are macOS-only. get_settings reports the OS this build targets
 // in `platform`; the rows start hidden and appear here once it is known.
 function setMacRows(visible) {
@@ -227,6 +270,7 @@ async function load() {
   showNotificationSound();
   showIcon(!!s.custom_icon);
   loadProxy(s);
+  syncRestartBanner(s);
 }
 
 // --- Proxy (issue #52) ---
@@ -302,6 +346,7 @@ async function save() {
     proxySaved = { proxy_mode: saved.proxy_mode, proxy_host: saved.proxy_host, proxy_port: saved.proxy_port };
     document.getElementById("proxy_host").value = saved.proxy_host;
     syncProxyRestart();
+    syncRestartBanner(saved);
     if (warn) {
       note.textContent = t("Salvo com observação: {0}", [warn]);
       setTimeout(() => (note.textContent = ""), 6000);
@@ -491,6 +536,9 @@ window.addEventListener("DOMContentLoaded", () => {
   wireLock();
   document.getElementById("save").addEventListener("click", save);
   document.getElementById("relaunch").addEventListener("click", async () => {
+    try { await invoke("restart_app"); } catch (e) { flash(String(e), 6000); }
+  });
+  document.getElementById("restart_banner_btn").addEventListener("click", async () => {
     try { await invoke("restart_app"); } catch (e) { flash(String(e), 6000); }
   });
   // The update switches apply at once, like zoom and language.

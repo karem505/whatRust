@@ -279,6 +279,7 @@ pub fn run() {
             // Menu-bar-only on macOS: load settings early (the rest of setup needs them
             // below) so the Dock icon can be dropped before the app starts presenting.
             let mut s = settings::load(app.handle());
+            settings::note_startup(&s);
             proxy::note_startup(&s);
             #[cfg(target_os = "macos")]
             if s.menubar_only || s.hide_dock_icon {

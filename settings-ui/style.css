@@ -121,6 +121,10 @@ select option { background: var(--bg); color: var(--fg); }
 .hotkey-row input { min-width: 0; width: 190px; }
 .recording { outline: 2px dashed var(--green); }
 .hotkey-hint { font-size: 13px; color: var(--warn); }
+.restart-banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 740px; margin: 0 auto 20px; padding: 12px 16px; border: 1px solid var(--warn); border-radius: 10px; background: var(--card); }
+.restart-banner span { font-size: 13px; line-height: 1.5; color: var(--fg); }
+.restart-banner button { flex: none; padding: 8px 14px; }
+@media(max-width:640px) { .restart-banner { flex-wrap: wrap; } }
 .footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 24px; border-top: 1px solid var(--border); }
 .footer button { padding: 10px 24px; margin-inline-start: auto; }
 .footer #relaunch { margin-inline-start: 0; }
