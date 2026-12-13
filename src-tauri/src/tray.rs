@@ -135,7 +135,15 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 
 /// Rebuild the tray menu from the current accounts list: one `acct:<id>` item per
 /// account showing `name (n)`, then the static `Accounts… / Settings / Reload / [Update to X] / [Lock now] / Quit`.
+///
+/// Safe to call from any thread: the menu and the tray handle are main-thread-only
+/// AppKit objects (and dropping the last tray handle uninstalls the status item).
 pub fn rebuild_menu(app: &AppHandle) {
+    let ui = app.clone();
+    let _ = app.run_on_main_thread(move || rebuild_menu_on_main(&ui));
+}
+
+fn rebuild_menu_on_main(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main-tray") else {
         return;
     };
@@ -215,8 +223,13 @@ pub fn rebuild_menu(app: &AppHandle) {
 /// Show or hide the menu-bar icon (macOS, issue #44). Elsewhere the tray icon
 /// stays: on Windows and Linux it is the only way back to a hidden window,
 /// while macOS always has the Dock icon (see `RunEvent::Reopen` in lib.rs).
-#[allow(unused_variables)]
 pub fn apply_visibility(app: &AppHandle, visible: bool) {
+    let ui = app.clone();
+    let _ = app.run_on_main_thread(move || apply_visibility_on_main(&ui, visible));
+}
+
+#[allow(unused_variables)]
+fn apply_visibility_on_main(app: &AppHandle, visible: bool) {
     #[cfg(target_os = "macos")]
     if let Some(tray) = app.tray_by_id("main-tray") {
         let _ = tray.set_visible(visible);
@@ -224,7 +237,15 @@ pub fn apply_visibility(app: &AppHandle, visible: bool) {
 }
 
 /// Update the tray to reflect the current (aggregate) unread count.
+///
+/// Safe to call from any thread; the badge, title, tooltip and icon are all
+/// main-thread-only AppKit work on macOS.
 pub fn update_badge(app: &AppHandle, count: u32) {
+    let ui = app.clone();
+    let _ = app.run_on_main_thread(move || update_badge_on_main(&ui, count));
+}
+
+fn update_badge_on_main(app: &AppHandle, count: u32) {
     let count = crate::unread::visible(count);
     crate::badge::set(app, count);
     let Some(tray) = app.tray_by_id("main-tray") else {
