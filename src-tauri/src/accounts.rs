@@ -74,7 +74,12 @@ impl Default for AccountsFile {
 
 /// Append a new account. Allocates `acct-{next_seq}`, bumps `next_seq`, places it
 /// after the current highest `order`, and gives it a fresh persisted store UUID.
+///
+/// The counter is reconciled against the ids already present first, so a stale
+/// or hand-edited `next_seq` can never hand a new account the id (and thus the
+/// leftover settings/profile) of an existing one.
 pub fn add(f: &mut AccountsFile, name: &str) -> Account {
+    f.next_seq = next_seq(&f.accounts, f.next_seq);
     let id = format!("acct-{}", f.next_seq);
     f.next_seq += 1;
     let order = f
@@ -249,9 +254,23 @@ fn ensure_account(mut file: AccountsFile) -> AccountsFile {
     if file.accounts.is_empty() {
         file.accounts = AccountsFile::default().accounts;
         file.startup_account = None;
-        file.next_seq = file.next_seq.max(1);
     }
+    // A counter from an older/corrupt file may lag behind the ids it holds.
+    // Advancing it on load means the next `add` gets a brand-new slot.
+    file.next_seq = next_seq(&file.accounts, file.next_seq);
     file
+}
+
+/// The first safe sequence number: never below 1 and always past every
+/// `acct-N` id already in use.
+fn next_seq(accounts: &[Account], current: u32) -> u32 {
+    let after_existing = accounts
+        .iter()
+        .filter_map(|a| a.id.strip_prefix("acct-"))
+        .filter_map(|n| n.parse::<u32>().ok())
+        .max()
+        .map_or(1, |m| m.saturating_add(1));
+    current.max(after_existing).max(1)
 }
 
 #[cfg(test)]
@@ -435,6 +454,42 @@ mod tests {
         assert_eq!(b.order, 2);
         assert_eq!(f.next_seq, 3);
         assert_eq!(f.accounts.len(), 3);
+    }
+
+    #[test]
+    fn stale_counter_cannot_reuse_a_live_or_removed_slot() {
+        let mut f = AccountsFile::default();
+        let b = add(&mut f, "B");
+        set_notifications(&mut f, &b.id, false).unwrap();
+        // An older or hand-edited file whose counter lagged behind its ids.
+        f.next_seq = 1;
+        let c = add(&mut f, "C");
+        assert_ne!(c.id, b.id);
+        assert!(c.notifications, "new account must start with defaults");
+        assert!(f.accounts.iter().any(|a| a.id == b.id));
+    }
+
+    #[test]
+    fn removed_account_settings_do_not_transfer_to_the_next_one() {
+        let mut f = AccountsFile::default();
+        let b = add(&mut f, "B");
+        set_notifications(&mut f, &b.id, false).unwrap();
+        remove(&mut f, &b.id).unwrap();
+        let c = add(&mut f, "C");
+        assert_ne!(c.id, b.id);
+        assert!(c.notifications);
+        assert!(!f.accounts.iter().any(|a| a.id == b.id));
+        assert!(notifications_on(&f, &window_label(&c.id)));
+    }
+
+    #[test]
+    fn loading_a_stale_counter_advances_it_past_existing_ids() {
+        let mut f = AccountsFile::default();
+        let b = add(&mut f, "B");
+        f.next_seq = 1;
+        let loaded = ensure_account(f);
+        assert_eq!(loaded.next_seq, 2);
+        assert!(loaded.accounts.iter().any(|a| a.id == b.id));
     }
 
     #[test]
