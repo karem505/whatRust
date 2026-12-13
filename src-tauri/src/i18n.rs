@@ -337,6 +337,8 @@ static EN_TABLE: &[(&str, &str)] = &[
     ("Falha de rede: {0}", "Network error: {0}"),
     ("Resposta inesperada do GitHub: {0}", "Unexpected answer from GitHub: {0}"),
     ("Não foi possível carregar as issues.", "Could not load the issues."),
+    ("Não foi possível carregar a issue.", "Could not load the issue."),
+    ("Número de issue inválido.", "Invalid issue number."),
     ("O envio de issues não está configurado.", "Issue submission is not configured."),
     ("Endereço do relay inválido: {0}", "Invalid relay address: {0}"),
     ("O relay de issues precisa usar HTTPS.", "The issue relay must use HTTPS."),

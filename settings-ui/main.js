@@ -486,8 +486,11 @@ async function addAccount() {
 // reuses the in-memory result, so there is no polling and no extra requests.
 
 const issueCache = { open: null, closed: null };
+const issueDetailCache = new Map();
 let currentIssueState = "open";
+let currentIssueNumber = null;
 let issueRequest = 0;
+let issueDetailRequest = 0;
 
 function issueDate(iso) {
   const d = new Date(iso);
@@ -505,6 +508,145 @@ function issueMatches(issue, query) {
   const labels = (issue.labels || []).map((l) => l.name);
   return [`#${issue.number}`, issue.title, issue.author, ...labels]
     .some((v) => String(v || "").toLowerCase().includes(q));
+}
+
+function issueStateLabel(state) {
+  return state === "closed" ? t("Fechada") : t("Aberta");
+}
+
+// GitHub bodies are untrusted Markdown. Build real DOM nodes (never innerHTML)
+// so a `<script>` or an `onerror=` in a report is shown as text, and only
+// http(s) links are turned into text; nothing can run from the page.
+const inlineMarkdown = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+
+function appendInline(parent, text) {
+  const source = String(text || "");
+  let last = 0;
+  for (const match of source.matchAll(inlineMarkdown)) {
+    if (match.index > last) {
+      parent.appendChild(document.createTextNode(source.slice(last, match.index)));
+    }
+    if (match[1] !== undefined) {
+      const code = document.createElement("code");
+      code.textContent = match[1];
+      parent.appendChild(code);
+    } else if (match[2] !== undefined) {
+      const strong = document.createElement("strong");
+      strong.textContent = match[2];
+      parent.appendChild(strong);
+    } else {
+      const link = document.createElement("span");
+      link.className = "issue-link";
+      link.textContent = `${match[3]} (${match[4]})`;
+      parent.appendChild(link);
+    }
+    last = match.index + match[0].length;
+  }
+  if (last < source.length) {
+    parent.appendChild(document.createTextNode(source.slice(last)));
+  }
+}
+
+function markdownBlockStart(line) {
+  return /^\s*```/.test(line) || /^\s*(#{1,6})\s+/.test(line)
+    || /^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)
+    || /^\s*>\s?/.test(line);
+}
+
+function renderMarkdown(container, source) {
+  container.replaceChildren();
+  const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    if (/^\s*```/.test(line)) {
+      i++;
+      const code = [];
+      while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      const block = document.createElement("code");
+      block.textContent = code.join("\n");
+      pre.appendChild(block);
+      container.appendChild(pre);
+      continue;
+    }
+    const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
+    if (heading) {
+      const level = Math.min(6, heading[1].length + 1);
+      const title = document.createElement(`h${level}`);
+      title.className = "issue-heading";
+      appendInline(title, heading[2]);
+      container.appendChild(title);
+      i++;
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const quote = document.createElement("blockquote");
+      const paragraph = document.createElement("p");
+      const quoted = [];
+      while (i < lines.length) {
+        const match = lines[i].match(/^\s*>\s?(.*)$/);
+        if (!match) break;
+        quoted.push(match[1]);
+        i++;
+      }
+      appendInline(paragraph, quoted.join("\n"));
+      quote.appendChild(paragraph);
+      container.appendChild(quote);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const list = document.createElement("ul");
+      while (i < lines.length) {
+        const match = lines[i].match(/^\s*[-*+]\s+(.*)$/);
+        if (!match) break;
+        const item = document.createElement("li");
+        appendInline(item, match[1]);
+        list.appendChild(item);
+        i++;
+      }
+      container.appendChild(list);
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const list = document.createElement("ol");
+      while (i < lines.length) {
+        const match = lines[i].match(/^\s*\d+[.)]\s+(.*)$/);
+        if (!match) break;
+        const item = document.createElement("li");
+        appendInline(item, match[1]);
+        list.appendChild(item);
+        i++;
+      }
+      container.appendChild(list);
+      continue;
+    }
+    const paragraph = [];
+    while (i < lines.length && lines[i].trim() && !markdownBlockStart(lines[i])) {
+      paragraph.push(lines[i++]);
+    }
+    const text = document.createElement("p");
+    appendInline(text, paragraph.join("\n"));
+    container.appendChild(text);
+    if (!paragraph.length) i++;
+  }
+}
+
+function issueLabels(container, items) {
+  container.replaceChildren();
+  container.hidden = !items || !items.length;
+  for (const item of items || []) {
+    const tag = document.createElement("span");
+    tag.className = "issue-label";
+    tag.textContent = item.name;
+    if (/^[0-9a-f]{6}$/i.test(item.color || "")) {
+      tag.style.borderColor = `#${item.color}`;
+      tag.style.backgroundColor = `#${item.color}22`;
+    }
+    container.appendChild(tag);
+  }
 }
 
 function renderIssues(error) {
@@ -528,7 +670,7 @@ function renderIssues(error) {
     link.textContent = `#${issue.number} ${issue.title}`;
     link.addEventListener("click", (e) => {
       e.preventDefault();
-      invoke("open_issue", { number: issue.number }).catch((err) => flash(String(err)));
+      openIssueDetail(issue.number);
     });
     li.appendChild(link);
 
@@ -545,19 +687,135 @@ function renderIssues(error) {
     if (issue.labels && issue.labels.length) {
       const labels = document.createElement("span");
       labels.className = "issue-labels";
-      for (const item of issue.labels) {
-        const tag = document.createElement("span");
-        tag.className = "issue-label";
-        tag.textContent = item.name;
-        if (/^[0-9a-f]{6}$/i.test(item.color || "")) {
-          tag.style.borderColor = `#${item.color}`;
-          tag.style.backgroundColor = `#${item.color}22`;
-        }
-        labels.appendChild(tag);
-      }
+      issueLabels(labels, issue.labels);
       li.appendChild(labels);
     }
     list.appendChild(li);
+  }
+}
+
+function showIssueList() {
+  currentIssueNumber = null;
+  issueDetailRequest++;
+  document.getElementById("issue_detail").hidden = true;
+  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_list"]) {
+    document.getElementById(id).hidden = false;
+  }
+}
+
+function showIssueDetail() {
+  document.getElementById("issue_detail").hidden = false;
+  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_list", "issues_form"]) {
+    document.getElementById(id).hidden = true;
+  }
+}
+
+function renderIssueDetail(detail) {
+  document.getElementById("issue_detail_title").textContent =
+    `#${detail.number} ${detail.title}`;
+
+  const meta = document.getElementById("issue_detail_meta");
+  meta.replaceChildren();
+  const state = document.createElement("span");
+  state.className = `issue-state issue-state-${detail.state === "closed" ? "closed" : "open"}`;
+  state.textContent = issueStateLabel(detail.state);
+  meta.appendChild(state);
+  const parts = [];
+  if (detail.author) parts.push(t("por {0}", [detail.author]));
+  const when = issueDate(detail.created_at);
+  if (when) parts.push(when);
+  const count = Array.isArray(detail.comments) ? detail.comments.length : 0;
+  parts.push(t("{0} comentários", [count]));
+  if (parts.length) meta.appendChild(document.createTextNode(parts.join(" · ")));
+
+  issueLabels(document.getElementById("issue_detail_labels"), detail.labels || []);
+
+  const body = document.getElementById("issue_detail_body");
+  if (detail.body && detail.body.trim()) {
+    renderMarkdown(body, detail.body);
+  } else {
+    body.replaceChildren();
+    const empty = document.createElement("p");
+    empty.className = "group-note";
+    empty.textContent = t("Nenhuma descrição fornecida.");
+    body.appendChild(empty);
+  }
+
+  const title = document.getElementById("issue_detail_comments_title");
+  title.hidden = false;
+  const list = document.getElementById("issue_detail_comments");
+  list.replaceChildren();
+  const comments = Array.isArray(detail.comments) ? detail.comments : [];
+  if (!comments.length) {
+    const empty = document.createElement("li");
+    empty.className = "issue-comment issue-comment-empty";
+    empty.textContent = t("Nenhum comentário ainda.");
+    list.appendChild(empty);
+    return;
+  }
+  for (const comment of comments) {
+    const item = document.createElement("li");
+    item.className = "issue-comment";
+    const head = document.createElement("div");
+    head.className = "issue-comment-head";
+    const author = document.createElement("strong");
+    author.textContent = comment.author || "";
+    head.appendChild(author);
+    const date = issueDate(comment.created_at);
+    if (date) {
+      const stamp = document.createElement("span");
+      stamp.className = "issue-comment-date";
+      stamp.textContent = date;
+      head.appendChild(stamp);
+    }
+    item.appendChild(head);
+    const text = document.createElement("div");
+    text.className = "issue-comment-body";
+    renderMarkdown(text, comment.body || "");
+    item.appendChild(text);
+    list.appendChild(item);
+  }
+}
+
+async function openIssueDetail(number, force) {
+  if (!number) return;
+  currentIssueNumber = number;
+  showIssueDetail();
+  const note = document.getElementById("issue_detail_note");
+  note.textContent = "";
+  document.getElementById("issue_detail_title").textContent = `#${number}`;
+  document.getElementById("issue_detail_meta").replaceChildren();
+  document.getElementById("issue_detail_labels").replaceChildren();
+  document.getElementById("issue_detail_body").replaceChildren();
+  document.getElementById("issue_detail_comments").replaceChildren();
+  document.getElementById("issue_detail_comments_title").hidden = true;
+
+  if (!force && issueDetailCache.has(number)) {
+    renderIssueDetail(issueDetailCache.get(number));
+    return;
+  }
+  const request = ++issueDetailRequest;
+  note.textContent = t("Carregando issue…");
+  try {
+    const detail = await invoke("get_issue_details", { number });
+    if (request !== issueDetailRequest || currentIssueNumber !== number) return;
+    issueDetailCache.set(number, detail);
+    note.textContent = "";
+    renderIssueDetail(detail);
+  } catch (e) {
+    if (request !== issueDetailRequest || currentIssueNumber !== number) return;
+    note.textContent = t("Não foi possível carregar a issue: {0}", [String(e)]);
+  }
+}
+
+function refreshIssues() {
+  issueDetailCache.clear();
+  issueCache.open = null;
+  issueCache.closed = null;
+  if (currentIssueNumber !== null) {
+    openIssueDetail(currentIssueNumber, true);
+  } else {
+    loadIssues(true);
   }
 }
 
@@ -621,10 +879,16 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("add_account").addEventListener("click", addAccount);
   renderContributors();
-  document.getElementById("issues_refresh").addEventListener("click", () => loadIssues(true));
+  document.getElementById("issues_refresh").addEventListener("click", refreshIssues);
   document.getElementById("issues_tab_open").addEventListener("click", () => setIssuesTab("open"));
   document.getElementById("issues_tab_closed").addEventListener("click", () => setIssuesTab("closed"));
   document.getElementById("issues_filter").addEventListener("input", () => renderIssues());
+  document.getElementById("issue_detail_back").addEventListener("click", showIssueList);
+  document.getElementById("issue_detail_open").addEventListener("click", () => {
+    if (currentIssueNumber !== null) {
+      invoke("open_issue", { number: currentIssueNumber }).catch((err) => flash(String(err)));
+    }
+  });
   document.getElementById("issues_new").addEventListener("click", () => {
     document.getElementById("issues_form").hidden = false;
     document.getElementById("issue_title").focus();

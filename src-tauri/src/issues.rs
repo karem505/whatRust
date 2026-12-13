@@ -7,11 +7,18 @@
 //! client as the update checker.
 //!
 //! Creating an issue goes through a small relay (for example a Cloudflare
-//! Worker) that holds a scoped GitHub token: an unauthenticated client cannot
-//! POST to GitHub, and a token must never ship inside the desktop binary. The
-//! relay's address is read from `WHATRUST_ISSUE_RELAY` (or baked in at build
-//! time with the same environment variable) and only receives the title, body
-//! and label names the user typed.
+//! Worker) that is installed as a GitHub App scoped to Issues: Read & Write:
+//! an unauthenticated client cannot POST to GitHub, and a token must never ship
+//! inside the desktop binary. The relay signs a short-lived JWT with the App's
+//! private key, exchanges it for a one-hour installation token per submission
+//! and discards it, so there is no long-lived PAT to rotate. The relay's address
+//! is read from `WHATRUST_ISSUE_RELAY` (or baked in at build time with the same
+//! environment variable) and only receives the title, body and label names the
+//! user typed.
+//!
+//! Reading is done directly against GitHub: the full issue body and its comment
+//! thread are fetched on demand when a list entry is opened, and the page keeps
+//! them in memory for the session (see `settings-ui/main.js`).
 
 use crate::i18n::{tr, trf};
 use serde::Serialize;
@@ -40,6 +47,31 @@ pub struct Issue {
     pub updated_at: String,
     pub comments: u64,
     pub labels: Vec<Label>,
+}
+
+/// One reply in an issue's discussion thread.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct IssueComment {
+    pub id: u64,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+}
+
+/// Everything the in-app detail view shows: the list fields plus the full
+/// Markdown body and the chronological comment thread.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct IssueDetail {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub url: String,
+    pub author: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub labels: Vec<Label>,
+    pub body: Option<String>,
+    pub comments: Vec<IssueComment>,
 }
 
 fn label(v: &Value) -> Option<Label> {
@@ -78,10 +110,54 @@ pub fn parse_issues(v: &Value) -> Vec<Issue> {
         .unwrap_or_default()
 }
 
+/// One comment from GitHub's JSON shape. Malformed entries are skipped so a
+/// single unexpected reply cannot hide the rest of the thread.
+pub fn parse_comment(x: &Value) -> Option<IssueComment> {
+    Some(IssueComment {
+        id: x["id"].as_u64()?,
+        author: x["user"]["login"].as_str().unwrap_or_default().to_string(),
+        body: x["body"].as_str().unwrap_or_default().to_string(),
+        created_at: x["created_at"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+pub fn parse_comments(v: &Value) -> Vec<IssueComment> {
+    v.as_array()
+        .map(|items| items.iter().filter_map(parse_comment).collect())
+        .unwrap_or_default()
+}
+
+/// Combine the issue object and its comments array into the detail view.
+pub fn parse_detail(issue: &Value, comments: &Value) -> Option<IssueDetail> {
+    let parsed = parse_issue(issue)?;
+    Some(IssueDetail {
+        number: parsed.number,
+        title: parsed.title,
+        state: parsed.state,
+        url: parsed.url,
+        author: parsed.author,
+        created_at: parsed.created_at,
+        updated_at: parsed.updated_at,
+        labels: parsed.labels,
+        body: issue["body"].as_str().map(str::to_string),
+        comments: parse_comments(comments),
+    })
+}
+
 fn endpoint(state: &str) -> String {
     format!(
         "https://api.github.com/repos/{}/issues?state={state}&per_page={PAGE_LEN}&sort=updated&direction=desc",
         crate::updater::REPO
+    )
+}
+
+fn detail_endpoints(number: u64) -> (String, String) {
+    let repo = crate::updater::REPO;
+    (
+        format!("https://api.github.com/repos/{repo}/issues/{number}"),
+        format!(
+            "https://api.github.com/repos/{repo}/issues/{number}/comments?per_page={PAGE_LEN}"
+        ),
     )
 }
 
@@ -235,6 +311,28 @@ pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<Vec<Is
     let items = parse_issues(&value);
     store(state, items.clone());
     Ok(items)
+}
+
+/// Full issue body and comment thread, read directly from GitHub. The page
+/// caches the result for the session; a manual Refresh clears that copy, so
+/// this always performs fresh requests when called.
+pub fn details(app: &tauri::AppHandle, number: u64) -> Result<IssueDetail, String> {
+    if number == 0 {
+        return Err(tr("Número de issue inválido.").into_owned());
+    }
+    let (issue_url, comments_url) = detail_endpoints(number);
+    let net = crate::updater::Net::from_settings(&crate::settings::load(app)).map_err(|e| e.msg)?;
+    let issue_text = crate::updater::fetch_text(&net, &issue_url).map_err(|e| e.msg)?;
+    let issue: Value = serde_json::from_str(&issue_text)
+        .map_err(|e| trf("Resposta inesperada do GitHub: {0}", &[&e]))?;
+    let comments_text = crate::updater::fetch_text(&net, &comments_url).map_err(|e| e.msg)?;
+    let comments: Value = serde_json::from_str(&comments_text)
+        .map_err(|e| trf("Resposta inesperada do GitHub: {0}", &[&e]))?;
+    if !comments.is_array() {
+        return Err(tr("Não foi possível carregar a issue.").into_owned());
+    }
+    parse_detail(&issue, &comments)
+        .ok_or_else(|| tr("Não foi possível carregar a issue.").into_owned())
 }
 
 pub fn issue_url(number: u64) -> Result<tauri::Url, String> {
@@ -415,6 +513,72 @@ mod tests {
             170
         );
         assert!(parse_created(&json!({ "message": "denied" })).is_none());
+    }
+
+    #[test]
+    fn parse_detail_keeps_the_body_and_the_comment_thread() {
+        let issue = json!({
+            "number": 198,
+            "title": "In-app issue details",
+            "state": "open",
+            "html_url": "https://github.com/karem505/whatRust/issues/198",
+            "user": { "login": "author" },
+            "created_at": "2026-12-13T05:55:17Z",
+            "updated_at": "2026-12-13T06:00:00Z",
+            "body": "# Bug\n\nSteps to reproduce.",
+            "labels": [{ "name": "enhancement", "color": "a2eeef" }]
+        });
+        let comments = json!([
+            {
+                "id": 10,
+                "user": { "login": "maintainer" },
+                "body": "A workaround is available.",
+                "created_at": "2026-12-13T06:10:00Z"
+            },
+            { "id": "not a number" }
+        ]);
+        let detail = parse_detail(&issue, &comments).unwrap();
+        assert_eq!(detail.number, 198);
+        assert_eq!(detail.body.as_deref(), Some("# Bug\n\nSteps to reproduce."));
+        assert_eq!(detail.labels[0].name, "enhancement");
+        assert_eq!(detail.comments.len(), 1);
+        assert_eq!(detail.comments[0].id, 10);
+        assert_eq!(detail.comments[0].author, "maintainer");
+        assert_eq!(detail.comments[0].body, "A workaround is available.");
+    }
+
+    #[test]
+    fn parse_detail_rejects_pull_requests_and_allows_a_missing_body() {
+        let pr = json!({
+            "number": 49,
+            "title": "A pull request",
+            "html_url": "https://github.com/karem505/whatRust/pull/49",
+            "pull_request": { "url": "https://api.github.com/repos/x/y/pulls/49" }
+        });
+        assert!(parse_detail(&pr, &json!([])).is_none());
+
+        let issue = json!({
+            "number": 7,
+            "title": "No body",
+            "html_url": "https://github.com/karem505/whatRust/issues/7",
+            "body": null
+        });
+        let detail = parse_detail(&issue, &json!({ "message": "rate limited" })).unwrap();
+        assert_eq!(detail.body, None);
+        assert!(detail.comments.is_empty());
+    }
+
+    #[test]
+    fn parse_comments_skips_entries_without_an_id() {
+        let comments = json!([
+            { "body": "no id" },
+            { "id": 1, "body": "kept", "user": { "login": "someone" } }
+        ]);
+        let parsed = parse_comments(&comments);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, 1);
+        assert_eq!(parsed[0].author, "someone");
+        assert_eq!(parsed[0].created_at, "");
     }
 
     #[test]

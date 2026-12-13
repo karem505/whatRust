@@ -63,6 +63,7 @@ const SETTINGS_COMMANDS: &[&str] = &[
     "restart_to_update",
     "open_release_page",
     "get_issues",
+    "get_issue_details",
     "open_issue",
     "open_new_issue",
     "create_issue",

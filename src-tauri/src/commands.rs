@@ -510,6 +510,22 @@ pub fn get_issues(
     crate::issues::list(&app, &state, refresh)
 }
 
+/// Full issue body and comment thread for the in-app detail view. Like the
+/// list, this is a read-only GitHub request made only when the user opens an
+/// issue; the page keeps the result for the session.
+#[tauri::command]
+pub fn get_issue_details(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    number: u64,
+) -> Result<crate::issues::IssueDetail, String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::details(&app, number)
+}
+
 /// Open an issue from the list. The address is built here from the number, so
 /// the page can never make the app open an arbitrary site.
 #[tauri::command]

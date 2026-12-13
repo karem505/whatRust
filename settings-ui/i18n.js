@@ -351,6 +351,13 @@
     "A issue é enviada pelo relay do whatRust, sem sair do aplicativo.": "The issue is sent through whatRust's relay without leaving the app.",
     "Enviar issue": "Send issue",
     "Issue #{0} enviada.": "Issue #{0} sent.",
+    "Carregando issue…": "Loading issue…",
+    "Não foi possível carregar a issue: {0}": "Could not load the issue: {0}",
+    "Aberta": "Open",
+    "Fechada": "Closed",
+    "Comentários": "Comments",
+    "Nenhuma descrição fornecida.": "No description provided.",
+    "Nenhum comentário ainda.": "No comments yet.",
     // dialogs
     "Cancelar": "Cancel",
     "Este campo não pode ficar vazio.": "This field cannot be empty."

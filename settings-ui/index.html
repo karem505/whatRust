@@ -315,7 +315,7 @@
           <button type="button" id="issues_refresh" class="secondary">Atualizar</button>
           <h2 class="group-title">Problemas</h2>
         </div>
-        <div class="issues-tabs" role="tablist" aria-label="Problemas">
+        <div id="issues_tabs" class="issues-tabs" role="tablist" aria-label="Problemas">
           <button type="button" id="issues_tab_open" role="tab" aria-selected="true">Abertas</button>
           <button type="button" id="issues_tab_closed" role="tab" aria-selected="false">Fechadas</button>
           <button type="button" id="issues_new" class="secondary">Nova issue</button>
@@ -342,6 +342,19 @@
             <button type="button" id="issue_cancel" class="secondary">Cancelar</button>
           </div>
         </form>
+        <div id="issue_detail" class="issue-detail" hidden>
+          <div class="issue-detail-actions">
+            <button type="button" id="issue_detail_back" class="secondary">Voltar</button>
+            <button type="button" id="issue_detail_open" class="secondary">Abrir no GitHub</button>
+          </div>
+          <h3 id="issue_detail_title" class="issue-detail-title"></h3>
+          <div id="issue_detail_meta" class="issue-meta"></div>
+          <div id="issue_detail_labels" class="issue-labels"></div>
+          <p id="issue_detail_note" class="group-note" role="status" aria-live="polite"></p>
+          <div id="issue_detail_body" class="issue-markdown"></div>
+          <h4 id="issue_detail_comments_title" class="issue-comments-title">Comentários</h4>
+          <ul id="issue_detail_comments" class="issue-comments"></ul>
+        </div>
       </section>
       <section class="group" id="sec-atualizacoes">
         <h2 class="group-title">Sobre o whatRust</h2>

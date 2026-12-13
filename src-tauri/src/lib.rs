@@ -273,6 +273,7 @@ pub fn run() {
             commands::restart_to_update,
             commands::open_release_page,
             commands::get_issues,
+            commands::get_issue_details,
             commands::open_issue,
             commands::open_new_issue,
             commands::create_issue,
