@@ -335,6 +335,57 @@ fn finish_download(
     path: Option<std::path::PathBuf>,
     quiet: bool,
 ) {
+    // Issue #160: with the option on, unpack a finished ZIP next to where it was
+    // saved and delete the archive. Extraction runs off the download callback so
+    // a large media bundle cannot stall the webview.
+    if success {
+        let target = path.clone().or_else(|| {
+            webview
+                .app_handle()
+                .state::<crate::downloads::Downloads>()
+                .requested_path(url.as_str())
+        });
+        if let Some(zip) = target.as_deref() {
+            if crate::downloads::is_zip(zip)
+                && crate::settings::load(webview.app_handle()).auto_extract_zips
+            {
+                let webview = webview.clone();
+                let url = url.clone();
+                let path = zip.to_path_buf();
+                std::thread::spawn(move || {
+                    let dir = path
+                        .parent()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_else(std::env::temp_dir);
+                    match crate::downloads::extract_zip(&path, &dir) {
+                        Ok(n) => {
+                            crate::dlog::log(&format!(
+                                "download: auto-extracted {n} file(s) from a ZIP"
+                            ));
+                            record_download(&webview, &url, true, Some(dir), quiet);
+                        }
+                        Err(e) => {
+                            crate::dlog::log(&format!(
+                                "download: ZIP extraction failed, keeping archive: {e}"
+                            ));
+                            record_download(&webview, &url, true, Some(path), quiet);
+                        }
+                    }
+                });
+                return;
+            }
+        }
+    }
+    record_download(webview, url, success, path, quiet);
+}
+
+fn record_download(
+    webview: &tauri::Webview,
+    url: &tauri::Url,
+    success: bool,
+    path: Option<std::path::PathBuf>,
+    quiet: bool,
+) {
     let app = webview.app_handle();
     let downloads = app.state::<crate::downloads::Downloads>();
     if quiet {
