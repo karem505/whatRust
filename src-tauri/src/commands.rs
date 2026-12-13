@@ -198,6 +198,9 @@ pub struct SettingsView {
     /// Whether the single-window option is offered (not on Windows, where it is
     /// always on; not on macOS < 14, which stays single-account).
     pub single_window_supported: bool,
+    /// Whether saved settings differ from the values this run was started with
+    /// in a way only a restart can apply (see `settings::restart_required`).
+    pub restart_required: bool,
 }
 
 #[tauri::command]
@@ -206,8 +209,10 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
+    let settings = crate::settings::load(&app);
+    let restart_required = crate::settings::restart_required(&settings);
     Ok(SettingsView {
-        settings: crate::settings::load(&app),
+        settings,
         platform: std::env::consts::OS,
         menubar_supported: crate::menubar::supported(),
         tiling_wm: crate::decorations::tiling_wm(),
@@ -224,6 +229,7 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         single_window_active: crate::sessions::enabled(),
         single_window_supported: !cfg!(windows)
             && crate::window::ensure_isolation_supported().is_ok(),
+        restart_required,
     })
 }
 
@@ -777,6 +783,7 @@ pub fn zoom_step(
         crate::settings::save(&app, &s).map_err(|e| e.to_string())?;
     }
     crate::window::apply_zoom_all(&app, zoom);
+    crate::settings::note_zoom_applied(zoom);
     Ok(zoom)
 }
 
