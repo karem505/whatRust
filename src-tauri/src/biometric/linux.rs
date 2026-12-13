@@ -6,12 +6,20 @@ use zbus_polkit::policykit1::{AuthorityProxyBlocking, CheckAuthorizationFlags, S
 const ACTION_ID: &str = "com.karem.whatrust.unlock";
 
 pub fn availability() -> Availability {
-    // Connection::system() and AuthorityProxyBlocking::new both return zbus::Result,
-    // so and_then unifies cleanly here (no Box needed).
-    match Connection::system().and_then(|c| AuthorityProxyBlocking::new(&c)) {
-        Ok(_) => Availability::Available,
-        Err(_) => Availability::NotConfigured,
+    // Reachable Authority is not enough: the action has to be registered too.
+    // A Flatpak/AppImage never installs the .policy file, and a system without
+    // a polkit authentication agent cannot prompt even when the daemon answers.
+    match action_registered() {
+        Ok(true) => Availability::Available,
+        Ok(false) | Err(_) => Availability::NotConfigured,
     }
+}
+
+fn action_registered() -> Result<bool, Box<dyn std::error::Error>> {
+    let conn = Connection::system()?;
+    let authority = AuthorityProxyBlocking::new(&conn)?;
+    let actions = authority.enumerate_actions("")?;
+    Ok(actions.iter().any(|a| a.action_id == ACTION_ID))
 }
 
 pub fn authenticate(_app: &tauri::AppHandle, _reason: &str) -> Result<bool, String> {

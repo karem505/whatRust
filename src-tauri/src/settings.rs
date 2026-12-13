@@ -325,6 +325,22 @@ impl Settings {
         }
         self
     }
+
+    /// Turn off options the current desktop cannot honor. Without a tray host,
+    /// closing to the tray or starting minimized would hide the only window
+    /// with no icon to bring it back (issue #205). Menu-bar-only and Dock
+    /// hiding have the same requirement. Applied after load/save so a settings
+    /// file written on another machine (or in a sandbox) cannot lock the user
+    /// out of a running window.
+    pub fn enforce_host_support(mut self) -> Self {
+        if !crate::tray::host_available() {
+            self.close_to_tray = false;
+            self.start_minimized = false;
+            self.menubar_only = false;
+            self.hide_dock_icon = false;
+        }
+        self
+    }
 }
 
 use std::path::PathBuf;
@@ -395,11 +411,11 @@ pub fn load(app: &AppHandle) -> Settings {
         return Settings::default();
     };
     match crate::jsonfile::read::<Settings>(&path) {
-        Loaded::Ok(s) | Loaded::Recovered(s) => s.sanitized(),
-        Loaded::Missing => Settings::default(),
+        Loaded::Ok(s) | Loaded::Recovered(s) => s.sanitized().enforce_host_support(),
+        Loaded::Missing => Settings::default().enforce_host_support(),
         Loaded::Corrupt => {
             crate::jsonfile::preserve_corrupt(&path);
-            Settings::default()
+            Settings::default().enforce_host_support()
         }
     }
 }
