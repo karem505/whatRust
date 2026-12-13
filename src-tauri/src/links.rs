@@ -9,9 +9,14 @@
 //!   `https://chat.whatsapp.com/<invite>` — click-to-chat and group-invite links,
 //!   which a browser would redirect to WhatsApp Web anyway. Clicked inside a chat
 //!   they stay in the app instead of opening a browser tab.
+//! - Every other WhatsApp-owned web page (`web.whatsapp.com`, `/channel/`,
+//!   `/catalog/`, `/product/`, business and other `*.whatsapp.com` subdomains,
+//!   issue #199) — these are internal too, so they load in the app and their
+//!   cross-domain redirects never hand off to the system browser.
 //!
-//! Each maps to the WhatsApp Web URL a browser lands on for the same link, which
-//! WhatsApp Web itself turns into "open this chat" / "join this group".
+//! Each known link maps to the WhatsApp Web URL a browser lands on for the same
+//! link, which WhatsApp Web itself turns into "open this chat" / "join this group";
+//! URLs we don't need to rewrite are opened as-is inside the webview.
 
 use tauri::{AppHandle, Manager, Url};
 
@@ -30,12 +35,12 @@ pub fn whatsapp_web_url(raw: &str) -> Option<Url> {
         ("http" | "https", Some("wa.me" | "www.wa.me")) => {
             let mut segments = url.path_segments()?.filter(|s| !s.is_empty());
             let first = segments.next();
-            // wa.me/message/<id> (business short links) and anything deeper
-            // need WhatsApp's own resolver: leave them to the browser.
+            // wa.me/message/<id>, /c/<phone> (catalog), /p/<product>/<phone>
+            // and anything else need WhatsApp's own resolver: keep them in-app.
             match (first, segments.next()) {
                 (None, _) => send_url(&url, None),
                 (Some(phone), None) => send_url(&url, Some(phone)),
-                _ => None,
+                _ => Some(url),
             }
         }
         ("http" | "https", Some("api.whatsapp.com" | "whatsapp.com" | "www.whatsapp.com"))
@@ -47,11 +52,34 @@ pub fn whatsapp_web_url(raw: &str) -> Option<Url> {
             let mut segments = url.path_segments()?.filter(|s| !s.is_empty());
             match (segments.next(), segments.next()) {
                 (Some(code), None) => invite_url(code.to_string()),
-                _ => None,
+                _ => Some(url),
             }
         }
+        // web.whatsapp.com, /channel/, /catalog/, /product/, business and any
+        // other WhatsApp subdomain: load it in the app, not the system browser.
+        ("http" | "https", Some(host)) if is_whatsapp_host(host) => Some(url),
         _ => None,
     }
+}
+
+/// Whether an HTTP(S) URL belongs to WhatsApp and must stay inside the app
+/// instead of being handed to the system browser (issue #199).
+pub fn is_whatsapp_web_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url
+            .host_str()
+            .is_some_and(|h| is_whatsapp_host(&h.to_ascii_lowercase()))
+}
+
+/// WhatsApp-owned hosts, including every `*.whatsapp.com` subdomain. Matching on
+/// a dotted suffix keeps look-alikes such as `whatsapp.com.evil.test` external.
+fn is_whatsapp_host(host: &str) -> bool {
+    host == "whatsapp.com"
+        || host.ends_with(".whatsapp.com")
+        || matches!(host, "wa.me" | "www.wa.me")
 }
 
 /// The first command-line argument that is a WhatsApp link (`whatsapp:` or one
@@ -63,7 +91,7 @@ pub fn link_from_args<S: AsRef<str>>(args: &[S]) -> Option<String> {
         .find(|a| {
             a.get(..9)
                 .is_some_and(|p| p.eq_ignore_ascii_case("whatsapp:"))
-                || whatsapp_web_url(a).is_some()
+                || is_whatsapp_web_url(a)
         })
         .map(str::to_string)
 }
@@ -187,8 +215,11 @@ mod tests {
             map("https://api.whatsapp.com/send/?phone=15551234567&text=x&type=phone_number&app_absent=0"),
             Some("https://web.whatsapp.com/send?phone=15551234567&text=x".into())
         );
-        // wa.me business short links need WhatsApp's resolver: browser.
-        assert_eq!(map("https://wa.me/message/ABCDEF123"), None);
+        // wa.me business short links stay in-app; WhatsApp resolves them.
+        assert_eq!(
+            map("https://wa.me/message/ABCDEF123"),
+            Some("https://wa.me/message/ABCDEF123".into())
+        );
     }
 
     #[test]
@@ -203,15 +234,39 @@ mod tests {
         );
         // An invite code that isn't one can't smuggle a path or query in.
         assert_eq!(map("whatsapp://chat?code=../../logout"), None);
-        assert_eq!(map("https://chat.whatsapp.com/abc/def"), None);
+        // A malformed HTTP invite is still internal: let WhatsApp handle it.
+        assert_eq!(
+            map("https://chat.whatsapp.com/abc/def"),
+            Some("https://chat.whatsapp.com/abc/def".into())
+        );
+    }
+
+    #[test]
+    fn internal_whatsapp_pages_stay_in_the_app() {
+        for raw in [
+            "https://web.whatsapp.com/",
+            "https://web.whatsapp.com/channel/0029Vabc",
+            "https://whatsapp.com/channel/0029Vabc",
+            "https://www.whatsapp.com/channel/0029Vabc",
+            "https://wa.me/c/15551234567",
+            "https://wa.me/p/1234567890123456/15551234567",
+            "https://business.whatsapp.com/",
+            "https://www.whatsapp.com/download",
+        ] {
+            assert_eq!(map(raw), Some(raw.into()), "{raw}");
+            assert!(is_whatsapp_web_url(raw), "{raw}");
+        }
+        // Look-alike domains are not WhatsApp's.
+        assert!(!is_whatsapp_web_url("https://whatsapp.com.evil.test/"));
+        assert!(!is_whatsapp_web_url("https://notwhatsapp.com/"));
+        assert!(!is_whatsapp_web_url("https://wa.me.evil.test/1"));
     }
 
     #[test]
     fn ordinary_links_are_not_whatsapp_links() {
         for raw in [
             "https://github.com/karem505/whatRust",
-            "https://web.whatsapp.com/",
-            "https://www.whatsapp.com/download",
+            "https://whatsapp.com.evil.test/download",
             "mailto:someone@example.com",
             "whatsapp://unknown-action",
             "not a url",

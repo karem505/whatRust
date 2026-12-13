@@ -676,6 +676,8 @@ enum NewWindowRoute {
 fn new_window_route(url: &tauri::Url) -> NewWindowRoute {
     if let Some(target) = crate::links::whatsapp_web_url(url.as_str()) {
         NewWindowRoute::InApp(target)
+    } else if crate::links::is_whatsapp_web_url(url.as_str()) {
+        NewWindowRoute::InApp(url.clone())
     } else if crate::opener::is_openable_external(url) {
         NewWindowRoute::External(url.clone())
     } else {
@@ -2618,6 +2620,35 @@ mod tests {
                     .unwrap()
             )
         );
+        // Issue #199: channels, catalogs, products and WhatsApp-owned
+        // subdomains stay in the app instead of launching a browser.
+        for raw in [
+            "https://whatsapp.com/channel/0029Vabc",
+            "https://web.whatsapp.com/channel/0029Vabc",
+            "https://wa.me/c/15551234567",
+            "https://wa.me/p/1234567890123456/15551234567",
+            "https://wa.me/message/ABCDEF123",
+            "https://business.whatsapp.com/",
+        ] {
+            assert_eq!(
+                route(raw),
+                NewWindowRoute::InApp(raw.parse().unwrap()),
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            route("https://chat.whatsapp.com/ABCdef123"),
+            NewWindowRoute::InApp(
+                "https://web.whatsapp.com/accept?code=ABCdef123"
+                    .parse()
+                    .unwrap()
+            )
+        );
+        // Look-alike domains still go to the system browser.
+        assert!(matches!(
+            route("https://whatsapp.com.evil.test/channel/x"),
+            NewWindowRoute::External(_)
+        ));
         assert_eq!(route("about:blank"), NewWindowRoute::Ignore);
         // Issue #96 review: popup navigation guard.
         let nav = |u: &str| super::popup_navigation(&u.parse().unwrap());
