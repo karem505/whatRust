@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Version of the on-disk schema; bumped when fields are renamed or
+    /// removed so `load` can migrate instead of resetting the file.
+    pub schema_version: u32,
     pub close_to_tray: bool,
     pub start_minimized: bool,
     pub autostart: bool,
@@ -108,9 +111,131 @@ pub struct Settings {
     pub quiet_end: String,
 }
 
+/// Current settings schema version. Bump whenever a persisted key is renamed,
+/// removed or changes meaning.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// Tauri's identifier for native packages (and the smoke-test override).
+const APP_IDENTIFIER: &str = "com.karem.whatrust";
+/// The Flatpak application ID; the sandbox keeps its config under
+/// `~/.var/app/<id>/config`.
+const FLATPAK_APP_ID: &str = "io.github.karem505.whatRust";
+
+/// Rename deprecated keys in a raw settings object. A missing or newer field
+/// never fails the parse; unsupported old keys are simply dropped and the
+/// remaining preferences survive. Returns whether anything changed.
+pub fn migrate_value(value: &mut serde_json::Value) -> bool {
+    let Some(obj) = value.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    // Older names -> current names. Only fill an absent current key, so a file
+    // that already carries both keeps the current value.
+    const RENAMED: &[(&str, &str)] = &[
+        ("download_path", "download_dir"),
+        ("download_folder", "download_dir"),
+        ("downloads_dir", "download_dir"),
+        ("notification_enabled", "notifications"),
+        ("notifications_enabled", "notifications"),
+        ("display_zoom", "zoom"),
+        ("zoom_level", "zoom"),
+        ("lang", "language"),
+        ("hide_desktop_app_banner", "hide_app_banner"),
+        ("tray_icon", "menu_bar_icon"),
+    ];
+    for (old, new) in RENAMED {
+        if let Some(old_value) = obj.remove(*old) {
+            obj.entry(*new).or_insert(old_value);
+            changed = true;
+        }
+    }
+    // `menubar_popup` was a short-lived 0.6.x mode with no direct successor;
+    // dropping it keeps the app in normal window mode instead of silently
+    // switching it to the exclusive `menubar_only` mode.
+    if obj.remove("menubar_popup").is_some() {
+        changed = true;
+    }
+    let current = obj
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if current < u64::from(SCHEMA_VERSION) {
+        obj.insert("schema_version".into(), SCHEMA_VERSION.into());
+        changed = true;
+    }
+    // One field with an incompatible type (a string in a numeric field, a
+    // number in a toggle) must not discard every other preference. Probe each
+    // known field against the current schema and drop only the bad ones; serde's
+    // struct-level default then fills them in.
+    if let Ok(serde_json::Value::Object(defaults)) = serde_json::to_value(Settings::default()) {
+        let keys: Vec<String> = obj.keys().cloned().collect();
+        for key in keys {
+            if !defaults.contains_key(&key) {
+                continue;
+            }
+            let mut probe = defaults.clone();
+            if let Some(value) = obj.get(&key) {
+                probe.insert(key.clone(), value.clone());
+            }
+            if serde_json::from_value::<Settings>(serde_json::Value::Object(probe)).is_err() {
+                obj.remove(&key);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// The user's real home directory, even inside the Flatpak sandbox (where
+/// `$HOME` points at `~/.var/app/<id>`). The manifest grants read-only access
+/// to the real home, which lets a newly installed package find the other
+/// channel's config.
+fn home_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)?;
+    #[cfg(target_os = "linux")]
+    if let Some(id) = flatpak_id() {
+        let marker = std::path::Path::new(".var").join("app").join(id);
+        if home.ends_with(&marker) {
+            let mut real = home.clone();
+            for _ in 0..3 {
+                real.pop();
+            }
+            return Some(real);
+        }
+    }
+    Some(home)
+}
+
+/// Config directories used by the other install channels, with this run's
+/// directory first. Switching between `.deb`/AppImage and Flatpak therefore
+/// still finds an existing `settings.json`; the first valid one is copied into
+/// the current channel's directory.
+pub fn config_candidates(
+    current: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = vec![current.to_path_buf()];
+    if let Some(home) = home {
+        let sandbox = home.join(".var/app").join(FLATPAK_APP_ID).join("config");
+        for id in [APP_IDENTIFIER, FLATPAK_APP_ID] {
+            dirs.push(sandbox.join(id));
+            dirs.push(home.join(".config").join(id));
+        }
+        // Portable builds from before the identifier settled used the product name.
+        dirs.push(home.join(".config").join("whatRust"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|dir| seen.insert(dir.clone()));
+    dirs
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema_version: SCHEMA_VERSION,
             close_to_tray: true,
             start_minimized: false,
             autostart: false,
@@ -391,17 +516,49 @@ fn settings_path(app: &AppHandle) -> tauri::Result<PathBuf> {
 
 pub fn load(app: &AppHandle) -> Settings {
     use crate::jsonfile::Loaded;
-    let Ok(path) = settings_path(app) else {
+    let Ok(current) = settings_path(app) else {
         return Settings::default();
     };
-    match crate::jsonfile::read::<Settings>(&path) {
-        Loaded::Ok(s) | Loaded::Recovered(s) => s.sanitized(),
-        Loaded::Missing => Settings::default(),
-        Loaded::Corrupt => {
-            crate::jsonfile::preserve_corrupt(&path);
-            Settings::default()
+    let current_dir = current
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let home = home_dir();
+    let mut corrupt = false;
+    for (index, dir) in config_candidates(current_dir, home.as_deref())
+        .into_iter()
+        .enumerate()
+    {
+        let path = if index == 0 {
+            current.clone()
+        } else {
+            dir.join("settings.json")
+        };
+        let (loaded, migrated) =
+            crate::jsonfile::read_with::<Settings, _>(path.as_path(), migrate_value);
+        match loaded {
+            Loaded::Ok(s) | Loaded::Recovered(s) => {
+                let s = s.sanitized();
+                // Persist the upgraded form in this channel's config dir, so a
+                // later save cannot overwrite it with defaults and the fallback
+                // work is not repeated on every launch.
+                if index > 0 || migrated {
+                    let _ = crate::jsonfile::save(&current, &s);
+                }
+                return s;
+            }
+            Loaded::Missing => {}
+            Loaded::Corrupt => {
+                corrupt = true;
+                if index == 0 {
+                    crate::jsonfile::preserve_corrupt(&path);
+                }
+            }
         }
     }
+    if corrupt {
+        crate::jsonfile::preserve_corrupt(&current);
+    }
+    Settings::default()
 }
 
 pub fn save(app: &AppHandle, s: &Settings) -> tauri::Result<()> {
@@ -848,5 +1005,70 @@ mod blur_shortcut_tests {
             (s.quiet_start.as_str(), s.quiet_end.as_str()),
             ("22:00", "08:00")
         );
+    }
+
+    #[test]
+    fn deprecated_keys_migrate_without_resetting_valid_preferences() {
+        let mut value = serde_json::json!({
+            "download_path": "/tmp/downloads",
+            "notifications_enabled": false,
+            "display_zoom": 1.5,
+            "lang": "pt-BR",
+            "menubar_popup": true,
+            "autostart": true
+        });
+        assert!(super::migrate_value(&mut value));
+        let s: Settings = serde_json::from_value(value).unwrap();
+        assert_eq!(s.download_dir.as_deref(), Some("/tmp/downloads"));
+        assert!(!s.notifications);
+        assert_eq!(s.zoom, 1.5);
+        assert_eq!(s.language, "pt-BR");
+        assert!(!s.menubar_only);
+        assert!(s.autostart);
+        assert_eq!(s.schema_version, super::SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_keeps_current_keys_and_is_idempotent() {
+        let mut value = serde_json::json!({
+            "download_path": "/old",
+            "download_dir": "/new",
+            "schema_version": super::SCHEMA_VERSION
+        });
+        assert!(super::migrate_value(&mut value));
+        assert_eq!(value["download_dir"], "/new");
+        assert!(!super::migrate_value(&mut value));
+    }
+
+    #[test]
+    fn incompatible_field_does_not_discard_the_other_preferences() {
+        let mut value = serde_json::json!({
+            "language": "en",
+            "download_dir": "/tmp/downloads",
+            "zoom": "huge",
+            "notifications": false
+        });
+        assert!(super::migrate_value(&mut value));
+        let s: Settings = serde_json::from_value(value).unwrap();
+        assert_eq!(s.language, "en");
+        assert_eq!(s.download_dir.as_deref(), Some("/tmp/downloads"));
+        assert!(!s.notifications);
+        assert_eq!(s.zoom, 1.0);
+    }
+
+    #[test]
+    fn channel_candidates_prefer_current_and_include_flatpak_root() {
+        use std::collections::HashSet;
+        use std::path::{Path, PathBuf};
+        let current = Path::new("/home/u/.config/com.karem.whatrust");
+        let dirs = super::config_candidates(current, Some(Path::new("/home/u")));
+        assert_eq!(dirs[0], current);
+        assert!(dirs.contains(&PathBuf::from(
+            "/home/u/.var/app/io.github.karem505.whatRust/config/io.github.karem505.whatRust"
+        )));
+        assert!(dirs.contains(&PathBuf::from(
+            "/home/u/.var/app/io.github.karem505.whatRust/config/com.karem.whatrust"
+        )));
+        assert_eq!(dirs.len(), dirs.iter().collect::<HashSet<_>>().len());
     }
 }

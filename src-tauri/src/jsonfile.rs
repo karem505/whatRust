@@ -32,28 +32,54 @@ pub fn backup_path(path: &Path) -> PathBuf {
     sibling(path, ".bak")
 }
 
+#[cfg(test)]
 fn parse<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    parse_with(path, &mut |_| false).map(|(value, _)| value)
+}
+
+/// Read a JSON object, let `migrate` rewrite deprecated keys in place, then
+/// deserialize it. Returns whether the raw value changed, so the caller can
+/// write the migrated form back.
+fn parse_with<T, F>(path: &Path, migrate: &mut F) -> Option<(T, bool)>
+where
+    T: DeserializeOwned,
+    F: FnMut(&mut serde_json::Value) -> bool,
+{
     let bytes = std::fs::read(path).ok()?;
     // Notepad and PowerShell 5 save UTF-8 with a BOM, which serde_json rejects.
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    serde_json::from_slice(bytes).ok()
+    let mut value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let changed = migrate(&mut value);
+    let value = serde_json::from_value(value).ok()?;
+    Some((value, changed))
 }
 
-pub fn read<T: DeserializeOwned>(path: &Path) -> Loaded<T> {
+/// Like [`read`], but applies `migrate` to the raw JSON before deserializing.
+/// The bool is true when the file needed migration (including recovery from a
+/// backup), so the caller can persist the upgraded form.
+pub fn read_with<T, F>(path: &Path, mut migrate: F) -> (Loaded<T>, bool)
+where
+    T: DeserializeOwned,
+    F: FnMut(&mut serde_json::Value) -> bool,
+{
     let bak = backup_path(path);
     // A missing main file is deliberate (first run, or a factory reset), so the
     // backup must not resurrect it. The rename in `write_atomic` leaves no
     // window in which the main file is absent.
     if !path.exists() {
-        return Loaded::Missing;
+        return (Loaded::Missing, false);
     }
-    if let Some(v) = parse(path) {
-        return Loaded::Ok(v);
+    if let Some((value, changed)) = parse_with(path, &mut migrate) {
+        return (Loaded::Ok(value), changed);
     }
-    match parse(&bak) {
-        Some(v) => Loaded::Recovered(v),
-        None => Loaded::Corrupt,
+    match parse_with(&bak, &mut migrate) {
+        Some((value, changed)) => (Loaded::Recovered(value), changed),
+        None => (Loaded::Corrupt, false),
     }
+}
+
+pub fn read<T: DeserializeOwned>(path: &Path) -> Loaded<T> {
+    read_with(path, |_| false).0
 }
 
 /// Files written next to `path` that a factory reset must remove as well.
