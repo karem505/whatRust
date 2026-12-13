@@ -224,6 +224,67 @@ fn bridge_commands_are_refused_from_any_other_site() {
     ));
 }
 
+/// Every command name declared in `build.rs`, so the settings page can be
+/// checked against the real list instead of a second hand-maintained one.
+fn manifest_commands() -> Vec<String> {
+    let build = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.rs"))
+        .expect("read build.rs");
+    let start = build
+        .find(".commands(&[")
+        .expect("build.rs must declare app commands");
+    let list = &build[start..];
+    let end = list.find("])").expect("end of the build.rs command list");
+    list[..end]
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn settings_ui_source(file: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/../settings-ui/{file}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap_or_else(|e| panic!("read settings-ui/{file}: {e}"))
+}
+
+/// Issue #203: a setting whose command is not in the settings capability looks
+/// clickable but its `invoke()` is rejected at runtime. This scans the sources
+/// the settings window actually loads for command names and fails CI when one
+/// has no matching `allow-*` grant, so a future toggle cannot be added without
+/// its permission entry.
+#[test]
+fn every_command_the_settings_ui_references_is_granted() {
+    let app = app();
+    let local = "tauri://localhost/";
+    let commands = manifest_commands();
+    let mut referenced = Vec::new();
+    for file in ["main.js", "panel.js", "updates.js"] {
+        let source = settings_ui_source(file);
+        for cmd in &commands {
+            let quoted =
+                source.contains(&format!("\"{cmd}\"")) || source.contains(&format!("'{cmd}'"));
+            if !quoted {
+                continue;
+            }
+            referenced.push(cmd.clone());
+            assert!(
+                allowed(&app, "settings", local, cmd),
+                "settings-ui/{file} references `{cmd}`, but settings.json does not grant it; \
+                 add `allow-{}` to src-tauri/capabilities/settings.json",
+                cmd.replace('_', "-")
+            );
+        }
+    }
+    assert!(
+        referenced.len() > 30,
+        "expected to find the settings commands in the UI sources, found {referenced:?}"
+    );
+}
+
 #[test]
 fn local_windows_keep_exactly_their_own_commands() {
     let app = app();
