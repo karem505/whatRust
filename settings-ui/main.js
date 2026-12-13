@@ -1,4 +1,18 @@
-const invoke = window.__TAURI__.core.invoke;
+// Tauri rejects an IPC command the window's capability does not grant, and a
+// setting whose backend command was never added to `capabilities/settings.json`
+// would then look saved while changing nothing. Wrap the raw `invoke` once here,
+// before panel.js and updates.js read it, so every rejected command still rejects
+// to its caller but also surfaces in the inline error banner (issue #203).
+const rawInvoke = window.__TAURI__.core.invoke;
+const invoke = async (cmd, args) => {
+  try {
+    return await rawInvoke(cmd, args);
+  } catch (e) {
+    showIpcError(cmd, e);
+    throw e;
+  }
+};
+window.__TAURI__.core.invoke = invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id"];
 const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "show_unread_counts", "show_profile_picker"];
 const ZOOM_DEFAULT = 1;
@@ -100,6 +114,20 @@ function flash(message, ms = 4000) {
   const note = document.getElementById("note");
   note.textContent = message;
   setTimeout(() => { if (note.textContent === message) note.textContent = ""; }, ms);
+}
+
+let ipcErrorTimer;
+function showIpcError(command, error) {
+  const banner = document.getElementById("ipc_error");
+  if (!banner) return;
+  const detail = error && error.message ? error.message : String(error);
+  banner.textContent = t("Não foi possível concluir a ação ({0}): {1}", [command, detail]);
+  banner.hidden = false;
+  clearTimeout(ipcErrorTimer);
+  ipcErrorTimer = setTimeout(() => {
+    banner.hidden = true;
+    banner.textContent = "";
+  }, 10000);
 }
 
 async function chooseDownloadDir() {

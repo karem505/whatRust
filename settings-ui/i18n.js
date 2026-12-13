@@ -256,6 +256,7 @@
     "Não foi possível desativar o bloqueio": "Could not turn off the lock",
     "Não foi possível alterar a biometria": "Could not change biometrics",
     "Não foi possível salvar": "Could not save",
+    "Não foi possível concluir a ação ({0}): {1}": "Could not complete the action ({0}): {1}",
     // diagnostics
     "Diagnóstico de notificações": "Notification diagnostics",
     "Verificar avisos do Windows": "Check Windows alerts",

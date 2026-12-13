@@ -348,6 +348,23 @@ await check("failed save keeps dirty true and prompts before leaving", async () 
   }
 });
 
+await check("a rejected IPC call surfaces in the inline error banner", async () => {
+  const h = createHarness({
+    initialLang: "en",
+    onSetSettings: async () => { throw new Error("not allowed"); },
+  });
+  try {
+    await flush();
+    await h.fireInput("proxy_port", "1");
+    await h.clickSave();
+    const banner = h.getEl("ipc_error");
+    assert.equal(banner.hidden, false, "expected the error banner to be shown");
+    assert.match(banner.textContent, /not allowed/);
+  } finally {
+    h.cleanup();
+  }
+});
+
 await check("unsaved edit prompts before closing panel", async () => {
   const h = createHarness({ initialLang: "id" });
   try {
