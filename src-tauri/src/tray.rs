@@ -40,6 +40,39 @@ const ICON_UNREAD: &[u8] = include_bytes!("../icons/tray-unread.png");
 /// `NSImage.isTemplate` is macOS-only; the flag is ignored elsewhere.
 const ICON_IS_TEMPLATE: bool = cfg!(target_os = "macos");
 
+/// Whether this desktop can actually show the tray/menu-bar icon.
+///
+/// Windows (taskbar) and macOS (menu bar) always can. On Linux the icon is a
+/// libappindicator StatusNotifierItem, which is only displayed while a
+/// StatusNotifierWatcher owns `org.kde.StatusNotifierWatcher` on the session
+/// bus. Without one (a bare Wayland compositor, or a sandbox that cannot see
+/// the host's bus) a window hidden to the tray has no way back, so Settings
+/// must keep the tray-dependent switches off.
+#[cfg(target_os = "linux")]
+pub fn host_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let Ok(conn) = zbus::blocking::Connection::session() else {
+            return false;
+        };
+        conn.call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &("org.kde.StatusNotifierWatcher",),
+        )
+        .ok()
+        .and_then(|reply| reply.body().deserialize::<bool>().ok())
+        .unwrap_or(false)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn host_available() -> bool {
+    true
+}
+
 /// Scale factor for converting a tray-event rect into physical px.
 #[cfg(target_os = "macos")]
 fn app_scale(app: &AppHandle) -> f64 {

@@ -179,6 +179,10 @@ pub struct SettingsView {
     /// `menubar::supported`). The UI disables the switch elsewhere rather
     /// than letting the user opt into a mode that would drop the session.
     pub menubar_supported: bool,
+    /// Whether this desktop can show a tray/menu-bar icon. When false, hiding
+    /// the window to the tray would leave no way to restore it, so the settings
+    /// UI disables those switches (issue #205).
+    pub tray_supported: bool,
     /// The tiling window manager this Linux session runs (Hyprland, Sway,
     /// ...), shown next to the title-bar setting; `None` elsewhere.
     pub tiling_wm: Option<String>,
@@ -210,6 +214,7 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         settings: crate::settings::load(&app),
         platform: std::env::consts::OS,
         menubar_supported: crate::menubar::supported(),
+        tray_supported: crate::tray::host_available(),
         tiling_wm: crate::decorations::tiling_wm(),
         #[cfg(target_os = "linux")]
         software_rendering: crate::gpu::software_rendering_active(),
@@ -237,7 +242,7 @@ pub fn set_settings(
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
-    let mut settings = settings.sanitized();
+    let mut settings = settings.sanitized().enforce_host_support();
     let stored = crate::settings::load(&app);
     // A newly chosen download folder must work now. An unchanged one is not
     // re-checked: if it has since gone away, downloads fall back to Downloads
@@ -333,7 +338,7 @@ fn merge_backup(
     if backup.app != BACKUP_APP || backup.format != 1 {
         return Err(tr("Este arquivo não é um backup do whatRust.").into());
     }
-    let mut settings = backup.settings.sanitized();
+    let mut settings = backup.settings.sanitized().enforce_host_support();
     // Machine-specific: keep this computer's icon and download folder.
     settings.custom_icon = stored.custom_icon;
     settings.download_dir = stored.download_dir.clone();
@@ -1292,6 +1297,14 @@ pub fn unlock_biometric(window: tauri::Webview, app: tauri::AppHandle) -> Result
     }
     if !applock::load(&app).biometric_enabled {
         return Err(tr("O desbloqueio por biometria não está ativado.").into());
+    }
+    if !matches!(
+        crate::biometric::availability(),
+        crate::biometric::Availability::Available
+    ) {
+        return Err(
+            tr("A autenticação biométrica não está disponível neste dispositivo.").into(),
+        );
     }
     if crate::biometric::authenticate(&app, tr("Desbloquear o whatRust").as_ref())? {
         lock::unlock(&app);
