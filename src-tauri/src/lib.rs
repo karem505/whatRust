@@ -275,6 +275,7 @@ pub fn run() {
             commands::get_issues,
             commands::get_issue_details,
             commands::open_issue,
+            commands::open_issues_page,
             commands::open_new_issue,
             commands::create_issue,
             commands::unlock_password,

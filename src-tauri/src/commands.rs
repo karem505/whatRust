@@ -543,6 +543,19 @@ pub fn open_issue(
     Ok(())
 }
 
+/// Open this repository's issue list on github.com. Shown next to the rate-limit
+/// message so the user can still read issues when the API quota is exhausted.
+#[tauri::command]
+pub fn open_issues_page(window: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let url = crate::issues::issues_url()?;
+    crate::opener::open_url(&app, url);
+    Ok(())
+}
+
 /// Create an issue without leaving the app. The relay holds the GitHub token;
 /// whatRust only sends the title, body and label names. The returned issue is
 /// already in the Open cache so the list updates immediately.

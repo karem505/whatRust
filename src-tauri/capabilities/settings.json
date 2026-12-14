@@ -38,6 +38,7 @@
     "allow-get-issues",
     "allow-get-issue-details",
     "allow-open-issue",
+    "allow-open-issues-page",
     "allow-open-new-issue",
     "allow-create-issue",
     "allow-open-app-panel",

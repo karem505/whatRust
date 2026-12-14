@@ -24,11 +24,21 @@ use crate::i18n::{tr, trf};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PAGE_LEN: u32 = 100;
 const RELAY_ENV: &str = "WHATRUST_ISSUE_RELAY";
 const TITLE_LIMIT: usize = 256;
 const BODY_LIMIT: usize = 64 * 1024;
+
+/// A tab's list is reused for this long, so opening Settings → Problems,
+/// switching tabs and coming back does not spend the 60 requests/hour budget.
+const CACHE_TTL: Duration = Duration::from_secs(120);
+
+/// Prefix for the error the page turns into a countdown plus a GitHub link.
+/// The value after it is the Unix time (seconds) when the quota resets, or 0
+/// when GitHub did not say.
+const RATE_LIMIT_PREFIX: &str = "rate-limit:";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Label {
@@ -161,10 +171,17 @@ fn detail_endpoints(number: u64) -> (String, String) {
     )
 }
 
+#[derive(Clone)]
+struct CachedList {
+    items: Vec<Issue>,
+    fetched: Instant,
+    etag: Option<String>,
+}
+
 #[derive(Default)]
 struct Cache {
-    open: Option<Vec<Issue>>,
-    closed: Option<Vec<Issue>>,
+    open: Option<CachedList>,
+    closed: Option<CachedList>,
 }
 
 fn cache() -> &'static Mutex<Cache> {
@@ -172,7 +189,7 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(|| Mutex::new(Cache::default()))
 }
 
-fn cached(state: &str) -> Option<Vec<Issue>> {
+fn entry(state: &str) -> Option<CachedList> {
     let c = crate::lock::guard(cache());
     match state {
         "open" => c.open.clone(),
@@ -181,20 +198,24 @@ fn cached(state: &str) -> Option<Vec<Issue>> {
     }
 }
 
-fn store(state: &str, items: Vec<Issue>) {
-    let mut c = crate::lock::guard(cache());
-    match state {
-        "open" => c.open = Some(items),
-        "closed" => c.closed = Some(items),
-        _ => {}
-    }
+/// A list that is still inside its short cache window. The previous ETag is
+/// kept even after that window, so a manual Refresh can ask GitHub for a cheap
+/// `304 Not Modified` (which does not count against the rate limit).
+fn cached(state: &str) -> Option<Vec<Issue>> {
+    let entry = entry(state)?;
+    (entry.fetched.elapsed() <= CACHE_TTL).then_some(entry.items)
 }
 
-fn clear(state: &str) {
+fn store(state: &str, items: Vec<Issue>, etag: Option<String>) {
     let mut c = crate::lock::guard(cache());
+    let entry = CachedList {
+        items,
+        fetched: Instant::now(),
+        etag,
+    };
     match state {
-        "open" => c.open = None,
-        "closed" => c.closed = None,
+        "open" => c.open = Some(entry),
+        "closed" => c.closed = Some(entry),
         _ => {}
     }
 }
@@ -204,10 +225,104 @@ fn clear(state: &str) {
 /// list (including this issue) from GitHub instead of showing only this one.
 fn remember(issue: Issue) {
     let mut c = crate::lock::guard(cache());
-    if let Some(items) = c.open.as_mut() {
-        items.retain(|i| i.number != issue.number);
-        items.insert(0, issue);
+    if let Some(entry) = c.open.as_mut() {
+        entry.items.retain(|i| i.number != issue.number);
+        entry.items.insert(0, issue);
+        entry.fetched = Instant::now();
     }
+}
+
+/// The status, rate-limit headers and body of one GitHub response.
+struct GitHubResponse {
+    status: u16,
+    body: String,
+    etag: Option<String>,
+    remaining: Option<u64>,
+    reset: Option<i64>,
+    retry_after: Option<i64>,
+}
+
+fn header(headers: &ureq::http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+fn header_number<T: std::str::FromStr>(headers: &ureq::http::HeaderMap, name: &str) -> Option<T> {
+    header(headers, name)?.trim().parse().ok()
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Fetch a GitHub URL with the configured proxy. `etag` makes the request
+/// conditional; a `304 Not Modified` means the cached copy is still current
+/// and, importantly, is not charged to the unauthenticated quota.
+fn github_get(
+    net: &crate::updater::Net,
+    url: &str,
+    etag: Option<&str>,
+) -> Result<GitHubResponse, String> {
+    let agent = net
+        .agent_allow_errors(Duration::from_secs(60))
+        .map_err(|e| e.msg)?;
+    let mut request = agent
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28");
+    if let Some(tag) = etag.filter(|t| !t.is_empty()) {
+        request = request.header("If-None-Match", tag);
+    }
+    let mut response = request
+        .call()
+        .map_err(|e| trf("Falha de rede: {0}", &[&e]))?;
+    let status = response.status().as_u16();
+    let headers = response.headers();
+    let etag = header(headers, "etag");
+    let remaining = header_number(headers, "x-ratelimit-remaining");
+    let reset = header_number(headers, "x-ratelimit-reset");
+    let retry_after = header_number(headers, "retry-after");
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| trf("Falha de rede: {0}", &[&e]))?;
+    Ok(GitHubResponse {
+        status,
+        body,
+        etag,
+        remaining,
+        reset,
+        retry_after,
+    })
+}
+
+/// When this response means the per-IP quota is gone, the Unix time it resets.
+/// GitHub answers `403` with `X-RateLimit-Remaining: 0`, or `429`, and may add
+/// `Retry-After` for a secondary limit whose reset header is absent.
+fn rate_limit_reset(response: &GitHubResponse) -> Option<i64> {
+    if response.status != 403 && response.status != 429 {
+        return None;
+    }
+    let limited = response.status == 429
+        || response.remaining == Some(0)
+        || response.retry_after.is_some();
+    if !limited {
+        return None;
+    }
+    Some(match (response.reset, response.retry_after) {
+        (Some(reset), _) if reset > 0 => reset,
+        (_, Some(seconds)) if seconds > 0 => unix_now() + seconds,
+        _ => 0,
+    })
+}
+
+fn rate_limit_error(reset: i64) -> String {
+    format!("{RATE_LIMIT_PREFIX}{reset}")
 }
 
 /// The relay endpoint configured for this build or process. Empty means the
@@ -288,8 +403,10 @@ pub fn create(
     Ok(issue)
 }
 
-/// Issues for one tab. `refresh` bypasses the cache; a failed refresh leaves no
-/// stale copy behind, so the next call tries GitHub again.
+/// Issues for one tab. A fresh cached copy is reused; `refresh` skips it and
+/// asks GitHub conditionally with the previous ETag, so an unchanged list comes
+/// back as a free `304`. A failed refresh leaves the cached copy intact until
+/// the next attempt.
 pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<Vec<Issue>, String> {
     if state != "open" && state != "closed" {
         return Err("invalid issue state".into());
@@ -298,18 +415,38 @@ pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<Vec<Is
         if let Some(items) = cached(state) {
             return Ok(items);
         }
-    } else {
-        clear(state);
     }
+    // Keep the old entry for a conditional request and for the 304 body.
+    let previous = entry(state);
+    let etag = if refresh {
+        previous.as_ref().and_then(|e| e.etag.clone())
+    } else {
+        None
+    };
     let net = crate::updater::Net::from_settings(&crate::settings::load(app)).map_err(|e| e.msg)?;
-    let text = crate::updater::fetch_text(&net, &endpoint(state)).map_err(|e| e.msg)?;
-    let value: Value = serde_json::from_str(&text)
+    let response = github_get(&net, &endpoint(state), etag.as_deref())?;
+    if let Some(reset) = rate_limit_reset(&response) {
+        return Err(rate_limit_error(reset));
+    }
+    if response.status == 304 {
+        let previous =
+            previous.ok_or_else(|| tr("Não foi possível carregar as issues.").into_owned())?;
+        store(state, previous.items.clone(), response.etag.or(previous.etag));
+        return Ok(previous.items);
+    }
+    if response.status != 200 {
+        return Err(trf(
+            "Não foi possível carregar as issues (HTTP {0}).",
+            &[&response.status],
+        ));
+    }
+    let value: Value = serde_json::from_str(&response.body)
         .map_err(|e| trf("Resposta inesperada do GitHub: {0}", &[&e]))?;
     if !value.is_array() {
         return Err(tr("Não foi possível carregar as issues.").into_owned());
     }
     let items = parse_issues(&value);
-    store(state, items.clone());
+    store(state, items.clone(), response.etag);
     Ok(items)
 }
 
@@ -322,11 +459,31 @@ pub fn details(app: &tauri::AppHandle, number: u64) -> Result<IssueDetail, Strin
     }
     let (issue_url, comments_url) = detail_endpoints(number);
     let net = crate::updater::Net::from_settings(&crate::settings::load(app)).map_err(|e| e.msg)?;
-    let issue_text = crate::updater::fetch_text(&net, &issue_url).map_err(|e| e.msg)?;
-    let issue: Value = serde_json::from_str(&issue_text)
+
+    let issue_response = github_get(&net, &issue_url, None)?;
+    if let Some(reset) = rate_limit_reset(&issue_response) {
+        return Err(rate_limit_error(reset));
+    }
+    if issue_response.status != 200 {
+        return Err(trf(
+            "Não foi possível carregar a issue (HTTP {0}).",
+            &[&issue_response.status],
+        ));
+    }
+    let issue: Value = serde_json::from_str(&issue_response.body)
         .map_err(|e| trf("Resposta inesperada do GitHub: {0}", &[&e]))?;
-    let comments_text = crate::updater::fetch_text(&net, &comments_url).map_err(|e| e.msg)?;
-    let comments: Value = serde_json::from_str(&comments_text)
+
+    let comments_response = github_get(&net, &comments_url, None)?;
+    if let Some(reset) = rate_limit_reset(&comments_response) {
+        return Err(rate_limit_error(reset));
+    }
+    if comments_response.status != 200 {
+        return Err(trf(
+            "Não foi possível carregar a issue (HTTP {0}).",
+            &[&comments_response.status],
+        ));
+    }
+    let comments: Value = serde_json::from_str(&comments_response.body)
         .map_err(|e| trf("Resposta inesperada do GitHub: {0}", &[&e]))?;
     if !comments.is_array() {
         return Err(tr("Não foi possível carregar a issue.").into_owned());
@@ -341,6 +498,15 @@ pub fn issue_url(number: u64) -> Result<tauri::Url, String> {
     }
     tauri::Url::parse(&format!(
         "https://github.com/{}/issues/{number}",
+        crate::updater::REPO
+    ))
+    .map_err(|e| e.to_string())
+}
+
+/// The repository's issue list on github.com, for the rate-limit fallback.
+pub fn issues_url() -> Result<tauri::Url, String> {
+    tauri::Url::parse(&format!(
+        "https://github.com/{}/issues",
         crate::updater::REPO
     ))
     .map_err(|e| e.to_string())

@@ -463,6 +463,16 @@ impl Net {
     }
 
     fn agent(&self, body_limit: Duration) -> Res<ureq::Agent> {
+        self.agent_with(body_limit, true)
+    }
+
+    /// Like [`Net::agent`], but a non-2xx response is returned instead of
+    /// becoming an error, so the caller can read GitHub's rate-limit headers.
+    pub(crate) fn agent_allow_errors(&self, body_limit: Duration) -> Res<ureq::Agent> {
+        self.agent_with(body_limit, false)
+    }
+
+    fn agent_with(&self, body_limit: Duration, status_as_error: bool) -> Res<ureq::Agent> {
         let mut b = ureq::Agent::config_builder()
             .user_agent(format!(
                 "whatRust/{} (+https://github.com/{REPO})",
@@ -470,7 +480,8 @@ impl Net {
             ))
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
-            .timeout_recv_body(Some(body_limit));
+            .timeout_recv_body(Some(body_limit))
+            .http_status_as_error(status_as_error);
         if let Some(p) = &self.proxy {
             let proxy = ureq::Proxy::new(p)
                 .map_err(|e| err(Kind::Network, trf("Proxy inválido: {0}", &[&e])))?;

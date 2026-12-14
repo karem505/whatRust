@@ -482,15 +482,39 @@ async function addAccount() {
 }
 
 // --- Problems (GitHub issues) ---
-// Fetched only when this page opens or when Refresh is clicked. Switching tabs
-// reuses the in-memory result, so there is no polling and no extra requests.
+// Never fetched on startup: the first request happens when #sec-problemas is
+// shown (nav click or a direct #sec-problemas hash). Switching tabs reuses the
+// short in-memory cache, so only an explicit Refresh contacts GitHub again.
 
+const ISSUE_CACHE_MS = 120000;
+const RATE_LIMIT_PREFIX = "rate-limit:";
 const issueCache = { open: null, closed: null };
+const issueCacheAt = { open: 0, closed: 0 };
 const issueDetailCache = new Map();
 let currentIssueState = "open";
 let currentIssueNumber = null;
 let issueRequest = 0;
 let issueDetailRequest = 0;
+let issuesLoaded = false;
+
+function cachedIssueList(state) {
+  if (!issueCache[state]) return null;
+  if (Date.now() - (issueCacheAt[state] || 0) > ISSUE_CACHE_MS) return null;
+  return issueCache[state];
+}
+
+function resetIssueCache() {
+  issueCache.open = null;
+  issueCache.closed = null;
+  issueCacheAt.open = 0;
+  issueCacheAt.closed = 0;
+}
+
+function ensureIssuesLoaded() {
+  if (issuesLoaded) return;
+  issuesLoaded = true;
+  loadIssues(false);
+}
 
 function issueDate(iso) {
   const d = new Date(iso);
@@ -512,6 +536,41 @@ function issueMatches(issue, query) {
 
 function issueStateLabel(state) {
   return state === "closed" ? t("Fechada") : t("Aberta");
+}
+
+// The Rust side reports an exhausted GitHub quota as "rate-limit:<reset>".
+// Show a localized countdown and a way to keep reading issues on github.com.
+function rateLimitReset(error) {
+  const raw = String(error);
+  if (!raw.startsWith(RATE_LIMIT_PREFIX)) return null;
+  const reset = Number(raw.slice(RATE_LIMIT_PREFIX.length));
+  return Number.isFinite(reset) && reset > 0 ? reset : 0;
+}
+
+function renderRateLimit(note, reset) {
+  note.replaceChildren();
+  const minutes = reset ? Math.max(1, Math.ceil((reset - Date.now() / 1000) / 60)) : 0;
+  const text = minutes
+    ? t("Limite de requisições do GitHub atingido. Tente novamente em {0} minutos ou abra as issues diretamente no GitHub.", [minutes])
+    : t("Limite de requisições do GitHub atingido. Tente novamente mais tarde ou abra as issues diretamente no GitHub.");
+  note.appendChild(document.createTextNode(text + " "));
+  const link = document.createElement("a");
+  link.href = "https://github.com/karem505/whatRust/issues";
+  link.textContent = t("Ver issues no GitHub");
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    invoke("open_issues_page").catch((err) => flash(String(err)));
+  });
+  note.appendChild(link);
+}
+
+function renderIssueError(note, error, label) {
+  const reset = rateLimitReset(error);
+  if (reset !== null) {
+    renderRateLimit(note, reset);
+  } else {
+    note.textContent = t(label, [String(error)]);
+  }
 }
 
 // GitHub bodies are untrusted Markdown. Build real DOM nodes (never innerHTML)
@@ -654,6 +713,10 @@ function renderIssues(error) {
   const note = document.getElementById("issues_note");
   if (!list || !note) return;
   list.replaceChildren();
+  if (error) {
+    renderIssueError(note, error, "Não foi possível carregar as issues: {0}");
+    return;
+  }
   const items = issueCache[currentIssueState];
   if (items === null) {
     note.textContent = t("Carregando issues…");
@@ -661,7 +724,7 @@ function renderIssues(error) {
   }
   const shown = items.filter((issue) =>
     issueMatches(issue, document.getElementById("issues_filter").value));
-  note.textContent = error || (shown.length ? "" : t("Nenhuma issue encontrada."));
+  note.textContent = shown.length ? "" : t("Nenhuma issue encontrada.");
   for (const issue of shown) {
     const li = document.createElement("li");
     li.className = "issue";
@@ -804,18 +867,18 @@ async function openIssueDetail(number, force) {
     renderIssueDetail(detail);
   } catch (e) {
     if (request !== issueDetailRequest || currentIssueNumber !== number) return;
-    note.textContent = t("Não foi possível carregar a issue: {0}", [String(e)]);
+    renderIssueError(note, e, "Não foi possível carregar a issue: {0}");
   }
 }
 
 function refreshIssues() {
   issueDetailCache.clear();
-  issueCache.open = null;
-  issueCache.closed = null;
+  resetIssueCache();
+  // Reload the list even while a detail is open, so going back shows the same
+  // fresh snapshot instead of the old one.
+  loadIssues(true);
   if (currentIssueNumber !== null) {
     openIssueDetail(currentIssueNumber, true);
-  } else {
-    loadIssues(true);
   }
 }
 
@@ -823,9 +886,8 @@ async function loadIssues(refresh) {
   const state = currentIssueState;
   const request = ++issueRequest;
   if (refresh) {
-    issueCache.open = null;
-    issueCache.closed = null;
-  } else if (issueCache[state]) {
+    resetIssueCache();
+  } else if (cachedIssueList(state)) {
     renderIssues();
     return;
   }
@@ -835,11 +897,13 @@ async function loadIssues(refresh) {
     const items = await invoke("get_issues", { state, refresh: Boolean(refresh) });
     if (request !== issueRequest) return;
     issueCache[state] = items;
+    issueCacheAt[state] = Date.now();
     renderIssues();
   } catch (e) {
     if (request !== issueRequest) return;
     issueCache[state] = [];
-    renderIssues(t("Não foi possível carregar as issues: {0}", [String(e)]));
+    issueCacheAt[state] = 0;
+    renderIssues(e);
   }
 }
 
@@ -917,6 +981,7 @@ window.addEventListener("DOMContentLoaded", () => {
       issueCache.open = Array.isArray(issueCache.open)
         ? [issue, ...issueCache.open.filter((i) => i.number !== issue.number)]
         : [issue];
+      issueCacheAt.open = Date.now();
       if (currentIssueState !== "open") setIssuesTab("open");
       else renderIssues();
       flash(t("Issue #{0} enviada.", [issue.number]), 6000);
@@ -938,7 +1003,13 @@ window.addEventListener("DOMContentLoaded", () => {
       submit.disabled = false;
     }
   });
-  loadIssues(false);
+  // Problems is lazy: no GitHub request until the section is actually shown.
+  const problemsLink = document.querySelector('.settings-nav a[href="#sec-problemas"]');
+  if (problemsLink) problemsLink.addEventListener("click", ensureIssuesLoaded);
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#sec-problemas") ensureIssuesLoaded();
+  });
+  if (location.hash === "#sec-problemas") ensureIssuesLoaded();
   document.getElementById('startup_account').addEventListener('change', event => {
     const id = event.target.value;
     accountAction(() => invoke('set_default_account', { id }));

@@ -66,6 +66,7 @@ fn main() {
             "get_issues",
             "get_issue_details",
             "open_issue",
+            "open_issues_page",
             "open_new_issue",
             "create_issue",
             // settings window and lock screen
