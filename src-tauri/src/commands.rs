@@ -537,8 +537,9 @@ pub async fn pick_notification_sound(
         .file()
         .set_title(tr("Som do aviso"))
         .add_filter(tr("Áudio"), crate::sound::EXTENSIONS);
-    let stored = crate::settings::load(&app).notification_sound_file;
+    let stored = crate::settings::load(&app);
     if let Some(dir) = stored
+        .notification_sound_file
         .as_deref()
         .and_then(|f| std::path::Path::new(f).parent())
         .filter(|d| d.is_dir())
@@ -553,7 +554,7 @@ pub async fn pick_notification_sound(
         return Err(tr("Esse arquivo de som não pode ser usado.").into());
     }
     let path = path.to_string_lossy().into_owned();
-    crate::sound::play(&path);
+    crate::sound::play(&path, stored.notification_volume);
     Ok(Some(path))
 }
 
@@ -974,7 +975,7 @@ pub async fn set_account_notifications(
     let mut f = accounts::load(&app);
     accounts::set_notifications(&mut f, &id, on)?;
     accounts::save(&app, &f).map_err(|e| e.to_string())?;
-    crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::window::apply_notification_sound(&app, &crate::settings::load(&app));
     crate::integration::broadcast(&app);
     Ok(())
 }

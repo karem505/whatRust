@@ -88,6 +88,7 @@ The official WhatsApp Desktop app is built on Electron, which packs an entire Ch
 - **System tray** icon with **close-to-tray** and an **unread message badge**
 - **Native OS notifications** for new messages
 - **Notification sound toggle** — silence WhatsApp's message alert tones and the native toast sound in Settings → Notifications; calls still ring
+- **Notification and call volume** — two sliders in Settings → Notifications, one for message sounds and one for the call ringtone; voice messages, voices in a call and the rest of the system keep their volume
 - **Do not disturb** — no whatRust notifications between a start and an end time you choose (it may cross midnight); messages still arrive (Settings → Notifications)
 - **Display size** — a Smaller / Small / Default / Big page zoom in Settings, so the chat list stops crowding out the conversation on a high-DPI screen
 - **Custom download folder** — pick where downloads are saved in Settings → Appearance, or reset to the system Downloads folder. A folder that disappears or stops being writable falls back to Downloads. On Windows the Save As dialog opens in that folder. In the Flatpak the folder is chosen through the desktop portal (needs `xdg-desktop-portal`)

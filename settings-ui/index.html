@@ -38,6 +38,16 @@
       </section>
       <section class="group" id="sec-notificacoes"><h2 class="group-title">Notificações</h2><div class="boxed-list">
 <label class="row"><span class="row-text"><span class="row-title">Receber notificações</span><span class="row-subtitle">Ativa os avisos de mensagens do whatRust.</span></span><input type="checkbox" class="switch" id="notifications"></label><label class="row"><span class="row-text"><span class="row-title">Som de notificação</span><span class="row-subtitle">Silencia os avisos sonoros de mensagens do WhatsApp. O toque de chamadas continua.</span></span><input type="checkbox" class="switch" id="notification_sound"></label>
+<label class="row">
+  <span class="row-text"><span class="row-title">Volume das notificações</span>
+    <span class="row-subtitle">Ajusta os sons de mensagens do WhatsApp e, no Windows, o som do aviso. Chamadas e mensagens de voz não mudam.</span></span>
+  <span class="range-row"><input type="range" id="notification_volume" min="0" max="100" step="5" value="100"><span id="notification_volume_value" aria-hidden="true"></span></span>
+</label>
+<label class="row">
+  <span class="row-text"><span class="row-title">Volume do toque de chamadas</span>
+    <span class="row-subtitle">Ajusta o toque das chamadas do WhatsApp. A voz durante a chamada não muda.</span></span>
+  <span class="range-row"><input type="range" id="call_volume" min="0" max="100" step="5" value="100"><span id="call_volume_value" aria-hidden="true"></span></span>
+</label>
 <div class="row" id="notification_sound_file_row" hidden>
   <span class="row-text"><span class="row-title">Som do aviso</span>
     <span class="row-subtitle" id="notification_sound_file_subtitle">Som padrão do Windows</span></span>
