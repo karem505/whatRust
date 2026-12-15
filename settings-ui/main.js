@@ -71,6 +71,12 @@ function showNotificationSound() {
   document.getElementById("reset_notification_sound").disabled = !notificationSoundFile;
 }
 
+function showNotificationVolume() {
+  const slider = document.getElementById("notification_volume");
+  slider.disabled = !document.getElementById("notification_sound").checked;
+  document.getElementById("notification_volume_value").textContent = slider.value + "%";
+}
+
 async function chooseNotificationSound() {
   try {
     const file = await invoke("pick_notification_sound");
@@ -225,6 +231,8 @@ async function load() {
   document.getElementById("notification_sound_file_row").hidden = s.platform !== "windows";
   notificationSoundFile = s.notification_sound_file || null;
   showNotificationSound();
+  document.getElementById("notification_volume").value = s.notification_volume ?? 100;
+  showNotificationVolume();
   showIcon(!!s.custom_icon);
   loadProxy(s);
 }
@@ -285,6 +293,7 @@ async function save() {
   s.language = document.getElementById("language").value;
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
+  s.notification_volume = Number(document.getElementById("notification_volume").value);
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
   s.quiet_start = document.getElementById("quiet_start").value || "22:00";
   s.quiet_end = document.getElementById("quiet_end").value || "08:00";
@@ -520,6 +529,10 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("reset_download_dir").addEventListener("click", resetDownloadDir);
   document.getElementById("choose_notification_sound").addEventListener("click", chooseNotificationSound);
   document.getElementById("reset_notification_sound").addEventListener("click", resetNotificationSound);
+  document.getElementById("notification_sound").addEventListener("change", showNotificationVolume);
+  // Like zoom, the volume applies at once: on release, not while dragging.
+  document.getElementById("notification_volume").addEventListener("input", showNotificationVolume);
+  document.getElementById("notification_volume").addEventListener("change", save);
   document.getElementById("choose_icon").addEventListener("click", chooseIcon);
   document.getElementById("reset_icon").addEventListener("click", resetIcon);
   // Zoom saves on change rather than on Save: picking a size you cannot see the

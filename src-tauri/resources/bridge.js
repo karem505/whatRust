@@ -563,6 +563,14 @@
   //     — is left alone.
   (function () {
     var soundOn = window.__whatrustSound !== false;
+    // Settings' notification volume, 0 to 1, applied on top of the page's own.
+    var level = 1;
+    function setLevel(v) {
+      if (typeof v === "number" && v >= 0 && v <= 1) level = v;
+    }
+    setLevel(window.__whatrustSoundVolume);
+    // Alert element -> { own: the page's volume, set: the one we gave it }.
+    var scaled = typeof WeakMap === "function" ? new WeakMap() : null;
     // Every element the Audio constructor made, held weakly: voice notes go
     // through `new Audio` too, and a plain list would keep each one (and its
     // decoded media) alive for the whole session.
@@ -583,6 +591,28 @@
       el.muted = true;
       if (silencedByUs.indexOf(el) < 0) silencedByUs.push(el);
     }
+    function scale(el) {
+      if (!scaled) return;
+      var was = scaled.get(el);
+      // A volume that is not the one we set came from the page.
+      var own = was && el.volume === was.set ? was.own : el.volume;
+      if (!isAlertAudio(el)) {
+        // Reused for something else (a voice note): give its volume back.
+        if (was) { el.volume = own; scaled.delete(el); }
+        return;
+      }
+      if (!was && level === 1) return;
+      el.volume = own * level;
+      scaled.set(el, { own: own, set: el.volume });
+    }
+    function tune(el) {
+      remember(el);
+      silence(el);
+      scale(el);
+    }
+    // media.js (Linux) plays alert tones from a copy, so play() below never
+    // sees them: it calls this before making the copy.
+    window.__whatrustTuneAlert = tune;
     try {
       if (typeof window.Audio === "function" && window.HTMLMediaElement) {
         var NativeAudio = window.Audio;
@@ -596,17 +626,18 @@
           },
         });
         window.HTMLMediaElement.prototype.play = function () {
-          remember(this);
-          silence(this);
+          tune(this);
           return nativePlay.apply(this, arguments);
         };
       }
     } catch (e) {}
-    function apply(on) {
+    function apply(on, volume) {
       soundOn = on !== false;
+      setLevel(volume);
       for (var i = 0; i < alertAudios.length; i++) {
         var el = alertAudios[i];
         if (el.loop) continue;
+        scale(el);
         if (soundOn) {
           if (silencedByUs.indexOf(el) >= 0) el.muted = false;
         } else {
