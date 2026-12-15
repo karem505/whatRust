@@ -219,6 +219,7 @@ function makeHarness(options = {}) {
     __whatrustPreferNative: !!options.preferNative,
     __whatrustSound: options.sound !== false,
     __whatrustSoundVolume: options.soundVolume,
+    __whatrustCallVolume: options.callVolume,
     Audio: FakeAudio,
     HTMLMediaElement: FakeMediaElement,
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
@@ -775,6 +776,30 @@ async function testNotificationVolumeIsLive() {
   assert(tone.volume === 1 && tone.muted === false, "full volume restores the element");
 }
 
+async function testCallVolumeScalesTheRingtoneOnly() {
+  console.log("the call volume scales the ringtone, apart from the message tones");
+  const { window: w } = makeHarness({ sound: false, soundVolume: 0.5, callVolume: 0.25 });
+  const ring = new w.Audio("https://static.whatsapp.net/rsrc.php/v4/ring.mp3");
+  ring.loop = true;
+  await ring.play();
+  assert(ring.volume === 0.25, "the ringtone plays at the call volume");
+  assert(ring.muted === false, "the notification sound switch does not mute it");
+
+  const tone = new w.Audio("https://static.whatsapp.net/rsrc.php/v4/tone.mp3");
+  await tone.play();
+  assert(tone.volume === 0.5, "a message tone keeps the notification volume");
+
+  const voice = new w.Audio("blob:https://web.whatsapp.com/1234");
+  voice.loop = true;
+  await voice.play();
+  assert(voice.volume === 1, "other looped audio is untouched");
+
+  w.__whatrustSetNotificationSound(false, 0.5, 0);
+  assert(ring.volume === 0, "a change reaches a phone already ringing");
+  w.__whatrustSetNotificationSound(false, 0.5, 1);
+  assert(ring.volume === 1 && tone.volume === 0.5, "full volume restores the ringtone alone");
+}
+
 async function testNotificationPathIsLoggedOnceWithoutContent() {
   console.log("the notification path is logged once per path, never the content");
   const registered = [];
@@ -1133,6 +1158,7 @@ const tests = [
   testNotificationSoundToggleIsLive,
   testNotificationVolumeScalesAlertTonesOnly,
   testNotificationVolumeIsLive,
+  testCallVolumeScalesTheRingtoneOnly,
   testPermissionsApiAgreesNotificationsAreGranted,
   testRefusedCommandsWarnOnceAndNeverThrow,
   testMixedDropLosesNothing,

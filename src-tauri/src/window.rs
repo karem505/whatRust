@@ -155,9 +155,10 @@ macro_rules! account_webview {
             // bridge.js mutes WhatsApp's own alert tones and reads this before
             // the page's sound modules create their Audio elements.
             .initialization_script(format!(
-                "window.__whatrustSound={};window.__whatrustSoundVolume={};",
+                "window.__whatrustSound={};window.__whatrustSoundVolume={};window.__whatrustCallVolume={};",
                 sound_on($app, &$label),
-                sound_level(&crate::settings::load($app))
+                media_volume(crate::settings::load($app).notification_volume),
+                media_volume(crate::settings::load($app).call_volume)
             ))
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
@@ -879,22 +880,23 @@ fn sound_on(app: &AppHandle, label: &str) -> bool {
         && accounts::notifications_on(&accounts::load(app), label)
 }
 
-/// The notification volume as the page's media elements take it: 0 to 1.
-fn sound_level(settings: &crate::settings::Settings) -> f64 {
-    f64::from(settings.notification_volume.min(100)) / 100.0
+/// A volume in percent as the page's media elements take it: 0 to 1.
+fn media_volume(percent: u32) -> f64 {
+    f64::from(percent.min(100)) / 100.0
 }
 
-/// Apply the notification sound and volume to every open account page, so a
+/// Apply the notification sound and both volumes to every open account page, so a
 /// change in Settings takes effect without reloading WhatsApp. Pages that are
 /// not open read the same value from their initialization script. An account
 /// with notifications off stays silent whatever the global value is.
 pub fn apply_notification_sound(app: &AppHandle, settings: &crate::settings::Settings) {
-    let level = sound_level(settings);
+    let level = media_volume(settings.notification_volume);
+    let calls = media_volume(settings.call_volume);
     for a in accounts::load(app).accounts {
         let on = settings.notification_sound && a.notifications;
         if let Some(v) = app.get_webview(&accounts::window_label(&a.id)) {
             let _ = v.eval(format!(
-                "window.__whatrustSetNotificationSound&&window.__whatrustSetNotificationSound({on},{level});"
+                "window.__whatrustSetNotificationSound&&window.__whatrustSetNotificationSound({on},{level},{calls});"
             ));
         }
     }

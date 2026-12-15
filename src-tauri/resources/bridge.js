@@ -559,32 +559,37 @@
   //     Chat audio (voice notes, audio messages, status) also goes through
   //     `new Audio`, but with a `blob:` URL: WhatsApp decrypts the media in the
   //     page and hands it to the element that way. Only the alert tones come
-  //     from static.whatsapp.net. A looped element — the incoming-call ringtone
-  //     — is left alone.
+  //     from static.whatsapp.net. A looped element is the call ringtone: it
+  //     is never muted here and has a volume of its own.
   (function () {
     var soundOn = window.__whatrustSound !== false;
-    // Settings' notification volume, 0 to 1, applied on top of the page's own.
-    var level = 1;
-    function setLevel(v) {
-      if (typeof v === "number" && v >= 0 && v <= 1) level = v;
+    // Settings' volumes, 0 to 1, applied on top of the page's own.
+    var level = 1; // message tones
+    var callLevel = 1; // the call ringtone
+    function setLevels(tones, calls) {
+      if (typeof tones === "number" && tones >= 0 && tones <= 1) level = tones;
+      if (typeof calls === "number" && calls >= 0 && calls <= 1) callLevel = calls;
     }
-    setLevel(window.__whatrustSoundVolume);
+    setLevels(window.__whatrustSoundVolume, window.__whatrustCallVolume);
     // Alert element -> { own: the page's volume, set: the one we gave it }.
     var scaled = typeof WeakMap === "function" ? new WeakMap() : null;
     // Every element the Audio constructor made, held weakly: voice notes go
     // through `new Audio` too, and a plain list would keep each one (and its
     // decoded media) alive for the whole session.
     var constructed = typeof WeakSet === "function" ? new WeakSet() : null;
-    // Only the alert tones seen so far (a handful), so the toggle can reach them.
+    // Only the page's tones seen so far (a handful), so Settings can reach them.
     var alertAudios = [];
     var silencedByUs = [];
-    function isAlertAudio(el) {
-      if (!constructed || !constructed.has(el) || el.loop || el.isConnected) return false;
+    function isPageTone(el) {
+      if (!constructed || !constructed.has(el) || el.isConnected) return false;
       var src = String(el.currentSrc || el.src || "");
       return /^https:\/\/static\.whatsapp\.net\//i.test(src);
     }
+    function isAlertAudio(el) {
+      return !el.loop && isPageTone(el);
+    }
     function remember(el) {
-      if (isAlertAudio(el) && alertAudios.indexOf(el) < 0) alertAudios.push(el);
+      if (isPageTone(el) && alertAudios.indexOf(el) < 0) alertAudios.push(el);
     }
     function silence(el) {
       if (soundOn || !isAlertAudio(el) || el.muted) return;
@@ -596,13 +601,14 @@
       var was = scaled.get(el);
       // A volume that is not the one we set came from the page.
       var own = was && el.volume === was.set ? was.own : el.volume;
-      if (!isAlertAudio(el)) {
+      if (!isPageTone(el)) {
         // Reused for something else (a voice note): give its volume back.
         if (was) { el.volume = own; scaled.delete(el); }
         return;
       }
-      if (!was && level === 1) return;
-      el.volume = own * level;
+      var wanted = el.loop ? callLevel : level;
+      if (!was && wanted === 1) return;
+      el.volume = own * wanted;
       scaled.set(el, { own: own, set: el.volume });
     }
     function tune(el) {
@@ -631,13 +637,13 @@
         };
       }
     } catch (e) {}
-    function apply(on, volume) {
+    function apply(on, volume, callVolume) {
       soundOn = on !== false;
-      setLevel(volume);
+      setLevels(volume, callVolume);
       for (var i = 0; i < alertAudios.length; i++) {
         var el = alertAudios[i];
-        if (el.loop) continue;
         scale(el);
+        if (el.loop) continue;
         if (soundOn) {
           if (silencedByUs.indexOf(el) >= 0) el.muted = false;
         } else {

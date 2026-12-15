@@ -40,6 +40,7 @@ function createHarness(opts = {}) {
     notifications: true,
     notification_sound: true,
     notification_volume: 100,
+    call_volume: 80,
     suppress_web_notification_sounds: false,
     hotkey_enabled: true,
     hotkey: "CmdOrCtrl+Shift+W",
@@ -146,7 +147,7 @@ function createHarness(opts = {}) {
   const getEl = (id) => {
     if (!elements.has(id)) {
       const el = new FakeEl(id);
-      if (["close_to_tray", "language", "zoom", "theme", "title_bar", "rendering", "sleep_idle_hours", "quiet_hours", "quiet_start", "quiet_end", "proxy_mode", "proxy_host", "proxy_port", "hotkey", "blur_hotkey", "notification_sound", "notification_volume", "auto_update_check", "auto_update_install"].includes(id)) {
+      if (["close_to_tray", "language", "zoom", "theme", "title_bar", "rendering", "sleep_idle_hours", "quiet_hours", "quiet_start", "quiet_end", "proxy_mode", "proxy_host", "proxy_port", "hotkey", "blur_hotkey", "notification_sound", "notification_volume", "call_volume", "auto_update_check", "auto_update_install"].includes(id)) {
         el.parent = prefsEl;
       }
       if (id === "zoom") {
@@ -349,6 +350,15 @@ await check("the volume slider shows its value, saves on release and follows the
     assert.equal(h.confirmCalls.length, 0, "saved on release, so Back does not prompt");
     await h.changeControl("notification_sound", false);
     assert.equal(slider.disabled, true);
+
+    const calls = h.getEl("call_volume");
+    assert.equal(calls.value, "80");
+    assert.ok(!calls.disabled, "calls ring whatever the notification sound switch says");
+    await h.changeControl("call_volume", "20");
+    assert.equal(h.getEl("call_volume_value").textContent, "20%");
+    const both = h.invokeCalls.filter((c) => c.cmd === "set_settings").pop().payload.settings;
+    assert.equal(both.call_volume, 20);
+    assert.equal(both.notification_volume, 0, "the two volumes are independent");
   } finally {
     h.cleanup();
   }
