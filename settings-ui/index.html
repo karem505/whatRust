@@ -37,7 +37,8 @@
         <p id="accounts-note" class="group-note" role="status" aria-live="polite"></p>
       </section>
       <section class="group" id="sec-notificacoes"><h2 class="group-title">Notificações</h2><div class="boxed-list">
-<label class="row"><span class="row-text"><span class="row-title">Receber notificações</span><span class="row-subtitle">Ativa os avisos de mensagens do whatRust.</span></span><input type="checkbox" class="switch" id="notifications"></label><label class="row"><span class="row-text"><span class="row-title">Som de notificação</span><span class="row-subtitle">Silencia os avisos sonoros de mensagens do WhatsApp. O toque de chamadas continua.</span></span><input type="checkbox" class="switch" id="notification_sound"></label>
+<label class="row"><span class="row-text"><span class="row-title">Modo de notificações</span><span class="row-subtitle">Escolha em um só lugar como os avisos de mensagens chegam.</span></span><select id="notification_mode"><option value="all">Ativar com som</option><option value="silent">Ativar sem som</option><option value="off">Desativar</option></select></label>
+<label class="row" hidden><span class="row-text"><span class="row-title">Receber notificações</span><span class="row-subtitle">Ativa os avisos de mensagens do whatRust.</span></span><input type="checkbox" class="switch" id="notifications"></label><label class="row" hidden><span class="row-text"><span class="row-title">Som de notificação</span><span class="row-subtitle">Silencia os avisos sonoros de mensagens do WhatsApp. O toque de chamadas continua.</span></span><input type="checkbox" class="switch" id="notification_sound"></label>
 <div class="row" id="notification_sound_file_row" hidden>
   <span class="row-text"><span class="row-title">Som do aviso</span>
     <span class="row-subtitle" id="notification_sound_file_subtitle">Som padrão do Windows</span></span>
@@ -58,11 +59,20 @@
         <h2 class="group-title">Comportamento</h2>
         <div class="boxed-list">
           <label class="row">
+            <span class="row-text"><span class="row-title">Comportamento da janela</span>
+              <span class="row-subtitle">Escolha em um só lugar o que acontece ao fechar e ao iniciar.</span></span>
+            <select id="window_mode">
+              <option value="normal">Janela normal</option>
+              <option value="tray">Fechar para a bandeja</option>
+              <option value="minimized">Iniciar minimizado na bandeja</option>
+            </select>
+          </label>
+          <label class="row" hidden>
             <span class="row-text"><span class="row-title">Continuar em segundo plano ao fechar</span>
               <span class="row-subtitle">Mantém suas contas conectadas ao fechar a janela</span></span>
             <input type="checkbox" class="switch" id="close_to_tray" />
           </label>
-          <label class="row">
+          <label class="row" hidden>
             <span class="row-text"><span class="row-title">Iniciar minimizado</span>
               <span class="row-subtitle">Iniciar sem abrir a janela principal</span></span>
             <input type="checkbox" class="switch" id="start_minimized" />
