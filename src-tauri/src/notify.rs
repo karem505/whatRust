@@ -65,6 +65,7 @@ struct Inner {
 struct LinuxAction {
     notice_id: Option<String>,
     account: Option<String>,
+    page_id: Option<String>,
     open_updates: bool,
 }
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -290,6 +291,7 @@ pub fn from_page(
     body: &str,
     icon: Option<&str>,
     epoch: Option<u64>,
+    page_id: Option<&str>,
 ) {
     let recent = app.state::<Recent>();
     if epoch.is_some_and(|e| e != recent.epoch()) {
@@ -303,7 +305,18 @@ pub fn from_page(
         crate::dlog::log("notification: stale page event suppressed after lock transition");
         return;
     }
-    from_account(app, label, title, body, icon, Source::Page);
+    from_event(
+        app,
+        label,
+        title,
+        body,
+        icon,
+        Source::Page,
+        &event_id(),
+        false,
+        None,
+        page_id,
+    );
 }
 /// Advance again on unlock so work detected during initial locked startup
 /// cannot become deliverable merely because authentication just completed.
@@ -331,6 +344,7 @@ pub fn from_account(
         &event_id(),
         false,
         None,
+        None,
     );
 }
 
@@ -345,7 +359,10 @@ pub fn from_event(
     identity: &str,
     active: bool,
     muted: Option<bool>,
+    page_id: Option<&str>,
 ) {
+    #[cfg(not(target_os = "linux"))]
+    let _ = page_id;
     #[cfg(windows)]
     let focused = crate::sessions::account_focused(app, label);
     #[cfg(not(windows))]
@@ -419,6 +436,7 @@ pub fn from_event(
                 LinuxAction {
                     notice_id: Some(id.clone()),
                     account: Some(label.into()),
+                    page_id: page_id.map(str::to_string),
                     open_updates: false,
                 },
             ),
@@ -513,6 +531,7 @@ pub fn visual_signal(
             &format!("visual:{identity}"),
             active,
             muted,
+            None,
         );
     });
 }
@@ -540,6 +559,7 @@ pub fn show_update(app: &AppHandle, title: &str, body: &str) {
             LinuxAction {
                 notice_id: None,
                 account: None,
+                page_id: None,
                 open_updates: true,
             },
         );
@@ -563,6 +583,7 @@ pub fn show_for_account(app: &AppHandle, label: &str, title: &str, body: &str) {
             LinuxAction {
                 notice_id: None,
                 account: Some(label.into()),
+                page_id: None,
                 open_updates: false,
             },
         );
@@ -597,6 +618,7 @@ pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Pa
             LinuxAction {
                 notice_id: None,
                 account: None,
+                page_id: None,
                 open_updates: false,
             },
         );
@@ -735,6 +757,15 @@ fn linux_notification_connection(app: &AppHandle) -> zbus::Result<zbus::blocking
                             crate::update_service::open_updates(&handle);
                         } else if let Some(label) = target.account {
                             crate::window::show_account(&handle, &label);
+                            if let Some(page_id) = target.page_id {
+                                if let Some(view) = handle.get_webview(&label) {
+                                    if let Ok(arg) = serde_json::to_string(&page_id) {
+                                        let _ = view.eval(format!(
+                                            "window.__whatrustNotifClick&&window.__whatrustNotifClick({arg})"
+                                        ));
+                                    }
+                                }
+                            }
                         } else {
                             crate::window::show_main(&handle);
                         }
@@ -856,6 +887,7 @@ fn deliver_held(app: &AppHandle, held: crate::native_icon::Held, icon: Option<St
             Source::WebView2,
             &held.identity,
             false,
+            None,
             None,
         );
     });
@@ -1297,6 +1329,7 @@ mod tests {
                 LinuxAction {
                     notice_id: Some(format!("event-{id}")),
                     account: Some("wa-default".into()),
+                    page_id: Some(format!("n{id}")),
                     open_updates: false,
                 },
             );
@@ -1306,6 +1339,7 @@ mod tests {
         assert_eq!(recent.take_linux(20), None);
         let taken = recent.take_linux(120).expect("newest action kept");
         assert_eq!(taken.account.as_deref(), Some("wa-default"));
+        assert_eq!(taken.page_id.as_deref(), Some("n120"));
         assert_eq!(recent.take_linux(120), None, "consumed once");
         // Re-using an id replaces the earlier target cleanly.
         recent.track_linux(
@@ -1313,6 +1347,7 @@ mod tests {
             LinuxAction {
                 notice_id: None,
                 account: None,
+                page_id: None,
                 open_updates: true,
             },
         );
