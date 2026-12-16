@@ -502,7 +502,7 @@ pub fn get_issues(
     app: tauri::AppHandle,
     state: String,
     refresh: bool,
-) -> Result<Vec<crate::issues::Issue>, String> {
+) -> Result<crate::issues::IssueList, String> {
     if is_remote(&window) {
         return Err("forbidden".into());
     }

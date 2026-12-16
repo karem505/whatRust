@@ -1,10 +1,16 @@
 //! Settings → Problems: this repository's GitHub issues, and creating a new one.
 //!
-//! The list is fetched on demand (the first time the section is shown, and when
-//! Refresh is clicked), never on a timer. Both tabs share the same cache, so
-//! switching between Open and Closed does not contact GitHub again. Requests
-//! go through the proxy chosen in Settings → Network and use the same GitHub
-//! client as the update checker.
+//! Reads prefer the CDN snapshot published by `.github/workflows/sync-issues.yml`
+//! to the orphan `issues-data` branch. The workflow uses the built-in
+//! `GITHUB_TOKEN`, so it is not subject to the unauthenticated 60 requests/hour
+//! per-IP quota; every issue body and comment thread arrives in a single JSON
+//! document served by GitHub's CDN. The snapshot is cached in memory with an
+//! ETag and a short TTL, so opening the section, switching tabs and opening
+//! threads spend at most one request (see [`SNAPSHOT_TTL`]).
+//!
+//! Direct GitHub API requests remain as an automatic fallback when the CDN
+//! snapshot is missing, stale or unreachable. They keep the rate-limit handling
+//! from #213 and go through the proxy chosen in Settings → Network.
 //!
 //! Creating an issue goes through a small relay (for example a Cloudflare
 //! Worker) that is installed as a GitHub App scoped to Issues: Read & Write:
@@ -14,11 +20,8 @@
 //! and discards it, so there is no long-lived PAT to rotate. The relay's address
 //! is read from `WHATRUST_ISSUE_RELAY` (or baked in at build time with the same
 //! environment variable) and only receives the title, body and label names the
-//! user typed.
-//!
-//! Reading is done directly against GitHub: the full issue body and its comment
-//! thread are fetched on demand when a list entry is opened, and the page keeps
-//! them in memory for the session (see `settings-ui/main.js`).
+//! user typed. A just-created issue is injected into the local caches so it is
+//! visible immediately, while the workflow catches up a few seconds later.
 
 use crate::i18n::{tr, trf};
 use serde::Serialize;
@@ -34,6 +37,15 @@ const BODY_LIMIT: usize = 64 * 1024;
 /// A tab's list is reused for this long, so opening Settings → Problems,
 /// switching tabs and coming back does not spend the 60 requests/hour budget.
 const CACHE_TTL: Duration = Duration::from_secs(120);
+
+/// The CDN snapshot is reused for this long before it is requested again. The
+/// workflow refreshes it on every issue/comment event, so a couple of minutes
+/// is plenty for the UI while still picking up new reports quickly.
+const SNAPSHOT_TTL: Duration = Duration::from_secs(120);
+
+/// After a snapshot failure, wait this long before trying the CDN again so an
+/// outage does not add a network timeout to every list/detail request.
+const SNAPSHOT_RETRY: Duration = Duration::from_secs(30);
 
 /// Prefix for the error the page turns into a countdown plus a GitHub link.
 /// The value after it is the Unix time (seconds) when the quota resets, or 0
@@ -82,6 +94,32 @@ pub struct IssueDetail {
     pub labels: Vec<Label>,
     pub body: Option<String>,
     pub comments: Vec<IssueComment>,
+}
+
+/// A tab's list plus where it came from. `synced_at` is the workflow's
+/// `updated_at` timestamp when the CDN snapshot was used, so the page can show
+/// how fresh the data is without another request.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct IssueList {
+    pub items: Vec<Issue>,
+    pub source: String,
+    pub synced_at: Option<String>,
+}
+
+/// One issue from the CDN snapshot: the list fields plus the body and comments
+/// that the workflow bundled into the same document.
+#[derive(Clone, Debug)]
+struct SnapshotIssue {
+    issue: Issue,
+    body: Option<String>,
+    comments: Vec<IssueComment>,
+}
+
+/// The parsed `issues-snapshot.json` document.
+#[derive(Clone, Debug)]
+struct SnapshotData {
+    updated_at: String,
+    issues: Vec<SnapshotIssue>,
 }
 
 fn label(v: &Value) -> Option<Label> {
@@ -154,6 +192,60 @@ pub fn parse_detail(issue: &Value, comments: &Value) -> Option<IssueDetail> {
     })
 }
 
+/// Parse the workflow's `issues-snapshot.json`. Each entry keeps GitHub's issue
+/// shape (so [`parse_issue`] still filters pull requests) plus the full body and
+/// a `comments_data` array bundled by the Action. A malformed entry is skipped
+/// instead of hiding the rest of the snapshot.
+pub fn parse_snapshot(v: &Value) -> Option<SnapshotData> {
+    let items = v["issues"].as_array()?;
+    let mut issues = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(issue) = parse_issue(item) else {
+            continue;
+        };
+        let comments = item
+            .get("comments_data")
+            .or_else(|| item.get("comments").filter(|c| c.is_array()))
+            .map(parse_comments)
+            .unwrap_or_default();
+        issues.push(SnapshotIssue {
+            issue,
+            body: item["body"].as_str().map(str::to_string),
+            comments,
+        });
+    }
+    Some(SnapshotData {
+        updated_at: v["updated_at"].as_str().unwrap_or_default().to_string(),
+        issues,
+    })
+}
+
+fn detail_from_snapshot(item: &SnapshotIssue) -> IssueDetail {
+    let issue = &item.issue;
+    IssueDetail {
+        number: issue.number,
+        title: issue.title.clone(),
+        state: issue.state.clone(),
+        url: issue.url.clone(),
+        author: issue.author.clone(),
+        created_at: issue.created_at.clone(),
+        updated_at: issue.updated_at.clone(),
+        labels: issue.labels.clone(),
+        body: item.body.clone(),
+        comments: item.comments.clone(),
+    }
+}
+
+/// The snapshot is published to an orphan branch and served by GitHub's CDN,
+/// so it does not count against the API quota.
+fn snapshot_url() -> String {
+    format!(
+        "https://raw.githubusercontent.com/{}/issues-data/issues-snapshot.json",
+        crate::updater::REPO
+    )
+}
+
+
 fn endpoint(state: &str) -> String {
     format!(
         "https://api.github.com/repos/{}/issues?state={state}&per_page={PAGE_LEN}&sort=updated&direction=desc",
@@ -176,6 +268,8 @@ struct CachedList {
     items: Vec<Issue>,
     fetched: Instant,
     etag: Option<String>,
+    source: String,
+    synced_at: Option<String>,
 }
 
 #[derive(Default)]
@@ -198,20 +292,20 @@ fn entry(state: &str) -> Option<CachedList> {
     }
 }
 
-/// A list that is still inside its short cache window. The previous ETag is
-/// kept even after that window, so a manual Refresh can ask GitHub for a cheap
-/// `304 Not Modified` (which does not count against the rate limit).
-fn cached(state: &str) -> Option<Vec<Issue>> {
-    let entry = entry(state)?;
-    (entry.fetched.elapsed() <= CACHE_TTL).then_some(entry.items)
-}
-
-fn store(state: &str, items: Vec<Issue>, etag: Option<String>) {
+fn store(
+    state: &str,
+    items: Vec<Issue>,
+    etag: Option<String>,
+    source: &str,
+    synced_at: Option<String>,
+) {
     let mut c = crate::lock::guard(cache());
     let entry = CachedList {
         items,
         fetched: Instant::now(),
         etag,
+        source: source.to_string(),
+        synced_at,
     };
     match state {
         "open" => c.open = Some(entry),
@@ -220,17 +314,148 @@ fn store(state: &str, items: Vec<Issue>, etag: Option<String>) {
     }
 }
 
-/// Put a just-created issue at the top of an already-loaded Open list. A tab
-/// that has not been fetched yet stays unloaded; the next call gets the full
-/// list (including this issue) from GitHub instead of showing only this one.
-fn remember(issue: Issue) {
-    let mut c = crate::lock::guard(cache());
-    if let Some(entry) = c.open.as_mut() {
-        entry.items.retain(|i| i.number != issue.number);
-        entry.items.insert(0, issue);
-        entry.fetched = Instant::now();
+#[derive(Clone)]
+struct CachedSnapshot {
+    data: SnapshotData,
+    fetched: Instant,
+    etag: Option<String>,
+}
+
+#[derive(Default)]
+struct SnapshotCache {
+    current: Option<CachedSnapshot>,
+    failed_at: Option<Instant>,
+}
+
+fn snapshot_cache() -> &'static Mutex<SnapshotCache> {
+    static S: OnceLock<Mutex<SnapshotCache>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(SnapshotCache::default()))
+}
+
+fn snapshot_cached() -> Option<CachedSnapshot> {
+    crate::lock::guard(snapshot_cache()).current.clone()
+}
+
+fn store_snapshot(data: SnapshotData, etag: Option<String>) {
+    let mut cache = crate::lock::guard(snapshot_cache());
+    let etag = etag.or_else(|| cache.current.as_ref().and_then(|c| c.etag.clone()));
+    cache.current = Some(CachedSnapshot {
+        data,
+        fetched: Instant::now(),
+        etag,
+    });
+    cache.failed_at = None;
+}
+
+fn mark_snapshot_failed() {
+    crate::lock::guard(snapshot_cache()).failed_at = Some(Instant::now());
+}
+
+/// A snapshot outage must not add a timeout to every subsequent request, but an
+/// explicit Refresh (or a short wait) tries the CDN again.
+fn snapshot_may_retry() -> bool {
+    match crate::lock::guard(snapshot_cache()).failed_at {
+        Some(at) => at.elapsed() >= SNAPSHOT_RETRY,
+        None => true,
     }
 }
+
+/// Fetch and parse the CDN snapshot. `refresh` bypasses the memory TTL and asks
+/// conditionally with the previous ETag; an unchanged document comes back as a
+/// free `304 Not Modified`.
+fn snapshot_data(
+    net: &crate::updater::Net,
+    refresh: bool,
+) -> Result<SnapshotData, String> {
+    let cached = snapshot_cached();
+    if !refresh {
+        if let Some(c) = &cached {
+            if c.fetched.elapsed() <= SNAPSHOT_TTL {
+                return Ok(c.data.clone());
+            }
+        }
+        if !snapshot_may_retry() {
+            return Err("snapshot temporarily unavailable".into());
+        }
+    }
+    let etag = cached.as_ref().and_then(|c| c.etag.clone());
+    let response = match github_get(net, &snapshot_url(), etag.as_deref()) {
+        Ok(response) => response,
+        Err(e) => {
+            mark_snapshot_failed();
+            return Err(e);
+        }
+    };
+    if response.status == 304 {
+        let cached = cached.ok_or_else(|| "snapshot not modified without a copy".to_string())?;
+        let data = cached.data.clone();
+        store_snapshot(data.clone(), response.etag.or(cached.etag));
+        return Ok(data);
+    }
+    if response.status != 200 {
+        mark_snapshot_failed();
+        return Err(trf(
+            "Não foi possível carregar o snapshot das issues (HTTP {0}).",
+            &[&response.status],
+        ));
+    }
+    let value: Value = match serde_json::from_str(&response.body) {
+        Ok(value) => value,
+        Err(e) => {
+            mark_snapshot_failed();
+            return Err(trf(
+                "Resposta inesperada do snapshot das issues: {0}",
+                &[&e],
+            ));
+        }
+    };
+    let data = match parse_snapshot(&value) {
+        Some(data) => data,
+        None => {
+            mark_snapshot_failed();
+            return Err(tr("Não foi possível carregar o snapshot das issues.").into_owned());
+        }
+    };
+    store_snapshot(data.clone(), response.etag);
+    Ok(data)
+}
+
+/// Put a just-created issue at the top of an already-loaded Open list, and into
+/// the snapshot copy when it is already in memory. A tab that has not been
+/// fetched yet stays unloaded; the next call gets the full list from the CDN.
+fn remember(issue: Issue) {
+    {
+        let mut c = crate::lock::guard(cache());
+        if let Some(entry) = c.open.as_mut() {
+            entry.items.retain(|i| i.number != issue.number);
+            entry.items.insert(0, issue.clone());
+            entry.fetched = Instant::now();
+        }
+    }
+    // Keep the optimistic issue visible when the list is rebuilt from the
+    // snapshot before the workflow has had time to publish it.
+    let mut cache = crate::lock::guard(snapshot_cache());
+    if let Some(snapshot) = cache.current.as_mut() {
+        if let Some(existing) = snapshot
+            .data
+            .issues
+            .iter_mut()
+            .find(|i| i.issue.number == issue.number)
+        {
+            existing.issue = issue;
+        } else {
+            snapshot.data.issues.insert(
+                0,
+                SnapshotIssue {
+                    issue,
+                    body: None,
+                    comments: Vec::new(),
+                },
+            );
+        }
+    }
+}
+
 
 /// The status, rate-limit headers and body of one GitHub response.
 struct GitHubResponse {
@@ -403,19 +628,52 @@ pub fn create(
     Ok(issue)
 }
 
-/// Issues for one tab. A fresh cached copy is reused; `refresh` skips it and
-/// asks GitHub conditionally with the previous ETag, so an unchanged list comes
+/// Issues for one tab. The CDN snapshot is preferred; when it is unavailable
+/// the direct GitHub API is used instead. `refresh` bypasses both memory caches
+/// and asks conditionally with the previous ETag, so an unchanged document comes
 /// back as a free `304`. A failed refresh leaves the cached copy intact until
 /// the next attempt.
-pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<Vec<Issue>, String> {
+pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<IssueList, String> {
     if state != "open" && state != "closed" {
         return Err("invalid issue state".into());
     }
     if !refresh {
-        if let Some(items) = cached(state) {
-            return Ok(items);
+        if let Some(entry) = entry(state) {
+            if entry.fetched.elapsed() <= CACHE_TTL {
+                return Ok(IssueList {
+                    items: entry.items,
+                    source: entry.source,
+                    synced_at: entry.synced_at,
+                });
+            }
         }
     }
+    let net = crate::updater::Net::from_settings(&crate::settings::load(app)).map_err(|e| e.msg)?;
+
+    // Preferred path: one CDN document holds every open/closed issue, its body
+    // and its comments, so neither the list nor the detail view spends API quota.
+    if let Ok(snapshot) = snapshot_data(&net, refresh) {
+        let items: Vec<Issue> = snapshot
+            .issues
+            .iter()
+            .filter(|item| item.issue.state == state)
+            .map(|item| item.issue.clone())
+            .collect();
+        store(
+            state,
+            items.clone(),
+            None,
+            "snapshot",
+            Some(snapshot.updated_at.clone()),
+        );
+        return Ok(IssueList {
+            items,
+            source: "snapshot".into(),
+            synced_at: Some(snapshot.updated_at),
+        });
+    }
+
+    // Fallback: the direct GitHub API with the rate-limit handling from #213.
     // Keep the old entry for a conditional request and for the 304 body.
     let previous = entry(state);
     let etag = if refresh {
@@ -423,7 +681,6 @@ pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<Vec<Is
     } else {
         None
     };
-    let net = crate::updater::Net::from_settings(&crate::settings::load(app)).map_err(|e| e.msg)?;
     let response = github_get(&net, &endpoint(state), etag.as_deref())?;
     if let Some(reset) = rate_limit_reset(&response) {
         return Err(rate_limit_error(reset));
@@ -431,8 +688,18 @@ pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<Vec<Is
     if response.status == 304 {
         let previous =
             previous.ok_or_else(|| tr("Não foi possível carregar as issues.").into_owned())?;
-        store(state, previous.items.clone(), response.etag.or(previous.etag));
-        return Ok(previous.items);
+        store(
+            state,
+            previous.items.clone(),
+            response.etag.or(previous.etag),
+            &previous.source,
+            previous.synced_at.clone(),
+        );
+        return Ok(IssueList {
+            items: previous.items,
+            source: "cache".into(),
+            synced_at: previous.synced_at,
+        });
     }
     if response.status != 200 {
         return Err(trf(
@@ -446,20 +713,34 @@ pub fn list(app: &tauri::AppHandle, state: &str, refresh: bool) -> Result<Vec<Is
         return Err(tr("Não foi possível carregar as issues.").into_owned());
     }
     let items = parse_issues(&value);
-    store(state, items.clone(), response.etag);
-    Ok(items)
+    store(state, items.clone(), response.etag, "github", None);
+    Ok(IssueList {
+        items,
+        source: "github".into(),
+        synced_at: None,
+    })
 }
 
-/// Full issue body and comment thread, read directly from GitHub. The page
-/// caches the result for the session; a manual Refresh clears that copy, so
-/// this always performs fresh requests when called.
+/// Full issue body and comment thread. The CDN snapshot already carries every
+/// thread, so opening an issue normally costs no request at all; only when the
+/// snapshot is unavailable does this fall back to two direct GitHub requests.
 pub fn details(app: &tauri::AppHandle, number: u64) -> Result<IssueDetail, String> {
     if number == 0 {
         return Err(tr("Número de issue inválido.").into_owned());
     }
-    let (issue_url, comments_url) = detail_endpoints(number);
     let net = crate::updater::Net::from_settings(&crate::settings::load(app)).map_err(|e| e.msg)?;
 
+    if let Ok(snapshot) = snapshot_data(&net, false) {
+        if let Some(item) = snapshot
+            .issues
+            .iter()
+            .find(|item| item.issue.number == number)
+        {
+            return Ok(detail_from_snapshot(item));
+        }
+    }
+
+    let (issue_url, comments_url) = detail_endpoints(number);
     let issue_response = github_get(&net, &issue_url, None)?;
     if let Some(reset) = rate_limit_reset(&issue_response) {
         return Err(rate_limit_error(reset));
@@ -732,6 +1013,59 @@ mod tests {
         let detail = parse_detail(&issue, &json!({ "message": "rate limited" })).unwrap();
         assert_eq!(detail.body, None);
         assert!(detail.comments.is_empty());
+    }
+
+    #[test]
+    fn parse_snapshot_serves_list_and_thread_details_from_one_document() {
+        let snapshot = json!({
+            "repo": "karem505/whatRust",
+            "updated_at": "2026-12-16T12:34:56Z",
+            "issues": [
+                {
+                    "number": 217,
+                    "title": "CDN snapshot",
+                    "state": "open",
+                    "html_url": "https://github.com/karem505/whatRust/issues/217",
+                    "user": { "login": "maintainer" },
+                    "created_at": "2026-12-15T10:00:00Z",
+                    "updated_at": "2026-12-16T12:00:00Z",
+                    "comments": 1,
+                    "labels": [{ "name": "enhancement", "color": "a2eeef" }],
+                    "body": "Reads from the CDN.",
+                    "comments_data": [
+                        {
+                            "id": 9,
+                            "user": { "login": "someone" },
+                            "body": "Looks good.",
+                            "created_at": "2026-12-16T11:00:00Z"
+                        }
+                    ]
+                },
+                {
+                    "number": 49,
+                    "title": "A pull request",
+                    "state": "closed",
+                    "html_url": "https://github.com/karem505/whatRust/pull/49",
+                    "pull_request": { "url": "https://api.github.com/repos/x/y/pulls/49" }
+                }
+            ]
+        });
+        let parsed = parse_snapshot(&snapshot).unwrap();
+        assert_eq!(parsed.updated_at, "2026-12-16T12:34:56Z");
+        assert_eq!(parsed.issues.len(), 1);
+        assert_eq!(parsed.issues[0].issue.number, 217);
+        assert_eq!(parsed.issues[0].issue.comments, 1);
+        assert_eq!(parsed.issues[0].body.as_deref(), Some("Reads from the CDN."));
+        let detail = detail_from_snapshot(&parsed.issues[0]);
+        assert_eq!(detail.number, 217);
+        assert_eq!(detail.comments.len(), 1);
+        assert_eq!(detail.comments[0].author, "someone");
+        assert_eq!(detail.comments[0].body, "Looks good.");
+    }
+
+    #[test]
+    fn parse_snapshot_rejects_a_document_without_an_issues_array() {
+        assert!(parse_snapshot(&json!({ "updated_at": "x" })).is_none());
     }
 
     #[test]

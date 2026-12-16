@@ -490,6 +490,7 @@ const ISSUE_CACHE_MS = 120000;
 const RATE_LIMIT_PREFIX = "rate-limit:";
 const issueCache = { open: null, closed: null };
 const issueCacheAt = { open: 0, closed: 0 };
+const issueSyncAt = { open: "", closed: "" };
 const issueDetailCache = new Map();
 let currentIssueState = "open";
 let currentIssueNumber = null;
@@ -508,6 +509,17 @@ function resetIssueCache() {
   issueCache.closed = null;
   issueCacheAt.open = 0;
   issueCacheAt.closed = 0;
+  issueSyncAt.open = "";
+  issueSyncAt.closed = "";
+}
+
+// The workflow's snapshot timestamp is shown under the tabs when the CDN copy
+// was used; the direct GitHub fallback has no snapshot time to show.
+function renderIssueSync() {
+  const el = document.getElementById("issues_sync");
+  if (!el) return;
+  const when = issueDate(issueSyncAt[currentIssueState]);
+  el.textContent = when ? t("Sincronizado em {0}", [when]) : "";
 }
 
 function ensureIssuesLoaded() {
@@ -761,14 +773,14 @@ function showIssueList() {
   currentIssueNumber = null;
   issueDetailRequest++;
   document.getElementById("issue_detail").hidden = true;
-  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_list"]) {
+  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_sync", "issues_list"]) {
     document.getElementById(id).hidden = false;
   }
 }
 
 function showIssueDetail() {
   document.getElementById("issue_detail").hidden = false;
-  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_list", "issues_form"]) {
+  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_sync", "issues_list", "issues_form"]) {
     document.getElementById(id).hidden = true;
   }
 }
@@ -888,21 +900,29 @@ async function loadIssues(refresh) {
   if (refresh) {
     resetIssueCache();
   } else if (cachedIssueList(state)) {
+    renderIssueSync();
     renderIssues();
     return;
   }
   issueCache[state] = null;
+  if (refresh) issueSyncAt[state] = "";
+  renderIssueSync();
   renderIssues();
   try {
-    const items = await invoke("get_issues", { state, refresh: Boolean(refresh) });
+    const result = await invoke("get_issues", { state, refresh: Boolean(refresh) });
     if (request !== issueRequest) return;
+    const items = Array.isArray(result) ? result : (result && result.items) || [];
     issueCache[state] = items;
     issueCacheAt[state] = Date.now();
+    issueSyncAt[state] = result && result.synced_at ? result.synced_at : "";
+    renderIssueSync();
     renderIssues();
   } catch (e) {
     if (request !== issueRequest) return;
     issueCache[state] = [];
     issueCacheAt[state] = 0;
+    issueSyncAt[state] = "";
+    renderIssueSync();
     renderIssues(e);
   }
 }
@@ -955,20 +975,38 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("issues_new").addEventListener("click", () => {
     document.getElementById("issues_form").hidden = false;
+    document.getElementById("issue_fallback_note").hidden = true;
+    document.getElementById("issue_fallback").hidden = true;
     document.getElementById("issue_title").focus();
   });
   document.getElementById("issue_cancel").addEventListener("click", () => {
     document.getElementById("issues_form").hidden = true;
   });
+  document.getElementById("issue_fallback").addEventListener("click", async () => {
+    try {
+      await invoke("open_new_issue", {
+        title: document.getElementById("issue_title").value,
+        body: document.getElementById("issue_body").value,
+        labels: document.getElementById("issue_labels").value,
+      });
+      flash(t("O GitHub foi aberto. Envie a issue por lá e clique em Atualizar."), 6000);
+    } catch (err) {
+      flash(String(err), 6000);
+    }
+  });
   document.getElementById("issues_form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = document.getElementById("issues_form");
     const submit = document.getElementById("issue_submit");
+    const fallbackNote = document.getElementById("issue_fallback_note");
+    const fallbackButton = document.getElementById("issue_fallback");
     const fields = {
       title: document.getElementById("issue_title"),
       body: document.getElementById("issue_body"),
       labels: document.getElementById("issue_labels"),
     };
+    fallbackNote.hidden = true;
+    fallbackButton.hidden = true;
     submit.disabled = true;
     try {
       const issue = await invoke("create_issue", {
@@ -985,20 +1023,11 @@ window.addEventListener("DOMContentLoaded", () => {
       if (currentIssueState !== "open") setIssuesTab("open");
       else renderIssues();
       flash(t("Issue #{0} enviada.", [issue.number]), 6000);
-    } catch (err) {
-      // No relay deployed for this build, or it is unreachable: keep the old
-      // path so the user can still file the issue on GitHub.
-      try {
-        await invoke("open_new_issue", {
-          title: fields.title.value,
-          body: fields.body.value,
-          labels: fields.labels.value,
-        });
-        form.hidden = true;
-        flash(t("O GitHub foi aberto. Envie a issue por lá e clique em Atualizar."), 6000);
-      } catch (fallback) {
-        flash(String(err || fallback), 6000);
-      }
+    } catch {
+      // No relay deployed for this build, or it is unreachable: keep the typed
+      // text and offer a pre-filled GitHub form instead of losing the draft.
+      fallbackNote.hidden = false;
+      fallbackButton.hidden = false;
     } finally {
       submit.disabled = false;
     }

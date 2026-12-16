@@ -361,6 +361,7 @@
     "Limite de requisições do GitHub atingido. Tente novamente em {0} minutos ou abra as issues diretamente no GitHub.": "GitHub rate limit reached. Try again in {0} minutes or open the issues directly on GitHub.",
     "Limite de requisições do GitHub atingido. Tente novamente mais tarde ou abra as issues diretamente no GitHub.": "GitHub rate limit reached. Try again later or open the issues directly on GitHub.",
     "Ver issues no GitHub": "View issues on GitHub",
+    "Sincronizado em {0}": "Synced {0}",
     // dialogs
     "Cancelar": "Cancel",
     "Este campo não pode ficar vazio.": "This field cannot be empty."
