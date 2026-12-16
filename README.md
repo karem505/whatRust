@@ -113,7 +113,7 @@ The official WhatsApp Desktop app is built on Electron, which packs an entire Ch
 
 whatRust runs **multiple WhatsApp accounts at the same time** — each account opens in its **own window** with a **completely isolated session** (separate cookies, local storage, and IndexedDB), so you can stay signed in to several numbers at once without them interfering.
 
-- On macOS, choose **whatRust → Settings…** or press `⌘,` (Command-comma). In menu-bar-only mode, right-click the whatRust icon in the menu bar and choose **Settings**.
+- On macOS, choose **whatRust → Settings…** or press `⌘,` (Command-comma). With **Menu bar only** or **Hide Dock icon** on, macOS shows no application menu, so right-click the whatRust icon in the menu bar and choose **Settings**.
 - **Add an account** in **Settings → Accounts** with the **+ Add** button, then scan the new QR code; you can **rename** or **remove** accounts there too.
 - Each account keeps its **own login, unread badge, and notifications**; the tray shows a **combined unread count** and a one-click switcher for every account.
 - Your **first (default) account keeps its existing login** when you upgrade — no need to re-scan.
