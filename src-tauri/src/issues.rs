@@ -237,12 +237,22 @@ fn detail_from_snapshot(item: &SnapshotIssue) -> IssueDetail {
 }
 
 /// The snapshot is published to an orphan branch and served by GitHub's CDN,
-/// so it does not count against the API quota.
-fn snapshot_url() -> String {
-    format!(
+/// so it does not count against the API quota. Explicit refreshes append a
+/// cache-busting timestamp because GitHub's CDN caches files for ~5 minutes,
+/// which would otherwise hide a just-published issue/comment.
+fn snapshot_url(bust: bool) -> String {
+    let base = format!(
         "https://raw.githubusercontent.com/{}/issues-data/issues-snapshot.json",
         crate::updater::REPO
-    )
+    );
+    if !bust {
+        return base;
+    }
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    format!("{base}?t={millis}")
 }
 
 
@@ -379,13 +389,19 @@ fn snapshot_data(
         }
     }
     let etag = cached.as_ref().and_then(|c| c.etag.clone());
-    let response = match github_get(net, &snapshot_url(), etag.as_deref()) {
+    let response = match github_get(net, &snapshot_url(refresh), etag.as_deref()) {
         Ok(response) => response,
         Err(e) => {
             mark_snapshot_failed();
             return Err(e);
         }
     };
+    // 404 means the issues-data branch has not been seeded yet (fresh fork or
+    // first run). Treat it as uninitialized and fall back silently.
+    if response.status == 404 {
+        mark_snapshot_failed();
+        return Err("snapshot not initialized".into());
+    }
     if response.status == 304 {
         let cached = cached.ok_or_else(|| "snapshot not modified without a copy".to_string())?;
         let data = cached.data.clone();
@@ -1061,6 +1077,50 @@ mod tests {
         assert_eq!(detail.comments.len(), 1);
         assert_eq!(detail.comments[0].author, "someone");
         assert_eq!(detail.comments[0].body, "Looks good.");
+    }
+
+    #[test]
+    fn snapshot_url_cache_busts_only_on_manual_refresh() {
+        let plain = snapshot_url(false);
+        assert!(plain.ends_with("/issues-data/issues-snapshot.json"));
+        assert!(!plain.contains("?t="));
+        let busted = snapshot_url(true);
+        assert!(busted.contains("/issues-data/issues-snapshot.json?t="));
+    }
+
+    #[test]
+    fn parse_snapshot_accepts_the_slim_workflow_projection() {
+        let snapshot = json!({
+            "repo": "karem505/whatRust",
+            "updated_at": "2026-12-16T12:34:56Z",
+            "issues": [
+                {
+                    "number": 218,
+                    "title": "Harden snapshot",
+                    "body": "Slim projection.",
+                    "state": "open",
+                    "html_url": "https://github.com/karem505/whatRust/issues/218",
+                    "created_at": "2026-12-16T10:00:00Z",
+                    "updated_at": "2026-12-16T12:00:00Z",
+                    "comments": 1,
+                    "labels": [{ "name": "enhancement", "color": "a2eeef" }],
+                    "user": { "login": "maintainer" },
+                    "comments_data": [
+                        {
+                            "id": 11,
+                            "body": "Nice.",
+                            "created_at": "2026-12-16T11:00:00Z",
+                            "user": { "login": "someone" }
+                        }
+                    ]
+                }
+            ]
+        });
+        let parsed = parse_snapshot(&snapshot).unwrap();
+        assert_eq!(parsed.issues.len(), 1);
+        assert_eq!(parsed.issues[0].issue.author, "maintainer");
+        assert_eq!(parsed.issues[0].comments.len(), 1);
+        assert_eq!(parsed.issues[0].comments[0].id, 11);
     }
 
     #[test]

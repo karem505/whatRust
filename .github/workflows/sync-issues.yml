@@ -28,6 +28,11 @@ on:
   schedule:
     # Fallback refresh every 6 hours in case an event run was lost.
     - cron: "23 */6 * * *"
+  push:
+    branches:
+      - master
+    paths:
+      - .github/workflows/sync-issues.yml
   workflow_dispatch:
 
 permissions:
@@ -55,23 +60,37 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
 
-          # All issues (open + closed), excluding pull requests, newest first.
-          gh api --paginate --slurp \
-            "repos/$REPO/issues?state=all&per_page=100&sort=updated&direction=desc" \
-            | jq '[.[][]] | map(select(.pull_request == null))' > "$tmp/issues.json"
+          # One paginated GraphQL query fetches every issue (open + closed)
+          # together with its comment thread, replacing the old per-issue REST
+          # loop (N + 1 requests). The projection keeps only the fields the
+          # desktop app renders, shrinking the published snapshot substantially.
+          owner="${REPO%/*}"
+          name="${REPO#*/}"
+          query='query($owner: String!, $name: String!, $endCursor: String) { repository(owner: $owner, name: $name) { issues(first: 100, after: $endCursor, states: [OPEN, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) { pageInfo { hasNextPage endCursor } nodes { number title body state url createdAt updatedAt author { login } labels(first: 100) { nodes { name color } } comments(first: 100) { totalCount nodes { databaseId author { login } body createdAt } } } } } }'
+          gh api graphql --paginate --slurp \
+            -f query="$query" -F owner="$owner" -F name="$name" \
+            | jq '[.[] | .data.repository.issues.nodes[] | select(. != null) | {
+                number: .number,
+                title: .title,
+                body: (.body // ""),
+                state: (.state | ascii_downcase),
+                html_url: .url,
+                created_at: .createdAt,
+                updated_at: .updatedAt,
+                comments: .comments.totalCount,
+                labels: [.labels.nodes[] | {name: .name, color: (.color // "")}],
+                user: {login: (.author.login // "")},
+                comments_data: [.comments.nodes[] | {
+                  id: .databaseId,
+                  body: (.body // ""),
+                  created_at: .createdAt,
+                  user: {login: (.author.login // "")}
+                }]
+              }]' > "$tmp/issues.json"
 
-          # Attach each issue's chronological comment thread under comments_data.
-          jq -c '.[]' "$tmp/issues.json" | while IFS= read -r issue; do
-            number="$(jq -r '.number' <<<"$issue")"
-            comments="$(gh api --paginate --slurp \
-              "repos/$REPO/issues/$number/comments?per_page=100" \
-              | jq '[.[][]] | map({id: .id, body: (.body // ""), created_at: .created_at, user: {login: (.user.login // "")}})')"
-            jq -c --argjson comments "$comments" '. + {comments_data: $comments}' <<<"$issue"
-          done > "$tmp/details.jsonl"
-
-          jq -s --arg repo "$REPO" --arg updated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          jq --arg repo "$REPO" --arg updated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             '{repo: $repo, updated_at: $updated, issues: .}' \
-            "$tmp/details.jsonl" > "$tmp/issues-snapshot.json"
+            "$tmp/issues.json" > "$tmp/issues-snapshot.json"
 
           # Publish one fresh commit to the orphan data branch.
           mkdir "$tmp/publish"

@@ -492,6 +492,10 @@ const issueCache = { open: null, closed: null };
 const issueCacheAt = { open: 0, closed: 0 };
 const issueSyncAt = { open: "", closed: "" };
 const issueDetailCache = new Map();
+// Issues created from this window, with their local creation time. They stay
+// visible even if a refresh fetches a CDN snapshot published before the
+// workflow caught up with the new issue.
+const optimisticIssues = new Map();
 let currentIssueState = "open";
 let currentIssueNumber = null;
 let issueRequest = 0;
@@ -502,6 +506,24 @@ function cachedIssueList(state) {
   if (!issueCache[state]) return null;
   if (Date.now() - (issueCacheAt[state] || 0) > ISSUE_CACHE_MS) return null;
   return issueCache[state];
+}
+
+function mergeOptimisticIssues(items, state, syncedAt) {
+  if (state !== "open") return items;
+  const snapshotMs = syncedAt ? Date.parse(syncedAt) : NaN;
+  let merged = items.slice();
+  for (const [number, entry] of Array.from(optimisticIssues.entries())) {
+    if (merged.some((i) => i.number === number)) {
+      optimisticIssues.delete(number);
+      continue;
+    }
+    if (Number.isFinite(snapshotMs) && snapshotMs >= entry.at) {
+      optimisticIssues.delete(number);
+      continue;
+    }
+    merged = [entry.issue, ...merged];
+  }
+  return merged;
 }
 
 function resetIssueCache() {
@@ -911,7 +933,8 @@ async function loadIssues(refresh) {
   try {
     const result = await invoke("get_issues", { state, refresh: Boolean(refresh) });
     if (request !== issueRequest) return;
-    const items = Array.isArray(result) ? result : (result && result.items) || [];
+    const rawItems = Array.isArray(result) ? result : (result && result.items) || [];
+    const items = mergeOptimisticIssues(rawItems, state, result && result.synced_at);
     issueCache[state] = items;
     issueCacheAt[state] = Date.now();
     issueSyncAt[state] = result && result.synced_at ? result.synced_at : "";
@@ -1016,6 +1039,7 @@ window.addEventListener("DOMContentLoaded", () => {
       });
       form.hidden = true;
       for (const field of Object.values(fields)) field.value = "";
+      optimisticIssues.set(issue.number, { issue, at: Date.now() });
       issueCache.open = Array.isArray(issueCache.open)
         ? [issue, ...issueCache.open.filter((i) => i.number !== issue.number)]
         : [issue];
