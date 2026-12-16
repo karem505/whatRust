@@ -207,7 +207,7 @@ Installs the AppImage to `~/.local/bin` on Linux (with an application-menu entry
 ```powershell
 irm https://raw.githubusercontent.com/karem505/whatRust/master/install.ps1 | iex
 ```
-Downloads and runs the latest NSIS installer (`.exe`); an `.msi` is also available on the release page.
+Downloads and runs the latest NSIS installer (`.exe`); an `.msi` and an x64 offline installer (`*_x64-setup-offline.exe`, bundling WebView2) are also available on the release page.
 
 **Manual download** — grab a `.flatpak`, `.AppImage`/`.deb`/`.rpm`, `.dmg`, `.exe`, or `.msi` from the [latest release](https://github.com/karem505/whatRust/releases/latest). The `.rpm` (Fedora, openSUSE; since 0.6.17) is updated by your package manager from a newer `.rpm`: whatRust tells you about a new version but does not install it itself.
 
