@@ -33,6 +33,7 @@ pub fn notify(
     body: String,
     icon: Option<String>,
     epoch: Option<u64>,
+    id: Option<String>,
 ) {
     if crate::integration::remote(&window).is_err() {
         return;
@@ -40,7 +41,15 @@ pub fn notify(
     // issue #3 diagnostics: confirm the command is actually reached from the
     // injected bridge. No message content is logged (PII).
     crate::dlog::log("commands::notify invoked");
-    crate::notify::from_page(&app, window.label(), &title, &body, icon.as_deref(), epoch);
+    crate::notify::from_page(
+        &app,
+        window.label(),
+        &title,
+        &body,
+        icon.as_deref(),
+        epoch,
+        id.as_deref(),
+    );
 }
 
 /// The sender's picture for a notification WebView2 raised itself (Windows
