@@ -117,11 +117,11 @@ pub fn open_deferred_accounts(app: &AppHandle) {
 
 // Keep navigation, injection and download hooks identical across platform builders.
 macro_rules! account_webview {
-    ($builder:expr, $app:ident, $label:ident) => {
+    ($builder:expr, $app:ident, $label:ident, $settings:ident, $notifications_on:ident) => {
         // Proxy (issue #52): every account webview gets the same proxy, so no
         // account bypasses it and WebView2 sees identical browser arguments on
         // every webview that shares an environment.
-        (match crate::proxy::webview_url(&crate::settings::load($app)) {
+        (match crate::proxy::webview_url(&$settings) {
             Some(url) => $builder.proxy_url(url),
             None => $builder,
         })
@@ -146,7 +146,7 @@ macro_rules! account_webview {
             } else {
                 String::new()
             })
-            .initialization_script(if crate::settings::load($app).page_overlays {
+            .initialization_script(if $settings.page_overlays {
                 ""
             } else {
                 // Issue #95: keep the page's header untouched.
@@ -156,19 +156,19 @@ macro_rules! account_webview {
             // the page's sound modules create their Audio elements.
             .initialization_script(format!(
                 "window.__whatrustSound={};",
-                sound_on($app, &$label)
+                $settings.notification_sound && $notifications_on
             ))
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
             // Opt-in: block only automatic page chimes, not native OS notifications.
-            .initialization_script(if crate::settings::load($app).suppress_web_notification_sounds {
+            .initialization_script(if $settings.suppress_web_notification_sounds {
                 include_str!("../resources/suppress-web-notification-sounds.js")
             } else {
                 ""
             })
             .initialization_script(MEDIA_JS)
             .initialization_script(include_str!("../resources/privacy.js"))
-            .initialization_script(if crate::settings::load($app).hide_app_banner {
+            .initialization_script(if $settings.hide_app_banner {
                 UPSELL_JS
             } else {
                 ""
@@ -436,7 +436,9 @@ pub(crate) fn build_account_window(
     if let Some(w) = app.get_webview_window(&label) {
         return Ok(w);
     }
-    crate::proxy::check_platform(&crate::settings::load(app))?;
+    let settings = crate::settings::load(app);
+    crate::proxy::check_platform(&settings)?;
+    let notifications_on = account.notifications;
 
     let url = "https://web.whatsapp.com/".parse().expect("valid url");
     let icon = crate::appicon::for_account(app, &account.id);
@@ -447,7 +449,8 @@ pub(crate) fn build_account_window(
         .min_inner_size(560.0, 480.0)
         .decorations(crate::decorations::show(app))
         .icon(icon.clone())?;
-    let builder = account_webview!(builder, app, label).visible(!start_hidden);
+    let builder =
+        account_webview!(builder, app, label, settings, notifications_on).visible(!start_hidden);
 
     // macOS: WKWebView can deliver Finder drops directly to WhatsApp's own drop
     // zone. Tauri's handler consumes them before the page sees a drag event, then
@@ -492,7 +495,7 @@ pub(crate) fn build_account_window(
         }
     });
 
-    apply_zoom(&win, crate::settings::load(app).zoom);
+    apply_zoom(&win, settings.zoom);
     register_focus_listener(app, &win);
     register_drop_handler(&win);
     enable_webview_media(win.as_ref());
@@ -507,12 +510,14 @@ pub(crate) fn build_account_view(
     account: &Account,
 ) -> tauri::Result<tauri::Webview> {
     let label = accounts::window_label(&account.id);
-    crate::proxy::check_platform(&crate::settings::load(app))?;
+    let settings = crate::settings::load(app);
+    crate::proxy::check_platform(&settings)?;
+    let notifications_on = account.notifications;
     let builder = tauri::WebviewBuilder::new(
         &label,
         WebviewUrl::External("https://web.whatsapp.com/".parse().expect("valid url")),
     );
-    let builder = account_webview!(builder, app, label);
+    let builder = account_webview!(builder, app, label, settings, notifications_on);
     // Windows/macOS let the engine deliver file drops to the page itself. On
     // Linux the page never receives them, so Tauri's handler stays on and
     // `register_view_drop_handler` streams them into the visible account.
@@ -535,9 +540,7 @@ pub(crate) fn build_account_view(
     )?;
     view.set_auto_resize(false)?;
     crate::sessions::prepare_view(&view);
-    let _ = view.set_zoom(crate::settings::sanitize_zoom(
-        crate::settings::load(app).zoom,
-    ));
+    let _ = view.set_zoom(crate::settings::sanitize_zoom(settings.zoom));
     #[cfg(windows)]
     {
         let handle = app.clone();
@@ -743,7 +746,9 @@ fn open_call_popup(
     .min_inner_size(320.0, 240.0)
     .inner_size(960.0, 640.0)
     .disable_drag_drop_handler();
-    let builder = account_webview!(builder, app, popup_label);
+    let settings = crate::settings::load(app);
+    let notifications_on = accounts::notifications_on(&accounts::load(app), opener_label);
+    let builder = account_webview!(builder, app, popup_label, settings, notifications_on);
     // Replaces the macro's `file:` guard, so the decision keeps denying `file:`.
     let reached_whatsapp = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let nav_app = app.clone();
@@ -869,13 +874,6 @@ pub fn apply_zoom_all(app: &AppHandle, zoom: f64) {
             let _ = w.set_zoom(crate::settings::sanitize_zoom(zoom));
         }
     }
-}
-
-/// Whether WhatsApp's alert tones may play in this account's page: the global
-/// Notification sound setting and the account's own Notifications switch.
-fn sound_on(app: &AppHandle, label: &str) -> bool {
-    crate::settings::load(app).notification_sound
-        && accounts::notifications_on(&accounts::load(app), label)
 }
 
 /// Apply the notification-sound setting to every open account page, so the
