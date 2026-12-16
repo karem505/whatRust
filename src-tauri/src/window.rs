@@ -747,7 +747,7 @@ fn open_call_popup(
     .inner_size(960.0, 640.0)
     .disable_drag_drop_handler();
     let settings = crate::settings::load(app);
-    let notifications_on = accounts::notifications_on(&accounts::load(app), opener_label);
+    let notifications_on = true;
     let builder = account_webview!(builder, app, popup_label, settings, notifications_on);
     // Replaces the macro's `file:` guard, so the decision keeps denying `file:`.
     let reached_whatsapp = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
