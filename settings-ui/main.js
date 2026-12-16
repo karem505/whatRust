@@ -1,6 +1,7 @@
 const invoke = window.__TAURI__.core.invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "show_unread_counts", "show_profile_picker"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "show_unread_counts", "show_profile_picker"];
+const HEADER_MODES = ["default", "topbar", "tabs"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
@@ -165,6 +166,10 @@ async function load() {
   setMacRows(s.platform === "macos");
   // Title bar (Linux): auto hides it on tiling window managers like Hyprland.
   document.getElementById("theme").value = ["light", "dark"].includes(s.theme) ? s.theme : "system";
+  const headerMode = HEADER_MODES.includes(s.header_mode)
+    ? s.header_mode
+    : (!s.page_overlays ? "topbar" : s.account_switch === "tabs" ? "tabs" : "default");
+  document.getElementById("header_mode").value = headerMode;
   document.getElementById("title_bar_row").hidden = s.platform !== "linux";
   document.getElementById("title_bar").value = ["show", "hide"].includes(s.title_bar) ? s.title_bar : "auto";
   document.getElementById("title_bar_subtitle").textContent = s.tiling_wm
@@ -280,6 +285,12 @@ async function save() {
   s.blur_hotkey = window.HotkeyFmt.fromDisplay(document.getElementById("blur_hotkey").value.trim()) || "CmdOrCtrl+Shift+B";
   s.zoom = parseFloat(document.getElementById("zoom").value) || ZOOM_DEFAULT;
   s.theme = document.getElementById("theme").value || "system";
+  const headerMode = HEADER_MODES.includes(document.getElementById("header_mode").value)
+    ? document.getElementById("header_mode").value
+    : "default";
+  s.header_mode = headerMode;
+  s.page_overlays = headerMode !== "topbar";
+  s.account_switch = headerMode === "tabs" ? "tabs" : "classic";
   s.title_bar = document.getElementById("title_bar").value || "auto";
   s.rendering = document.getElementById("rendering").value || "auto";
   s.language = document.getElementById("language").value;
@@ -351,6 +362,9 @@ function accountMenu(a, accounts, anchor) {
     ["Abrir conta", () => accountAction(() => invoke("open_account", {id:a.id}))],
     ...( /Win/.test(navigator.platform || navigator.userAgent) ? [[a.detached ? "Reintegrar à janela" : "Abrir em janela separada", () => accountAction(() => invoke(a.detached?"attach_account":"detach_account",{id:a.id}))]] : []),
     ["Usar ao iniciar",()=>accountAction(()=>invoke("set_default_account",{id:a.id}))],
+    ["Cor da conta",async()=>{const picked=await Dlg.prompt(t("Cor da conta"),{title:t("Cor da conta"),inputType:"color",value:a.color_custom&&/^#[0-9a-f]{6}$/i.test(a.color||"")?a.color:"#1DAA61",okLabel:"Salvar"});if(picked===null)return;await accountAction(()=>invoke("set_account_color",{id:a.id,color:picked.trim()}));}],
+    ...(a.color_custom?[["Cor automática",()=>accountAction(()=>invoke("set_account_color",{id:a.id,color:null}))]]:[]),
+    ["Tema da conta",async()=>{const picked=await Dlg.prompt(t("Tema da conta"),{title:t("Tema da conta"),options:[["system",t("Sistema")],["light",t("Claro")],["dark",t("Escuro")]],value:a.theme_override||"system",okLabel:"Salvar"});if(picked===null)return;await accountAction(()=>invoke("set_account_theme",{id:a.id,theme:picked}));}],
     [a.notifications===false?"Ativar notificações desta conta":"Desativar notificações desta conta",()=>accountAction(()=>invoke("set_account_notifications",{id:a.id,on:a.notifications===false}))],
     ["Alterar foto",()=>pickAccountPhoto(a.id)],
     ...(a.photo?[["Remover foto",()=>accountAction(()=>invoke("remove_account_photo",{id:a.id}))]]:[]),
@@ -431,7 +445,7 @@ function renderAccounts(accounts) {
   for(const a of accounts){
     const option=document.createElement("option");option.value=a.id;option.textContent=a.name;option.selected=a.is_default;startup.appendChild(option);
     const row=document.createElement("div");row.className="account-row";
-    const avatar=document.createElement("span");avatar.className="account-avatar";avatar.setAttribute("aria-hidden","true");if(a.photo){const img=document.createElement("img");img.src=a.photo;img.alt="";avatar.classList.add("has-photo");avatar.appendChild(img);}else avatar.textContent=a.name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase();
+    const avatar=document.createElement("span");avatar.className="account-avatar";avatar.setAttribute("aria-hidden","true");if(a.photo){const img=document.createElement("img");img.src=a.photo;img.alt="";avatar.classList.add("has-photo");avatar.appendChild(img);}else{avatar.textContent=a.name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase();if(a.color){avatar.style.background=a.color;avatar.style.color="#fff";}}
     const open=document.createElement("button");open.type="button";open.className="account-open";open.setAttribute("aria-label",t("Abrir {0}",[a.name]));
     const name=document.createElement("span");name.className="acct-name";name.textContent=a.name;
     const info=document.createElement("span");info.className="acct-subtitle";info.textContent=a.detached?"Em janela separada":a.is_default?"Conta ao iniciar":"WhatsApp";open.append(name,info);open.onclick=()=>accountAction(()=>invoke("open_account",{id:a.id}));
@@ -526,6 +540,7 @@ window.addEventListener("DOMContentLoaded", () => {
   // effect of is guesswork, and the webview applies it immediately.
   document.getElementById("zoom").addEventListener("change", save);
   document.getElementById("theme").addEventListener("change", save);
+  document.getElementById("header_mode").addEventListener("change", save);
   document.getElementById("title_bar").addEventListener("change", save);
   document.getElementById("rendering").addEventListener("change", save);
   document.getElementById("quiet_hours").addEventListener("change", syncQuietRow);

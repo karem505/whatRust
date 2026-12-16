@@ -186,6 +186,9 @@
     "Gerenciadores de janelas lado a lado, como o Hyprland, não usam barra de título.": "Tiling window managers such as Hyprland don't use a title bar.",
     "Renderização": "Rendering",
     "Ocultar anúncios do app do WhatsApp": "Hide WhatsApp app promotions",
+    "Cabeçalho do WhatsApp": "WhatsApp header",
+    "Escolha onde ficam os controles do whatRust: no cabeçalho do WhatsApp, na barra superior nativa ou em abas coloridas por conta. Vale ao reiniciar o whatRust.": "Choose where whatRust's controls live: in WhatsApp's header, in the native top bar, or in coloured per-account tabs. Applies after restarting whatRust.",
+    "Barra superior": "Top bar",
     "Controles do whatRust no cabeçalho do WhatsApp": "whatRust controls in WhatsApp's header",
     "Mostra o seletor de contas e a engrenagem dentro do cabeçalho do WhatsApp (Windows e janela única). Desative para não alterar a página. Vale ao reiniciar o whatRust.": "Shows the account switcher and gear inside WhatsApp's header (Windows and single-window mode). Turn off to leave the page untouched. Applies after restarting whatRust.",
     "Esconde os convites para baixar o WhatsApp para Windows ou Mac. Vale ao reiniciar o whatRust.": "Hides the prompts to download WhatsApp for Windows or Mac. Applies after restarting whatRust.",
@@ -330,6 +333,14 @@
     "Redefinir o whatRust?": "Reset whatRust?",
     "Redefinir": "Reset",
     "Não foi possível redefinir o aplicativo. Tente novamente.": "Could not reset the app. Try again.",
+    // account tabs and per-account themes (issue #180)
+    "Acesso às contas": "Account access",
+    "Escolha entre abas coloridas no topo ou o botão de contas tradicional.": "Choose between coloured tabs at the top or the classic account button.",
+    "Botão de contas": "Account button",
+    "Abas de contas": "Account tabs",
+    "Cor da conta": "Account colour",
+    "Cor automática": "Automatic colour",
+    "Tema da conta": "Account theme",
     // dialogs
     "Cancelar": "Cancel",
     "Este campo não pode ficar vazio.": "This field cannot be empty."

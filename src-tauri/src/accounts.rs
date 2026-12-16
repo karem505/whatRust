@@ -34,10 +34,79 @@ pub struct Account {
     /// On by default; files written before it existed read as on.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Distinct identity colour (hex `#RRGGBB`, issue #180). `None` picks a
+    /// colour from `PALETTE` by UI order, older files read as automatic.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Per-account theme override (`light` / `dark`). `None` follows the
+    /// app-wide theme (issue #180).
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+/// Automatic identity colours, one per account by UI order (issue #180).
+pub const PALETTE: [&str; 6] = [
+    "#1DAA61", "#3B82F6", "#F59E0B", "#A855F7", "#14B8A6", "#EF4444",
+];
+
+/// Accept `#RRGGBB` / `RRGGBB` and store it in a canonical form. Anything else
+/// means "no explicit colour", so a hand-edited file cannot inject CSS.
+pub fn sanitize_color(value: Option<&str>) -> Option<String> {
+    let raw = value?.trim().trim_start_matches('#');
+    if raw.len() == 6 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{}", raw.to_ascii_uppercase()))
+    } else {
+        None
+    }
+}
+
+/// The colour shown for an account: its own choice, or the palette by its stable
+/// `order`. Using `order` rather than the current index in the UI list keeps the
+/// other accounts' automatic colours from shifting when an earlier one is removed.
+pub fn color_for(account: &Account) -> String {
+    sanitize_color(account.color.as_deref())
+        .unwrap_or_else(|| PALETTE[account.order as usize % PALETTE.len()].to_string())
+}
+
+/// The theme in effect for an account: its override wins over the global one.
+pub fn theme_for(account: &Account, global: &str) -> String {
+    account
+        .theme
+        .as_deref()
+        .map(crate::theme::sanitize)
+        .unwrap_or_else(|| crate::theme::sanitize(global))
+}
+
+/// Set one account's identity colour. A blank value clears it and restores the
+/// automatic palette colour; anything non-blank must be a valid `#RRGGBB`, or
+/// the caller gets an error instead of silently losing the colour it had.
+pub fn set_color(f: &mut AccountsFile, id: &str, value: Option<&str>) -> Result<(), String> {
+    let Some(acct) = f.accounts.iter_mut().find(|a| a.id == id) else {
+        return Err(trf("Conta não encontrada: {0}", &[&id]));
+    };
+    let value = value.map(str::trim).filter(|s| !s.is_empty());
+    acct.color = match value {
+        None => None,
+        Some(raw) => Some(
+            sanitize_color(Some(raw))
+                .ok_or_else(|| trf("Cor de conta inválida: {0}", &[&raw]))?,
+        ),
+    };
+    Ok(())
+}
+
+/// Set one account's theme override. `system` clears it so it follows the app.
+pub fn set_theme(f: &mut AccountsFile, id: &str, value: &str) -> Result<(), String> {
+    let Some(acct) = f.accounts.iter_mut().find(|a| a.id == id) else {
+        return Err(trf("Conta não encontrada: {0}", &[&id]));
+    };
+    let theme = crate::theme::sanitize(value);
+    acct.theme = (theme != crate::theme::SYSTEM).then_some(theme);
+    Ok(())
 }
 
 /// The persisted accounts file. `next_seq` is a monotonic counter so a removed-then
@@ -61,6 +130,8 @@ impl Default for AccountsFile {
                 order: 0,
                 store_uuid: None,
                 notifications: true,
+                color: None,
+                theme: None,
             }],
             next_seq: 1,
             startup_account: None,
@@ -89,6 +160,8 @@ pub fn add(f: &mut AccountsFile, name: &str) -> Account {
         order,
         store_uuid: Some(gen_store_uuid()),
         notifications: true,
+        color: None,
+        theme: None,
     };
     f.accounts.push(acct.clone());
     acct
@@ -351,6 +424,62 @@ mod tests {
     }
 
     #[test]
+    fn identity_colours_default_are_automatic_and_wrap() {
+        let f = AccountsFile::default();
+        assert_eq!(color_for(&f.accounts[0]), PALETTE[0]);
+        let mut wrapped = f.accounts[0].clone();
+        wrapped.order = PALETTE.len() as u32;
+        assert_eq!(color_for(&wrapped), PALETTE[0]);
+    }
+
+    #[test]
+    fn automatic_colours_do_not_shift_when_an_earlier_account_is_removed() {
+        let mut f = AccountsFile::default();
+        let second = add(&mut f, "Work");
+        let third = add(&mut f, "Personal");
+        let second_color = color_for(&f.accounts[1]);
+        let third_color = color_for(&f.accounts[2]);
+        remove(&mut f, "default").unwrap();
+        assert_eq!(color_for(&f.accounts[0]), second_color);
+        assert_eq!(color_for(&f.accounts[1]), third_color);
+        assert_ne!(second.id, third.id);
+    }
+
+    #[test]
+    fn colour_input_is_sanitized_and_roundtrips() {
+        assert_eq!(
+            sanitize_color(Some("  #3b82f6 ")).as_deref(),
+            Some("#3B82F6")
+        );
+        assert_eq!(sanitize_color(Some("a855f7")).as_deref(), Some("#A855F7"));
+        assert_eq!(sanitize_color(Some("red")), None);
+        assert_eq!(sanitize_color(Some("#12345")), None);
+        assert_eq!(sanitize_color(None), None);
+        let mut f = AccountsFile::default();
+        let other = add(&mut f, "Work");
+        set_color(&mut f, &other.id, Some("#123abc")).unwrap();
+        assert_eq!(color_for(&f.accounts[1]), "#123ABC");
+        let err = set_color(&mut f, &other.id, Some("not-a-colour")).unwrap_err();
+        assert!(err.contains("inválida"), "{err}");
+        assert_eq!(color_for(&f.accounts[1]), "#123ABC", "an invalid value must not wipe the colour");
+        set_color(&mut f, &other.id, Some("  ")).unwrap();
+        assert_eq!(color_for(&f.accounts[1]), PALETTE[1]);
+        assert!(set_color(&mut f, "nope", None).is_err());
+    }
+
+    #[test]
+    fn theme_override_wins_and_system_clears_it() {
+        let mut f = AccountsFile::default();
+        let other = add(&mut f, "Work");
+        assert_eq!(theme_for(&f.accounts[1], "dark"), "dark");
+        set_theme(&mut f, &other.id, "light").unwrap();
+        assert_eq!(theme_for(&f.accounts[1], "dark"), "light");
+        set_theme(&mut f, &other.id, "system").unwrap();
+        assert_eq!(theme_for(&f.accounts[1], "dark"), "dark");
+        assert!(set_theme(&mut f, "nope", "dark").is_err());
+    }
+
+    #[test]
     fn reorder_requires_an_exact_permutation_without_changing_profiles() {
         let mut f = AccountsFile::default();
         let other = add(&mut f, "B");
@@ -523,6 +652,8 @@ mod tests {
         .unwrap();
         assert_eq!(f.accounts.len(), 1);
         assert_eq!(f.accounts[0].store_uuid, None);
+        assert_eq!(f.accounts[0].color, None);
+        assert_eq!(f.accounts[0].theme, None);
         assert_eq!(f.next_seq, 5);
     }
 

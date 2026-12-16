@@ -76,6 +76,21 @@ pub struct Settings {
     /// Theme: `system` (default, follows WhatsApp and the OS), `light` or
     /// `dark`. Applies immediately. See `theme`.
     pub theme: String,
+    /// Where whatRust's account controls live (issue #219): `default` keeps the
+    /// embedded account/settings controls in WhatsApp's header, `topbar` leaves
+    /// the page clean and uses the native top bar, and `tabs` shows the
+    /// colour-coded per-account tab strip in the header. One 3-way setting makes
+    /// the conflicting combinations of the old `page_overlays` and
+    /// `account_switch` settings impossible.
+    pub header_mode: String,
+    /// Legacy pre-#219 toggle superseded by `header_mode`; kept in sync on load
+    /// and save so older configs and backups keep working.
+    ///
+    /// How to reach accounts when several are configured (issue #180):
+    /// `tabs` shows a colour-coded tab bar, `classic` keeps the account button
+    /// and its menu. The classic value is the default, so existing users keep
+    /// the behaviour they already have; a single account is unaffected.
+    pub account_switch: String,
     /// Linux: `auto` uses the GPU, except on GPUs too old for WebKit's GPU
     /// compositor; `software` always renders in software (issue #87). Read at
     /// startup, so a change applies after a restart. See `gpu`.
@@ -84,6 +99,10 @@ pub struct Settings {
     /// an account page is created, so a change applies after a restart. On by
     /// default: both people in the issue asked for it.
     pub hide_app_banner: bool,
+    /// Legacy pre-#219 switch superseded by `header_mode`: true for `default`
+    /// and `tabs`, false for `topbar`. Kept in sync so an older config with
+    /// `page_overlays: false` migrates to `topbar` unchanged.
+    ///
     /// Show whatRust's own controls (account switcher, settings gear) inside
     /// WhatsApp's header (issue #95). Off leaves the page's DOM and CSS alone.
     /// Read when an account page is created, so a change applies after a
@@ -140,6 +159,8 @@ impl Default for Settings {
             auto_update_install: true,
             title_bar: crate::decorations::AUTO.to_string(),
             theme: crate::theme::SYSTEM.to_string(),
+            header_mode: HEADER_DEFAULT.to_string(),
+            account_switch: SWITCH_CLASSIC.to_string(),
             rendering: RENDERING_AUTO.to_string(),
             hide_app_banner: true,
             page_overlays: true,
@@ -150,6 +171,59 @@ impl Default for Settings {
             quiet_start: "22:00".to_string(),
             quiet_end: "08:00".to_string(),
         }
+    }
+}
+
+/// Settings → Appearance: where the account controls live (issue #219).
+pub const HEADER_DEFAULT: &str = "default";
+pub const HEADER_TOPBAR: &str = "topbar";
+pub const HEADER_TABS: &str = "tabs";
+
+/// Settings → Accounts: how to switch between several accounts (issue #180).
+pub const SWITCH_CLASSIC: &str = "classic";
+pub const SWITCH_TABS: &str = "tabs";
+
+/// Unknown values fall back to the classic account button, so an older or
+/// hand-edited settings.json never silently changes how accounts are reached.
+pub fn sanitize_account_switch(value: &str) -> String {
+    match value {
+        SWITCH_TABS => SWITCH_TABS.to_string(),
+        _ => SWITCH_CLASSIC.to_string(),
+    }
+}
+
+/// Unknown header modes fall back to the default header overlay.
+pub fn sanitize_header_mode(value: &str) -> String {
+    match value {
+        HEADER_TOPBAR => HEADER_TOPBAR.to_string(),
+        HEADER_TABS => HEADER_TABS.to_string(),
+        _ => HEADER_DEFAULT.to_string(),
+    }
+}
+
+/// Resolve the single 3-way header mode while migrating older settings files
+/// that only carried `page_overlays` / `account_switch`. An explicit `topbar`
+/// or `tabs` wins; otherwise a disabled page overlay keeps the top bar (as it
+/// did before, even if the legacy tab switch was also on), then the legacy tab
+/// switch selects tabs, and everything else is the default overlay.
+pub fn resolve_header_mode(
+    header_mode: &str,
+    page_overlays: bool,
+    account_switch: &str,
+) -> String {
+    match header_mode {
+        HEADER_TOPBAR => HEADER_TOPBAR.to_string(),
+        HEADER_TABS => HEADER_TABS.to_string(),
+        HEADER_DEFAULT | "" => {
+            if !page_overlays {
+                HEADER_TOPBAR.to_string()
+            } else if account_switch == SWITCH_TABS {
+                HEADER_TABS.to_string()
+            } else {
+                HEADER_DEFAULT.to_string()
+            }
+        }
+        _ => HEADER_DEFAULT.to_string(),
     }
 }
 
@@ -308,6 +382,18 @@ impl Settings {
             .filter(|f| !f.trim().is_empty());
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
+        let header_mode = resolve_header_mode(
+            &self.header_mode,
+            self.page_overlays,
+            &self.account_switch,
+        );
+        self.header_mode = header_mode.clone();
+        self.page_overlays = header_mode != HEADER_TOPBAR;
+        self.account_switch = if header_mode == HEADER_TABS {
+            SWITCH_TABS.to_string()
+        } else {
+            SWITCH_CLASSIC.to_string()
+        };
         self.rendering = sanitize_rendering(&self.rendering);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
         if parse_hhmm(&self.quiet_start).is_none() {
@@ -443,6 +529,9 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
     crate::appicon::apply(app, s.custom_icon, false);
     crate::decorations::apply_all(app, &s.title_bar);
     crate::theme::apply(app, &s.theme);
+    // The account switch style is read by the in-page adapter; push it now so
+    // choosing tabs (or going back to the button) takes effect without a reload.
+    crate::integration::broadcast(app);
 
     // Menu-bar mode is only available where a hidden WKWebView keeps running
     // (macOS 14+); elsewhere the setting is ignored rather than dropping every
@@ -601,12 +690,71 @@ mod tests {
     }
 
     #[test]
+    fn account_switch_defaults_to_classic_and_sanitizes() {
+        use super::{SWITCH_CLASSIC, SWITCH_TABS};
+        let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
+        assert_eq!(s.account_switch, SWITCH_CLASSIC);
+        assert_eq!(s.sanitized().account_switch, SWITCH_CLASSIC);
+        let tabs: Settings = serde_json::from_str(r#"{"account_switch":"tabs"}"#).unwrap();
+        assert_eq!(tabs.sanitized().account_switch, SWITCH_TABS);
+        let bad: Settings = serde_json::from_str(r#"{"account_switch":"<script>"}"#).unwrap();
+        assert_eq!(bad.sanitized().account_switch, SWITCH_CLASSIC);
+    }
+
+    #[test]
     fn page_overlays_default_on_and_round_trips() {
         let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
         assert!(s.page_overlays);
         let off: Settings = serde_json::from_str(r#"{"page_overlays":false}"#).unwrap();
         assert!(!off.page_overlays);
         assert!(!off.sanitized().page_overlays);
+    }
+
+    #[test]
+    fn header_mode_merges_legacy_settings_and_sanitizes() {
+        use super::{
+            HEADER_DEFAULT, HEADER_TABS, HEADER_TOPBAR, SWITCH_CLASSIC, SWITCH_TABS,
+        };
+        let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
+        let s = s.sanitized();
+        assert_eq!(s.header_mode, HEADER_DEFAULT);
+        assert!(s.page_overlays);
+        assert_eq!(s.account_switch, SWITCH_CLASSIC);
+
+        // Pre-#219 Top bar config stays on the native top bar.
+        let top: Settings = serde_json::from_str(r#"{"page_overlays":false}"#).unwrap();
+        let top = top.sanitized();
+        assert_eq!(top.header_mode, HEADER_TOPBAR);
+        assert!(!top.page_overlays);
+        assert_eq!(top.account_switch, SWITCH_CLASSIC);
+
+        // Pre-#219 Tabs switch becomes the single tabs mode.
+        let tabs: Settings = serde_json::from_str(r#"{"account_switch":"tabs"}"#).unwrap();
+        let tabs = tabs.sanitized();
+        assert_eq!(tabs.header_mode, HEADER_TABS);
+        assert!(tabs.page_overlays);
+        assert_eq!(tabs.account_switch, SWITCH_TABS);
+
+        // The old conflicting combination resolves to the visible top bar.
+        let conflict: Settings =
+            serde_json::from_str(r#"{"page_overlays":false,"account_switch":"tabs"}"#).unwrap();
+        assert_eq!(conflict.sanitized().header_mode, HEADER_TOPBAR);
+
+        // New values round-trip and synchronise the legacy fields.
+        let explicit: Settings = serde_json::from_str(r#"{"header_mode":"tabs"}"#).unwrap();
+        let explicit = explicit.sanitized();
+        assert_eq!(explicit.header_mode, HEADER_TABS);
+        assert_eq!(explicit.account_switch, SWITCH_TABS);
+        assert!(explicit.page_overlays);
+
+        let top2: Settings = serde_json::from_str(r#"{"header_mode":"topbar"}"#).unwrap();
+        let top2 = top2.sanitized();
+        assert_eq!(top2.header_mode, HEADER_TOPBAR);
+        assert!(!top2.page_overlays);
+        assert_eq!(top2.account_switch, SWITCH_CLASSIC);
+
+        let bad: Settings = serde_json::from_str(r#"{"header_mode":"<script>"}"#).unwrap();
+        assert_eq!(bad.sanitized().header_mode, HEADER_DEFAULT);
     }
 
     #[test]

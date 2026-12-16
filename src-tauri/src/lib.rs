@@ -254,6 +254,8 @@ pub fn run() {
             commands::remove_account,
             commands::rename_account,
             commands::set_account_notifications,
+            commands::set_account_color,
+            commands::set_account_theme,
             commands::open_account,
             commands::set_default_account,
             commands::get_lock_status,
