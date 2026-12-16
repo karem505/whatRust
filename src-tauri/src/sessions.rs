@@ -51,7 +51,15 @@ pub fn enabled() -> bool {
 /// mode (macOS) wins over single-window; macOS older than 14 cannot isolate
 /// accounts, so it keeps the one-account-per-window path.
 pub fn init_mode(s: &crate::settings::Settings) {
-    NO_OVERLAYS.store(!s.page_overlays, Ordering::Relaxed);
+    let header_mode = crate::settings::resolve_header_mode(
+        &s.header_mode,
+        s.page_overlays,
+        &s.account_switch,
+    );
+    NO_OVERLAYS.store(
+        header_mode == crate::settings::HEADER_TOPBAR,
+        Ordering::Relaxed,
+    );
     if cfg!(windows) {
         return;
     }

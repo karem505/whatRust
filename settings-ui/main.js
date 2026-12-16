@@ -1,6 +1,7 @@
 const invoke = window.__TAURI__.core.invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "show_unread_counts", "show_profile_picker"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "show_unread_counts", "show_profile_picker"];
+const HEADER_MODES = ["default", "topbar", "tabs"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
@@ -165,7 +166,10 @@ async function load() {
   setMacRows(s.platform === "macos");
   // Title bar (Linux): auto hides it on tiling window managers like Hyprland.
   document.getElementById("theme").value = ["light", "dark"].includes(s.theme) ? s.theme : "system";
-  document.getElementById("account_switch").value = s.account_switch === "tabs" ? "tabs" : "classic";
+  const headerMode = HEADER_MODES.includes(s.header_mode)
+    ? s.header_mode
+    : (!s.page_overlays ? "topbar" : s.account_switch === "tabs" ? "tabs" : "default");
+  document.getElementById("header_mode").value = headerMode;
   document.getElementById("title_bar_row").hidden = s.platform !== "linux";
   document.getElementById("title_bar").value = ["show", "hide"].includes(s.title_bar) ? s.title_bar : "auto";
   document.getElementById("title_bar_subtitle").textContent = s.tiling_wm
@@ -281,7 +285,12 @@ async function save() {
   s.blur_hotkey = window.HotkeyFmt.fromDisplay(document.getElementById("blur_hotkey").value.trim()) || "CmdOrCtrl+Shift+B";
   s.zoom = parseFloat(document.getElementById("zoom").value) || ZOOM_DEFAULT;
   s.theme = document.getElementById("theme").value || "system";
-  s.account_switch = document.getElementById("account_switch").value === "tabs" ? "tabs" : "classic";
+  const headerMode = HEADER_MODES.includes(document.getElementById("header_mode").value)
+    ? document.getElementById("header_mode").value
+    : "default";
+  s.header_mode = headerMode;
+  s.page_overlays = headerMode !== "topbar";
+  s.account_switch = headerMode === "tabs" ? "tabs" : "classic";
   s.title_bar = document.getElementById("title_bar").value || "auto";
   s.rendering = document.getElementById("rendering").value || "auto";
   s.language = document.getElementById("language").value;
@@ -531,7 +540,7 @@ window.addEventListener("DOMContentLoaded", () => {
   // effect of is guesswork, and the webview applies it immediately.
   document.getElementById("zoom").addEventListener("change", save);
   document.getElementById("theme").addEventListener("change", save);
-  document.getElementById("account_switch").addEventListener("change", save);
+  document.getElementById("header_mode").addEventListener("change", save);
   document.getElementById("title_bar").addEventListener("change", save);
   document.getElementById("rendering").addEventListener("change", save);
   document.getElementById("quiet_hours").addEventListener("change", syncQuietRow);

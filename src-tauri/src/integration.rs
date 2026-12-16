@@ -102,14 +102,18 @@ pub struct BridgeState {
     pub notification_epoch: u64,
     pub notifications_locked: bool,
     pub windows: bool,
-    /// `tabs` shows the account tab bar; `classic` keeps the button/menu.
+    /// Single 3-way appearance mode (issue #219): `default`, `topbar` or `tabs`.
+    pub header_mode: String,
+    /// Compatibility view of `header_mode`: `tabs` shows the account tab bar;
+    /// `classic` keeps the button/menu.
     pub switch_style: String,
 }
 fn bridge_state(app: &AppHandle, label: &str) -> BridgeState {
+    let settings = crate::settings::load(app);
+    let header_mode = settings.header_mode.clone();
     BridgeState {
-        switch_style: crate::settings::sanitize_account_switch(
-            &crate::settings::load(app).account_switch,
-        ),
+        switch_style: crate::settings::sanitize_account_switch(&settings.account_switch),
+        header_mode,
         accounts: if crate::lock::is_unlocked(app) {
             display_accounts(app)
         } else {

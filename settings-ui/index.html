@@ -102,14 +102,6 @@
             </select>
           </label>
           <label class="row">
-            <span class="row-text"><span class="row-title">Acesso às contas</span>
-              <span class="row-subtitle">Escolha entre abas coloridas no topo ou o botão de contas tradicional.</span></span>
-            <select id="account_switch">
-              <option value="classic">Botão de contas</option>
-              <option value="tabs">Abas de contas</option>
-            </select>
-          </label>
-          <label class="row">
             <span class="row-text"><span class="row-title">Tamanho da interface</span>
               <span class="row-subtitle">Ajusta o tamanho do WhatsApp sem alterar as outras contas.</span></span>
             <select id="zoom">
@@ -125,9 +117,13 @@
             <input type="checkbox" class="switch" id="hide_app_banner" />
           </label>
           <label class="row">
-            <span class="row-text"><span class="row-title">Controles do whatRust no cabeçalho do WhatsApp</span>
-              <span class="row-subtitle">Mostra o seletor de contas e a engrenagem dentro do cabeçalho do WhatsApp (Windows e janela única). Desative para não alterar a página. Vale ao reiniciar o whatRust.</span></span>
-            <input type="checkbox" class="switch" id="page_overlays" />
+            <span class="row-text"><span class="row-title">Cabeçalho do WhatsApp</span>
+              <span class="row-subtitle">Escolha onde ficam os controles do whatRust: no cabeçalho do WhatsApp, na barra superior nativa ou em abas coloridas por conta. Vale ao reiniciar o whatRust.</span></span>
+            <select id="header_mode">
+              <option value="default">Padrão</option>
+              <option value="topbar">Barra superior</option>
+              <option value="tabs">Abas de contas</option>
+            </select>
           </label>
           <label class="row">
             <span class="row-text"><span class="row-title">Mostrar contagem de não lidas</span>

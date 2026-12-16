@@ -2,7 +2,7 @@
   "use strict";
   function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
   if (!(window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) || location.origin !== "https://web.whatsapp.com") return;
-  var state = { accounts: [], current_id: "", native_notifications: false };
+  var state = { accounts: [], current_id: "", native_notifications: false, header_mode: "default", switch_style: "classic" };
   var misses = 0, host, root, menu, gear, accountButton, accountName, accountBadge, status, lastReport = "", observer, scheduled, resizeObserver, resizeTarget, themeObserver, tabs, appliedAccountTheme = "", tintStyle, tintApplied = "";
   function call(cmd, args) { var t=window.__TAURI__;if(!t||!t.core)return Promise.resolve(null);return t.core.invoke(cmd, args).catch(function () { return null; }); }
   function button(text, fn) { var b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",function(e){e.stopPropagation();fn();});return b; }
@@ -51,9 +51,9 @@
     if(!accountButton)return;
     applyAccountTheme();
     applyAccountTint();
-    // An explicit "tabs" choice is exclusive, even with a single account:
-    // falling back to the dropdown button would ignore what the user chose.
-    var tabsOn=state.switch_style==="tabs";
+    // Issue #219: the single header mode drives the tab strip; switch_style
+    // stays as a compatibility fallback for an older bridge state payload.
+    var tabsOn=state.header_mode==="tabs" || (!state.header_mode && state.switch_style==="tabs");
     if(tabs){
       tabs.hidden=!tabsOn;
       if(tabsOn){
