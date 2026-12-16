@@ -137,8 +137,49 @@ async function resetIcon() {
   } catch (e) { flash(String(e), 6000); }
 }
 
+const NOTIFICATION_MODES = ["all", "silent", "off"];
+const WINDOW_MODES = ["normal", "tray", "minimized"];
+let soundFileSupported = false;
+
+// An older settings.json has no unified modes. Derive them from the switches it
+// does have, mirroring settings.rs::migrate_modes so the dropdown never resets
+// a saved choice.
+function deriveNotificationMode(s) {
+  if (s.notifications === false) return "off";
+  if (s.notification_sound === false) return "silent";
+  return "all";
+}
+
+function deriveWindowMode(s) {
+  if (s.start_minimized) return "minimized";
+  if (s.close_to_tray) return "tray";
+  return "normal";
+}
+
+function syncNotificationDisclosure() {
+  const mode = document.getElementById("notification_mode").value;
+  document.getElementById("notification_sound_file_row").hidden =
+    !soundFileSupported || mode !== "all";
+  syncQuietRow();
+}
+
+// The dropdown is the single control; the legacy switches stay in the DOM only
+// so saved settings and existing automations keep working.
+function applyModeSwitches() {
+  const n = document.getElementById("notification_mode").value;
+  const w = document.getElementById("window_mode").value;
+  document.getElementById("notifications").checked = n !== "off";
+  document.getElementById("notification_sound").checked = n === "all";
+  document.getElementById("close_to_tray").checked = w !== "normal";
+  document.getElementById("start_minimized").checked = w === "minimized";
+  syncNotificationDisclosure();
+}
+
 function syncQuietRow() {
-  document.getElementById("quiet_times_row").hidden = !document.getElementById("quiet_hours").checked;
+  const mode = document.getElementById("notification_mode");
+  const off = mode && mode.value === "off";
+  document.getElementById("quiet_times_row").hidden =
+    !document.getElementById("quiet_hours").checked || !!off;
 }
 
 async function exportBackup() {
@@ -186,6 +227,13 @@ async function load() {
     const el = document.getElementById(f);
     if (el) el.checked = !!s[f];
   }
+  const notificationMode = document.getElementById("notification_mode");
+  notificationMode.value = NOTIFICATION_MODES.includes(s.notification_mode)
+    ? s.notification_mode
+    : deriveNotificationMode(s);
+  const windowMode = document.getElementById("window_mode");
+  windowMode.value = WINDOW_MODES.includes(s.window_mode) ? s.window_mode : deriveWindowMode(s);
+  applyModeSwitches();
   const sleep = document.getElementById("sleep_idle_hours");
   sleep.value = String(s.sleep_idle_hours || 0);
   if (sleep.value === "") sleep.value = "0";
@@ -222,7 +270,8 @@ async function load() {
   syncMenuBarIconRow();
   downloadDir = s.download_dir || null;
   showDownloadDir();
-  document.getElementById("notification_sound_file_row").hidden = s.platform !== "windows";
+  soundFileSupported = s.platform === "windows";
+  syncNotificationDisclosure();
   notificationSoundFile = s.notification_sound_file || null;
   showNotificationSound();
   showIcon(!!s.custom_icon);
@@ -275,6 +324,12 @@ async function save() {
     const el = document.getElementById(f);
     if (el) s[f] = el.checked;
   }
+  applyModeSwitches();
+  const nMode = document.getElementById("notification_mode").value;
+  const wMode = document.getElementById("window_mode").value;
+  s.notification_mode = NOTIFICATION_MODES.includes(nMode) ? nMode : deriveNotificationMode(s);
+  s.window_mode = WINDOW_MODES.includes(wMode) ? wMode : deriveWindowMode(s);
+  s.modes_migrated = true;
   const hk = window.HotkeyFmt.fromDisplay(document.getElementById("hotkey").value.trim());
   s.hotkey = hk || "CmdOrCtrl+Shift+W";
   s.blur_hotkey = window.HotkeyFmt.fromDisplay(document.getElementById("blur_hotkey").value.trim()) || "CmdOrCtrl+Shift+B";
@@ -529,6 +584,8 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("title_bar").addEventListener("change", save);
   document.getElementById("rendering").addEventListener("change", save);
   document.getElementById("quiet_hours").addEventListener("change", syncQuietRow);
+  document.getElementById("notification_mode").addEventListener("change", applyModeSwitches);
+  document.getElementById("window_mode").addEventListener("change", applyModeSwitches);
   document.getElementById("export_backup").addEventListener("click", exportBackup);
   document.getElementById("import_backup").addEventListener("click", importBackup);
   // The zoom shortcuts change it from the WhatsApp window; catch up on return.

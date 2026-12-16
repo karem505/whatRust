@@ -106,6 +106,18 @@ pub struct Settings {
     pub quiet_hours: bool,
     pub quiet_start: String,
     pub quiet_end: String,
+    /// Unified notification delivery mode (issue #220): `all`, `silent` or
+    /// `off`. The legacy `notifications` / `notification_sound` switches below
+    /// remain the compatibility representation; this is the single control the
+    /// Settings UI offers and it is migrated from those switches on first load.
+    pub notification_mode: String,
+    /// Unified window/tray startup mode (issue #220): `normal`, `tray` or
+    /// `minimized`. Migrated from the legacy `close_to_tray` /
+    /// `start_minimized` switches.
+    pub window_mode: String,
+    /// False in a settings.json written before the unified modes existed.
+    /// `sanitized()` uses it to migrate once, without discarding saved choices.
+    pub modes_migrated: bool,
 }
 
 impl Default for Settings {
@@ -149,7 +161,77 @@ impl Default for Settings {
             quiet_hours: false,
             quiet_start: "22:00".to_string(),
             quiet_end: "08:00".to_string(),
+            notification_mode: NOTIFICATION_ALL.to_string(),
+            window_mode: WINDOW_TRAY.to_string(),
+            modes_migrated: false,
         }
+    }
+}
+
+/// Values of the unified notification dropdown (issue #220).
+pub const NOTIFICATION_ALL: &str = "all";
+pub const NOTIFICATION_SILENT: &str = "silent";
+pub const NOTIFICATION_OFF: &str = "off";
+
+/// Values of the unified window/tray dropdown (issue #220).
+pub const WINDOW_NORMAL: &str = "normal";
+pub const WINDOW_TRAY: &str = "tray";
+pub const WINDOW_MINIMIZED: &str = "minimized";
+
+/// Fold the two legacy notification switches into one mode. Kept as pure
+/// functions so the migration is testable without an AppHandle or a file.
+pub fn notification_mode_for(notifications: bool, sound: bool) -> &'static str {
+    if !notifications {
+        NOTIFICATION_OFF
+    } else if !sound {
+        NOTIFICATION_SILENT
+    } else {
+        NOTIFICATION_ALL
+    }
+}
+
+/// The legacy switch pair a notification mode stands for.
+pub fn notification_switches(mode: &str) -> (bool, bool) {
+    match mode {
+        NOTIFICATION_OFF => (false, false),
+        NOTIFICATION_SILENT => (true, false),
+        _ => (true, true),
+    }
+}
+
+/// Fold the two legacy window switches into one mode.
+pub fn window_mode_for(close_to_tray: bool, start_minimized: bool) -> &'static str {
+    if start_minimized {
+        WINDOW_MINIMIZED
+    } else if close_to_tray {
+        WINDOW_TRAY
+    } else {
+        WINDOW_NORMAL
+    }
+}
+
+/// The legacy switch pair a window mode stands for.
+pub fn window_switches(mode: &str) -> (bool, bool) {
+    match mode {
+        WINDOW_MINIMIZED => (true, true),
+        WINDOW_TRAY => (true, false),
+        _ => (false, false),
+    }
+}
+
+/// Unknown values in a hand-edited settings.json fall back to the two values
+/// that keep the rest of the app closest to what the file asked for.
+pub fn sanitize_notification_mode(value: &str) -> String {
+    match value {
+        NOTIFICATION_ALL | NOTIFICATION_SILENT | NOTIFICATION_OFF => value.to_string(),
+        _ => NOTIFICATION_ALL.to_string(),
+    }
+}
+
+pub fn sanitize_window_mode(value: &str) -> String {
+    match value {
+        WINDOW_NORMAL | WINDOW_TRAY | WINDOW_MINIMIZED => value.to_string(),
+        _ => WINDOW_TRAY.to_string(),
     }
 }
 
@@ -298,8 +380,33 @@ pub fn sanitize_zoom(zoom: f64) -> f64 {
 }
 
 impl Settings {
+    /// One-time, lossless migration of the pre-#220 switches into the unified
+    /// dropdown modes. A file written by the new UI (`modes_migrated = true`)
+    /// keeps its modes authoritative and just re-derives the switches every
+    /// other module still reads; an older file keeps its switches authoritative
+    /// and gains matching modes. No saved preference is reset either way.
+    fn migrate_modes(&mut self) {
+        if self.modes_migrated {
+            self.notification_mode = sanitize_notification_mode(&self.notification_mode);
+            self.window_mode = sanitize_window_mode(&self.window_mode);
+            let (notifications, sound) = notification_switches(&self.notification_mode);
+            self.notifications = notifications;
+            self.notification_sound = sound;
+            let (close_to_tray, start_minimized) = window_switches(&self.window_mode);
+            self.close_to_tray = close_to_tray;
+            self.start_minimized = start_minimized;
+        } else {
+            self.notification_mode =
+                notification_mode_for(self.notifications, self.notification_sound).to_string();
+            self.window_mode =
+                window_mode_for(self.close_to_tray, self.start_minimized).to_string();
+            self.modes_migrated = true;
+        }
+    }
+
     /// Repair values an older or hand-edited settings.json can carry.
     pub fn sanitized(mut self) -> Self {
+        self.migrate_modes();
         self.zoom = sanitize_zoom(self.zoom);
         self.language = crate::i18n::sanitize_code(&self.language);
         self.download_dir = self.download_dir.filter(|d| !d.trim().is_empty());
@@ -571,7 +678,12 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_zoom, step_zoom, Settings, ZoomAction, ZOOM_MAX, ZOOM_MIN, ZOOM_STEPS};
+    use super::{
+        notification_mode_for, notification_switches, sanitize_notification_mode,
+        sanitize_window_mode, sanitize_zoom, step_zoom, window_mode_for, window_switches, Settings,
+        ZoomAction, NOTIFICATION_ALL, NOTIFICATION_OFF, NOTIFICATION_SILENT, WINDOW_MINIMIZED,
+        WINDOW_NORMAL, WINDOW_TRAY, ZOOM_MAX, ZOOM_MIN, ZOOM_STEPS,
+    };
 
     #[cfg(target_os = "linux")]
     use super::{flatpak_autostart_entry, is_valid_flatpak_id};
@@ -746,6 +858,98 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(s, back);
+    }
+
+    #[test]
+    fn legacy_notification_switches_become_one_mode_without_losing_preferences() {
+        let cases = [
+            (r#"{"notifications":false}"#, NOTIFICATION_OFF, false, true),
+            (
+                r#"{"notifications":true,"notification_sound":false}"#,
+                NOTIFICATION_SILENT,
+                true,
+                false,
+            ),
+            ("{}", NOTIFICATION_ALL, true, true),
+        ];
+        for (json, mode, notifications, sound) in cases {
+            let s: Settings = serde_json::from_str::<Settings>(json).unwrap().sanitized();
+            assert_eq!(s.notification_mode, mode);
+            assert_eq!((s.notifications, s.notification_sound), (notifications, sound));
+            assert!(s.modes_migrated);
+        }
+    }
+
+    #[test]
+    fn legacy_window_switches_become_one_mode_without_losing_preferences() {
+        let cases = [
+            (r#"{"close_to_tray":false}"#, WINDOW_NORMAL, false, false),
+            ("{}", WINDOW_TRAY, true, false),
+            (
+                r#"{"start_minimized":true}"#,
+                WINDOW_MINIMIZED,
+                true,
+                true,
+            ),
+        ];
+        for (json, mode, close_to_tray, start_minimized) in cases {
+            let s: Settings = serde_json::from_str::<Settings>(json).unwrap().sanitized();
+            assert_eq!(s.window_mode, mode);
+            assert_eq!(
+                (s.close_to_tray, s.start_minimized),
+                (close_to_tray, start_minimized)
+            );
+        }
+    }
+
+    #[test]
+    fn unified_modes_drive_the_legacy_switches_on_later_loads() {
+        let s: Settings = serde_json::from_str::<Settings>(
+            r#"{"notification_mode":"silent","window_mode":"normal","modes_migrated":true}"#,
+        )
+        .unwrap()
+        .sanitized();
+        assert!(!s.notification_sound && s.notifications);
+        assert!(!s.close_to_tray && !s.start_minimized);
+    }
+
+    #[test]
+    fn saved_modes_survive_a_json_round_trip() {
+        let s: Settings = serde_json::from_str::<Settings>(r#"{"notifications":false}"#)
+            .unwrap()
+            .sanitized();
+        let back: Settings = serde_json::from_str::<Settings>(
+            &serde_json::to_string(&s).unwrap(),
+        )
+        .unwrap()
+        .sanitized();
+        assert_eq!(back.notification_mode, NOTIFICATION_OFF);
+        assert!(!back.notifications);
+    }
+
+    #[test]
+    fn mode_helpers_are_symmetric_where_they_can_be() {
+        for (n, sound) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mode = notification_mode_for(n, sound);
+            assert_eq!(notification_switches(mode), (n, n && sound));
+        }
+        assert_eq!(notification_switches(NOTIFICATION_OFF), (false, false));
+        assert_eq!(notification_switches(NOTIFICATION_SILENT), (true, false));
+        assert_eq!(notification_switches(NOTIFICATION_ALL), (true, true));
+        assert_eq!(window_mode_for(true, false), WINDOW_TRAY);
+        assert_eq!(window_mode_for(true, true), WINDOW_MINIMIZED);
+        assert_eq!(window_mode_for(false, false), WINDOW_NORMAL);
+        assert_eq!(window_switches(WINDOW_TRAY), (true, false));
+        assert_eq!(window_switches(WINDOW_MINIMIZED), (true, true));
+        assert_eq!(window_switches(WINDOW_NORMAL), (false, false));
+    }
+
+    #[test]
+    fn unknown_modes_fall_back_to_their_defaults() {
+        assert_eq!(sanitize_notification_mode("bogus"), NOTIFICATION_ALL);
+        assert_eq!(sanitize_window_mode("bogus"), WINDOW_TRAY);
+        assert_eq!(sanitize_notification_mode(NOTIFICATION_OFF), NOTIFICATION_OFF);
+        assert_eq!(sanitize_window_mode(WINDOW_NORMAL), WINDOW_NORMAL);
     }
     #[test]
     fn explicit_foreground_launch_overrides_background_preference() {
