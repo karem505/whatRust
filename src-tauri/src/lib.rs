@@ -16,6 +16,7 @@ mod downloads;
 mod gpu;
 mod i18n;
 mod integration;
+mod issues;
 mod jsonfile;
 #[cfg(target_os = "macos")]
 mod keys;
@@ -271,6 +272,12 @@ pub fn run() {
             commands::install_update,
             commands::restart_to_update,
             commands::open_release_page,
+            commands::get_issues,
+            commands::get_issue_details,
+            commands::open_issue,
+            commands::open_issues_page,
+            commands::open_new_issue,
+            commands::create_issue,
             commands::unlock_password,
             commands::unlock_biometric,
             commands::reset_app_lock,

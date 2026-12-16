@@ -166,3 +166,50 @@ select option { background: var(--bg); color: var(--fg); }
 .notes code, .notes pre { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--hover); border-radius: 4px; }
 .notes code { padding: 1px 4px; }
 .notes pre { padding: 8px 10px; overflow-x: auto; white-space: pre-wrap; }
+
+/* Settings -> Problems (GitHub issues) */
+.issues-head { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+.issues-head .group-title { margin: 0; }
+.issues-head #issues_refresh { flex: none; }
+.issues-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.issues-tabs button { background: transparent; color: var(--green); }
+.issues-tabs button[aria-selected="true"] { background: var(--green); color: var(--on-green); }
+.issues-tabs #issues_new { margin-inline-start: auto; }
+#issues_filter { width: 100%; margin-bottom: 8px; }
+.issues-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.issue { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.issue > a { color: inherit; text-decoration: none; font-weight: 600; overflow-wrap: anywhere; }
+.issue > a:hover { text-decoration: underline; }
+.issue-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--dim); }
+.issue-labels { display: flex; flex-wrap: wrap; gap: 6px; }
+.issue-label { border: 1px solid var(--border); border-radius: 10px; padding: 2px 8px; font-size: 12px; }
+.issues-form { margin-top: 20px; padding: 16px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.issue-field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.issue-field textarea { width: 100%; resize: vertical; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: transparent; color: inherit; font: inherit; }
+.issue-detail { border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; }
+.issue-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.issue-detail-title { margin: 0 0 8px; overflow-wrap: anywhere; }
+.issue-detail .issue-meta { align-items: center; margin-bottom: 8px; }
+.issue-state { border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; font-weight: 600; }
+.issue-state-open { border-color: var(--green); color: var(--green); }
+.issue-state-closed { color: var(--dim); }
+.issue-detail .issue-labels { margin-bottom: 12px; }
+.issue-markdown { overflow-wrap: anywhere; }
+.issue-markdown > :first-child { margin-top: 0; }
+.issue-markdown p { margin: 8px 0; }
+.issue-markdown h3, .issue-markdown h4, .issue-markdown h5, .issue-markdown h6 { margin: 16px 0 8px; }
+.issue-markdown ul, .issue-markdown ol { margin: 8px 0; padding-inline-start: 22px; }
+.issue-markdown blockquote { margin: 8px 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--border); color: var(--dim); }
+.issue-markdown code { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--hover); border-radius: 4px; padding: 1px 4px; }
+.issue-markdown pre { background: var(--hover); border-radius: 8px; padding: 8px 12px; overflow-x: auto; white-space: pre-wrap; }
+.issue-markdown pre code { padding: 0; background: transparent; }
+.issue-link { color: var(--dim); overflow-wrap: anywhere; }
+.issue-comments-title { margin: 20px 0 8px; }
+.issue-comments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.issue-comment { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.issue-comment-head { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+.issue-comment-date { color: var(--dim); }
+.issue-comment-body { overflow-wrap: anywhere; }
+.issue-comment-body > :first-child { margin-top: 0; }
+.issue-comment-body > :last-child { margin-bottom: 0; }
+.issue-comment-empty { color: var(--dim); border-style: dashed; }

@@ -1,7 +1,9 @@
 name: check
 on:
   push:
-    branches-ignore: []
+    branches-ignore:
+      # Generated data branch updated by sync-issues.yml; not source code.
+      - issues-data
   pull_request:
   workflow_dispatch:
 

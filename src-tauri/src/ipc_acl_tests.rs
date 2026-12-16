@@ -62,6 +62,12 @@ const SETTINGS_COMMANDS: &[&str] = &[
     "install_update",
     "restart_to_update",
     "open_release_page",
+    "get_issues",
+    "get_issue_details",
+    "open_issue",
+    "open_issues_page",
+    "open_new_issue",
+    "create_issue",
     "set_activity_recording",
     "clear_activity_log",
 ];

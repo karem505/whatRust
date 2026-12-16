@@ -481,6 +481,485 @@ async function addAccount() {
   });
 }
 
+// --- Problems (GitHub issues) ---
+// Never fetched on startup: the first request happens when #sec-problemas is
+// shown (nav click or a direct #sec-problemas hash). Switching tabs reuses the
+// short in-memory cache, so only an explicit Refresh contacts GitHub again.
+
+const ISSUE_CACHE_MS = 120000;
+const RATE_LIMIT_PREFIX = "rate-limit:";
+const issueCache = { open: null, closed: null };
+const issueCacheAt = { open: 0, closed: 0 };
+const issueSyncAt = { open: "", closed: "" };
+const issueDetailCache = new Map();
+// Issues created from this window, with their local creation time. They stay
+// visible even if a refresh fetches a CDN snapshot published before the
+// workflow caught up with the new issue.
+const optimisticIssues = new Map();
+let currentIssueState = "open";
+let currentIssueNumber = null;
+let issueRequest = 0;
+let issueDetailRequest = 0;
+let issuesLoaded = false;
+
+function cachedIssueList(state) {
+  if (!issueCache[state]) return null;
+  if (Date.now() - (issueCacheAt[state] || 0) > ISSUE_CACHE_MS) return null;
+  return issueCache[state];
+}
+
+function mergeOptimisticIssues(items, state, syncedAt) {
+  if (state !== "open") return items;
+  const snapshotMs = syncedAt ? Date.parse(syncedAt) : NaN;
+  let merged = items.slice();
+  for (const [number, entry] of Array.from(optimisticIssues.entries())) {
+    if (merged.some((i) => i.number === number)) {
+      optimisticIssues.delete(number);
+      continue;
+    }
+    if (Number.isFinite(snapshotMs) && snapshotMs >= entry.at) {
+      optimisticIssues.delete(number);
+      continue;
+    }
+    merged = [entry.issue, ...merged];
+  }
+  return merged;
+}
+
+function resetIssueCache() {
+  issueCache.open = null;
+  issueCache.closed = null;
+  issueCacheAt.open = 0;
+  issueCacheAt.closed = 0;
+  issueSyncAt.open = "";
+  issueSyncAt.closed = "";
+}
+
+// The workflow's snapshot timestamp is shown under the tabs when the CDN copy
+// was used; the direct GitHub fallback has no snapshot time to show.
+function renderIssueSync() {
+  const el = document.getElementById("issues_sync");
+  if (!el) return;
+  const when = issueDate(issueSyncAt[currentIssueState]);
+  el.textContent = when ? t("Sincronizado em {0}", [when]) : "";
+}
+
+function ensureIssuesLoaded() {
+  if (issuesLoaded) return;
+  issuesLoaded = true;
+  loadIssues(false);
+}
+
+function issueDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat(I18n.locale(), { dateStyle: "medium" }).format(d);
+  } catch (e) {
+    return d.toLocaleDateString();
+  }
+}
+
+function issueMatches(issue, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const labels = (issue.labels || []).map((l) => l.name);
+  return [`#${issue.number}`, issue.title, issue.author, ...labels]
+    .some((v) => String(v || "").toLowerCase().includes(q));
+}
+
+function issueStateLabel(state) {
+  return state === "closed" ? t("Fechada") : t("Aberta");
+}
+
+// The Rust side reports an exhausted GitHub quota as "rate-limit:<reset>".
+// Show a localized countdown and a way to keep reading issues on github.com.
+function rateLimitReset(error) {
+  const raw = String(error);
+  if (!raw.startsWith(RATE_LIMIT_PREFIX)) return null;
+  const reset = Number(raw.slice(RATE_LIMIT_PREFIX.length));
+  return Number.isFinite(reset) && reset > 0 ? reset : 0;
+}
+
+function renderRateLimit(note, reset) {
+  note.replaceChildren();
+  const minutes = reset ? Math.max(1, Math.ceil((reset - Date.now() / 1000) / 60)) : 0;
+  const text = minutes
+    ? t("Limite de requisições do GitHub atingido. Tente novamente em {0} minutos ou abra as issues diretamente no GitHub.", [minutes])
+    : t("Limite de requisições do GitHub atingido. Tente novamente mais tarde ou abra as issues diretamente no GitHub.");
+  note.appendChild(document.createTextNode(text + " "));
+  const link = document.createElement("a");
+  link.href = "https://github.com/karem505/whatRust/issues";
+  link.textContent = t("Ver issues no GitHub");
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    invoke("open_issues_page").catch((err) => flash(String(err)));
+  });
+  note.appendChild(link);
+}
+
+function renderIssueError(note, error, label) {
+  const reset = rateLimitReset(error);
+  if (reset !== null) {
+    renderRateLimit(note, reset);
+  } else {
+    note.textContent = t(label, [String(error)]);
+  }
+}
+
+// GitHub bodies are untrusted Markdown. Build real DOM nodes (never innerHTML)
+// so a `<script>` or an `onerror=` in a report is shown as text, and only
+// http(s) links are turned into text; nothing can run from the page.
+const inlineMarkdown = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+
+function appendInline(parent, text) {
+  const source = String(text || "");
+  let last = 0;
+  for (const match of source.matchAll(inlineMarkdown)) {
+    if (match.index > last) {
+      parent.appendChild(document.createTextNode(source.slice(last, match.index)));
+    }
+    if (match[1] !== undefined) {
+      const code = document.createElement("code");
+      code.textContent = match[1];
+      parent.appendChild(code);
+    } else if (match[2] !== undefined) {
+      const strong = document.createElement("strong");
+      strong.textContent = match[2];
+      parent.appendChild(strong);
+    } else {
+      const link = document.createElement("span");
+      link.className = "issue-link";
+      link.textContent = `${match[3]} (${match[4]})`;
+      parent.appendChild(link);
+    }
+    last = match.index + match[0].length;
+  }
+  if (last < source.length) {
+    parent.appendChild(document.createTextNode(source.slice(last)));
+  }
+}
+
+function markdownBlockStart(line) {
+  return /^\s*```/.test(line) || /^\s*(#{1,6})\s+/.test(line)
+    || /^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)
+    || /^\s*>\s?/.test(line);
+}
+
+function renderMarkdown(container, source) {
+  container.replaceChildren();
+  const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    if (/^\s*```/.test(line)) {
+      i++;
+      const code = [];
+      while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      const block = document.createElement("code");
+      block.textContent = code.join("\n");
+      pre.appendChild(block);
+      container.appendChild(pre);
+      continue;
+    }
+    const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
+    if (heading) {
+      const level = Math.min(6, heading[1].length + 1);
+      const title = document.createElement(`h${level}`);
+      title.className = "issue-heading";
+      appendInline(title, heading[2]);
+      container.appendChild(title);
+      i++;
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const quote = document.createElement("blockquote");
+      const paragraph = document.createElement("p");
+      const quoted = [];
+      while (i < lines.length) {
+        const match = lines[i].match(/^\s*>\s?(.*)$/);
+        if (!match) break;
+        quoted.push(match[1]);
+        i++;
+      }
+      appendInline(paragraph, quoted.join("\n"));
+      quote.appendChild(paragraph);
+      container.appendChild(quote);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const list = document.createElement("ul");
+      while (i < lines.length) {
+        const match = lines[i].match(/^\s*[-*+]\s+(.*)$/);
+        if (!match) break;
+        const item = document.createElement("li");
+        appendInline(item, match[1]);
+        list.appendChild(item);
+        i++;
+      }
+      container.appendChild(list);
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const list = document.createElement("ol");
+      while (i < lines.length) {
+        const match = lines[i].match(/^\s*\d+[.)]\s+(.*)$/);
+        if (!match) break;
+        const item = document.createElement("li");
+        appendInline(item, match[1]);
+        list.appendChild(item);
+        i++;
+      }
+      container.appendChild(list);
+      continue;
+    }
+    const paragraph = [];
+    while (i < lines.length && lines[i].trim() && !markdownBlockStart(lines[i])) {
+      paragraph.push(lines[i++]);
+    }
+    const text = document.createElement("p");
+    appendInline(text, paragraph.join("\n"));
+    container.appendChild(text);
+    if (!paragraph.length) i++;
+  }
+}
+
+function issueLabels(container, items) {
+  container.replaceChildren();
+  container.hidden = !items || !items.length;
+  for (const item of items || []) {
+    const tag = document.createElement("span");
+    tag.className = "issue-label";
+    tag.textContent = item.name;
+    if (/^[0-9a-f]{6}$/i.test(item.color || "")) {
+      tag.style.borderColor = `#${item.color}`;
+      tag.style.backgroundColor = `#${item.color}22`;
+    }
+    container.appendChild(tag);
+  }
+}
+
+function renderIssues(error) {
+  const list = document.getElementById("issues_list");
+  const note = document.getElementById("issues_note");
+  if (!list || !note) return;
+  list.replaceChildren();
+  if (error) {
+    renderIssueError(note, error, "Não foi possível carregar as issues: {0}");
+    return;
+  }
+  const items = issueCache[currentIssueState];
+  if (items === null) {
+    note.textContent = t("Carregando issues…");
+    return;
+  }
+  const shown = items.filter((issue) =>
+    issueMatches(issue, document.getElementById("issues_filter").value));
+  note.textContent = shown.length ? "" : t("Nenhuma issue encontrada.");
+  for (const issue of shown) {
+    const li = document.createElement("li");
+    li.className = "issue";
+    const link = document.createElement("a");
+    link.href = issue.url || `https://github.com/karem505/whatRust/issues/${issue.number}`;
+    link.textContent = `#${issue.number} ${issue.title}`;
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      openIssueDetail(issue.number);
+    });
+    li.appendChild(link);
+
+    const meta = document.createElement("span");
+    meta.className = "issue-meta";
+    const parts = [];
+    if (issue.author) parts.push(t("por {0}", [issue.author]));
+    const when = issueDate(issue.created_at);
+    if (when) parts.push(when);
+    parts.push(t("{0} comentários", [issue.comments]));
+    meta.textContent = parts.join(" · ");
+    li.appendChild(meta);
+
+    if (issue.labels && issue.labels.length) {
+      const labels = document.createElement("span");
+      labels.className = "issue-labels";
+      issueLabels(labels, issue.labels);
+      li.appendChild(labels);
+    }
+    list.appendChild(li);
+  }
+}
+
+function showIssueList() {
+  currentIssueNumber = null;
+  issueDetailRequest++;
+  document.getElementById("issue_detail").hidden = true;
+  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_sync", "issues_list"]) {
+    document.getElementById(id).hidden = false;
+  }
+}
+
+function showIssueDetail() {
+  document.getElementById("issue_detail").hidden = false;
+  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_sync", "issues_list", "issues_form"]) {
+    document.getElementById(id).hidden = true;
+  }
+}
+
+function renderIssueDetail(detail) {
+  document.getElementById("issue_detail_title").textContent =
+    `#${detail.number} ${detail.title}`;
+
+  const meta = document.getElementById("issue_detail_meta");
+  meta.replaceChildren();
+  const state = document.createElement("span");
+  state.className = `issue-state issue-state-${detail.state === "closed" ? "closed" : "open"}`;
+  state.textContent = issueStateLabel(detail.state);
+  meta.appendChild(state);
+  const parts = [];
+  if (detail.author) parts.push(t("por {0}", [detail.author]));
+  const when = issueDate(detail.created_at);
+  if (when) parts.push(when);
+  const count = Array.isArray(detail.comments) ? detail.comments.length : 0;
+  parts.push(t("{0} comentários", [count]));
+  if (parts.length) meta.appendChild(document.createTextNode(parts.join(" · ")));
+
+  issueLabels(document.getElementById("issue_detail_labels"), detail.labels || []);
+
+  const body = document.getElementById("issue_detail_body");
+  if (detail.body && detail.body.trim()) {
+    renderMarkdown(body, detail.body);
+  } else {
+    body.replaceChildren();
+    const empty = document.createElement("p");
+    empty.className = "group-note";
+    empty.textContent = t("Nenhuma descrição fornecida.");
+    body.appendChild(empty);
+  }
+
+  const title = document.getElementById("issue_detail_comments_title");
+  title.hidden = false;
+  const list = document.getElementById("issue_detail_comments");
+  list.replaceChildren();
+  const comments = Array.isArray(detail.comments) ? detail.comments : [];
+  if (!comments.length) {
+    const empty = document.createElement("li");
+    empty.className = "issue-comment issue-comment-empty";
+    empty.textContent = t("Nenhum comentário ainda.");
+    list.appendChild(empty);
+    return;
+  }
+  for (const comment of comments) {
+    const item = document.createElement("li");
+    item.className = "issue-comment";
+    const head = document.createElement("div");
+    head.className = "issue-comment-head";
+    const author = document.createElement("strong");
+    author.textContent = comment.author || "";
+    head.appendChild(author);
+    const date = issueDate(comment.created_at);
+    if (date) {
+      const stamp = document.createElement("span");
+      stamp.className = "issue-comment-date";
+      stamp.textContent = date;
+      head.appendChild(stamp);
+    }
+    item.appendChild(head);
+    const text = document.createElement("div");
+    text.className = "issue-comment-body";
+    renderMarkdown(text, comment.body || "");
+    item.appendChild(text);
+    list.appendChild(item);
+  }
+}
+
+async function openIssueDetail(number, force) {
+  if (!number) return;
+  currentIssueNumber = number;
+  showIssueDetail();
+  const note = document.getElementById("issue_detail_note");
+  note.textContent = "";
+  document.getElementById("issue_detail_title").textContent = `#${number}`;
+  document.getElementById("issue_detail_meta").replaceChildren();
+  document.getElementById("issue_detail_labels").replaceChildren();
+  document.getElementById("issue_detail_body").replaceChildren();
+  document.getElementById("issue_detail_comments").replaceChildren();
+  document.getElementById("issue_detail_comments_title").hidden = true;
+
+  if (!force && issueDetailCache.has(number)) {
+    renderIssueDetail(issueDetailCache.get(number));
+    return;
+  }
+  const request = ++issueDetailRequest;
+  note.textContent = t("Carregando issue…");
+  try {
+    const detail = await invoke("get_issue_details", { number });
+    if (request !== issueDetailRequest || currentIssueNumber !== number) return;
+    issueDetailCache.set(number, detail);
+    note.textContent = "";
+    renderIssueDetail(detail);
+  } catch (e) {
+    if (request !== issueDetailRequest || currentIssueNumber !== number) return;
+    renderIssueError(note, e, "Não foi possível carregar a issue: {0}");
+  }
+}
+
+function refreshIssues() {
+  issueDetailCache.clear();
+  resetIssueCache();
+  // Reload the list even while a detail is open, so going back shows the same
+  // fresh snapshot instead of the old one.
+  loadIssues(true);
+  if (currentIssueNumber !== null) {
+    openIssueDetail(currentIssueNumber, true);
+  }
+}
+
+async function loadIssues(refresh) {
+  const state = currentIssueState;
+  const request = ++issueRequest;
+  if (refresh) {
+    resetIssueCache();
+  } else if (cachedIssueList(state)) {
+    renderIssueSync();
+    renderIssues();
+    return;
+  }
+  issueCache[state] = null;
+  if (refresh) issueSyncAt[state] = "";
+  renderIssueSync();
+  renderIssues();
+  try {
+    const result = await invoke("get_issues", { state, refresh: Boolean(refresh) });
+    if (request !== issueRequest) return;
+    const rawItems = Array.isArray(result) ? result : (result && result.items) || [];
+    const items = mergeOptimisticIssues(rawItems, state, result && result.synced_at);
+    issueCache[state] = items;
+    issueCacheAt[state] = Date.now();
+    issueSyncAt[state] = result && result.synced_at ? result.synced_at : "";
+    renderIssueSync();
+    renderIssues();
+  } catch (e) {
+    if (request !== issueRequest) return;
+    issueCache[state] = [];
+    issueCacheAt[state] = 0;
+    issueSyncAt[state] = "";
+    renderIssueSync();
+    renderIssues(e);
+  }
+}
+
+function setIssuesTab(state) {
+  if (state === currentIssueState) return;
+  currentIssueState = state;
+  for (const [name, button] of [["open", "issues_tab_open"], ["closed", "issues_tab_closed"]]) {
+    document.getElementById(button).setAttribute("aria-selected", String(name === state));
+  }
+  document.getElementById("issues_filter").value = "";
+  loadIssues(false);
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   // The macOS rows stay hidden until load() knows the platform.
   document.getElementById("menubar_only").addEventListener("change", syncMenuBarIconRow);
@@ -507,6 +986,83 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("add_account").addEventListener("click", addAccount);
   renderContributors();
+  document.getElementById("issues_refresh").addEventListener("click", refreshIssues);
+  document.getElementById("issues_tab_open").addEventListener("click", () => setIssuesTab("open"));
+  document.getElementById("issues_tab_closed").addEventListener("click", () => setIssuesTab("closed"));
+  document.getElementById("issues_filter").addEventListener("input", () => renderIssues());
+  document.getElementById("issue_detail_back").addEventListener("click", showIssueList);
+  document.getElementById("issue_detail_open").addEventListener("click", () => {
+    if (currentIssueNumber !== null) {
+      invoke("open_issue", { number: currentIssueNumber }).catch((err) => flash(String(err)));
+    }
+  });
+  document.getElementById("issues_new").addEventListener("click", () => {
+    document.getElementById("issues_form").hidden = false;
+    document.getElementById("issue_fallback_note").hidden = true;
+    document.getElementById("issue_fallback").hidden = true;
+    document.getElementById("issue_title").focus();
+  });
+  document.getElementById("issue_cancel").addEventListener("click", () => {
+    document.getElementById("issues_form").hidden = true;
+  });
+  document.getElementById("issue_fallback").addEventListener("click", async () => {
+    try {
+      await invoke("open_new_issue", {
+        title: document.getElementById("issue_title").value,
+        body: document.getElementById("issue_body").value,
+        labels: document.getElementById("issue_labels").value,
+      });
+      flash(t("O GitHub foi aberto. Envie a issue por lá e clique em Atualizar."), 6000);
+    } catch (err) {
+      flash(String(err), 6000);
+    }
+  });
+  document.getElementById("issues_form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = document.getElementById("issues_form");
+    const submit = document.getElementById("issue_submit");
+    const fallbackNote = document.getElementById("issue_fallback_note");
+    const fallbackButton = document.getElementById("issue_fallback");
+    const fields = {
+      title: document.getElementById("issue_title"),
+      body: document.getElementById("issue_body"),
+      labels: document.getElementById("issue_labels"),
+    };
+    fallbackNote.hidden = true;
+    fallbackButton.hidden = true;
+    submit.disabled = true;
+    try {
+      const issue = await invoke("create_issue", {
+        title: fields.title.value,
+        body: fields.body.value,
+        labels: fields.labels.value,
+      });
+      form.hidden = true;
+      for (const field of Object.values(fields)) field.value = "";
+      optimisticIssues.set(issue.number, { issue, at: Date.now() });
+      issueCache.open = Array.isArray(issueCache.open)
+        ? [issue, ...issueCache.open.filter((i) => i.number !== issue.number)]
+        : [issue];
+      issueCacheAt.open = Date.now();
+      if (currentIssueState !== "open") setIssuesTab("open");
+      else renderIssues();
+      flash(t("Issue #{0} enviada.", [issue.number]), 6000);
+    } catch {
+      // No relay deployed for this build, or it is unreachable: keep the typed
+      // text and offer a pre-filled GitHub form instead of losing the draft.
+      fallbackNote.hidden = false;
+      fallbackButton.hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  // Problems is lazy: no GitHub request until the section is actually shown.
+  const problemsLink = document.querySelector('.settings-nav a[href="#sec-problemas"]');
+  if (problemsLink) problemsLink.addEventListener("click", ensureIssuesLoaded);
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#sec-problemas") ensureIssuesLoaded();
+  });
+  if (location.hash === "#sec-problemas") ensureIssuesLoaded();
   document.getElementById('startup_account').addEventListener('change', event => {
     const id = event.target.value;
     accountAction(() => invoke('set_default_account', { id }));
