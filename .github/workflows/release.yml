@@ -71,6 +71,9 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Keep the release credential out of the bundlers' local Git config.
+          persist-credentials: false
 
       - name: Install Linux deps
         if: startsWith(matrix.platform, 'ubuntu-')
@@ -131,9 +134,6 @@ jobs:
       - name: Build Windows x64 offline NSIS installer
         if: matrix.platform == 'windows-latest' && !matrix.target
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -150,7 +150,7 @@ jobs:
           if command -v tauri >/dev/null 2>&1; then
             tauri bundle --bundles nsis --config src-tauri/tauri.offline.conf.json
           else
-            npx --yes @tauri-apps/cli@2 bundle --bundles nsis --config src-tauri/tauri.offline.conf.json
+            npx --yes @tauri-apps/cli@2.13.1 bundle --bundles nsis --config src-tauri/tauri.offline.conf.json
           fi
           offline="${online%_x64-setup.exe}_x64-setup-offline.exe"
           mv -f "$online" "$offline"
@@ -161,9 +161,21 @@ jobs:
             echo "::error::offline installer (${offline_size} bytes) does not appear to embed WebView2 (online: ${online_size} bytes)"
             exit 1
           fi
-          if [ -n "${RELEASE_TAG:-}" ]; then
-            gh release upload "$RELEASE_TAG" "$offline" --clobber
+
+      - name: Upload Windows x64 offline NSIS installer
+        if: matrix.platform == 'windows-latest' && !matrix.target && env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          set -- src-tauri/target/release/bundle/nsis/*_x64-setup-offline.exe
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::expected one offline x64 NSIS installer"
+            exit 1
           fi
+          gh release upload "$RELEASE_TAG" "$1" --clobber
 
       # Build-only runs (no tag) publish nothing, so keep the Windows installers
       # as run artifacts for testing a branch before it is released.
