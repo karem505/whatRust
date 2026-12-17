@@ -386,7 +386,6 @@ pub fn add_sniffed_extension(path: PathBuf) -> PathBuf {
     renamed
 }
 
-#[cfg(any(windows, test))]
 fn strip_verbatim(path: &Path) -> PathBuf {
     let s = path.as_os_str().to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
@@ -401,7 +400,6 @@ fn strip_verbatim(path: &Path) -> PathBuf {
 /// Canonicalize `path` (or its nearest existing ancestor) and drop Windows'
 /// `\\?\` verbatim prefix so 8.3 short paths (`HYPEAM~1`) and long paths
 /// compare equal without pulling in an external crate.
-#[cfg(any(windows, test))]
 fn normalize_existing_or_parent(path: &Path) -> PathBuf {
     if let Ok(canon) = std::fs::canonicalize(path) {
         return strip_verbatim(&canon);
@@ -439,7 +437,6 @@ fn sanitize_stage_filename(name: &str) -> String {
     }
 }
 
-#[cfg(any(windows, test))]
 fn path_starts_with(path: &Path, base: &Path) -> bool {
     let cand = normalize_existing_or_parent(path);
     let base = normalize_existing_or_parent(base);
@@ -467,6 +464,14 @@ fn path_starts_with(path: &Path, base: &Path) -> bool {
     {
         cand.starts_with(&base)
     }
+}
+
+/// Whether `path` resolves inside `dir` (symlinks and Windows 8.3/verbatim
+/// path spellings are normalized first). Used before handing a finished
+/// download to the OS so a crafted engine path cannot escape the download
+/// folder.
+pub fn is_inside_dir(path: &Path, dir: &Path) -> bool {
+    path_starts_with(path, dir)
 }
 
 /// Windows (issue #122): the Save As dialog used to run inside WebView2's
@@ -617,6 +622,23 @@ mod tests {
         }
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn downloaded_paths_must_stay_inside_the_download_folder() {
+        let root = scratch("contain");
+        let dir = root.join("Downloads");
+        let sibling = root.join("Downloads-other");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(dir.join("report.pdf"), b"x").unwrap();
+        std::fs::write(sibling.join("report.pdf"), b"x").unwrap();
+        assert!(is_inside_dir(&dir.join("report.pdf"), &dir));
+        assert!(is_inside_dir(&dir.join("sub").join("new.pdf"), &dir));
+        assert!(!is_inside_dir(&sibling.join("report.pdf"), &dir));
+        assert!(!is_inside_dir(&dir.join("..").join("Downloads-other").join("report.pdf"), &dir));
+        assert!(!is_inside_dir(&root.join("outside.pdf"), &dir));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

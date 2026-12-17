@@ -13,6 +13,7 @@
 //! Each maps to the WhatsApp Web URL a browser lands on for the same link, which
 //! WhatsApp Web itself turns into "open this chat" / "join this group".
 
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Url};
 
 const WEB: &str = "https://web.whatsapp.com";
@@ -68,23 +69,62 @@ pub fn link_from_args<S: AsRef<str>>(args: &[S]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// One deferred navigation target. Kept behind a mutex so a link arriving on a
+/// second-instance thread cannot race the unlock handler.
+#[derive(Default)]
+struct Pending(Mutex<Option<String>>);
+
+impl Pending {
+    fn stash(&self, target: String) {
+        *crate::lock::guard(&self.0) = Some(target);
+    }
+    fn take(&self) -> Option<String> {
+        crate::lock::guard(&self.0).take()
+    }
+}
+
+static PENDING: Pending = Pending(Mutex::new(None));
+
 /// Open a WhatsApp link from outside the app (command line, single-instance
 /// relaunch, macOS open-URL event): load the chat in the active account's window
 /// and bring it forward. A `whatsapp:` link we can't map (e.g. a bare
 /// `whatsapp://`) still brings the window forward. The link itself is never
 /// logged — it can carry a phone number and a pre-filled message.
+///
+/// While App Lock is active the sanitized target waits until `flush_pending`
+/// runs after authentication, so the hidden session is never navigated behind
+/// the lock screen and the click is not lost.
 pub fn open_from_outside(app: &AppHandle, raw: &str) {
     match whatsapp_web_url(raw) {
         Some(target) => {
-            crate::dlog::log("links: opening a WhatsApp link in-app");
-            if let Some(win) = active_account_window(app) {
-                let _ = win.navigate(target);
+            if !crate::lock::is_unlocked(app) {
+                PENDING.stash(target.to_string());
+                crate::dlog::log("links: WhatsApp link queued until App Lock unlocks");
+            } else {
+                crate::dlog::log("links: opening a WhatsApp link in-app");
+                if let Some(win) = active_account_window(app) {
+                    let _ = win.navigate(target);
+                }
             }
         }
         None => crate::dlog::log("links: unrecognized WhatsApp link, focusing only"),
     }
     // Defers to the lock screen when locked, like every other "reveal" path.
     crate::window::show_main(app);
+}
+
+/// Navigate the active account to any WhatsApp link queued while locked. Called
+/// once authentication completes; a no-op when nothing is waiting.
+pub fn flush_pending(app: &AppHandle) {
+    let Some(target) = PENDING.take() else {
+        return;
+    };
+    if let Ok(url) = Url::parse(&target) {
+        if let Some(win) = active_account_window(app) {
+            crate::dlog::log("links: opening queued WhatsApp link in-app");
+            let _ = win.navigate(url);
+        }
+    }
 }
 
 fn active_account_window(app: &AppHandle) -> Option<tauri::Webview> {
@@ -238,5 +278,18 @@ mod tests {
         assert_eq!(link_from_args(&["whatrust", "--toggle"]), None);
         // argv[0] is never taken for a link.
         assert_eq!(link_from_args(&["whatsapp://send?phone=1"]), None);
+    }
+
+    #[test]
+    fn a_pending_link_keeps_the_latest_and_is_taken_once() {
+        let pending = Pending::default();
+        assert_eq!(pending.take(), None);
+        pending.stash("https://web.whatsapp.com/send?phone=1".into());
+        pending.stash("https://web.whatsapp.com/send?phone=2".into());
+        assert_eq!(
+            pending.take().as_deref(),
+            Some("https://web.whatsapp.com/send?phone=2")
+        );
+        assert_eq!(pending.take(), None);
     }
 }

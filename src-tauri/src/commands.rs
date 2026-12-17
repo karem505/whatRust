@@ -76,16 +76,53 @@ pub fn dlog(msg: String) {
     crate::dlog::log(&format!("js: {msg}"));
 }
 
+/// Only files recorded inside the download folder are handed to the OS. The
+/// id already prevents a page from naming arbitrary paths; this second check
+/// keeps a wrong/engine-reported path from escaping the configured folder.
+#[cfg(not(windows))]
+fn download_path_allowed(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+    let settings = crate::settings::load(app);
+    if let Some(dir) = crate::downloads::configured_dir(settings.download_dir.as_deref()) {
+        if crate::downloads::is_inside_dir(path, &dir) {
+            return true;
+        }
+    }
+    app.path()
+        .download_dir()
+        .ok()
+        .is_some_and(|dir| crate::downloads::is_inside_dir(path, &dir))
+}
+
+/// Windows finishes downloads through a Save As dialog, where the user may
+/// choose any folder, so the path is already user-authorized. Still require
+/// the engine's private staging folder to be gone before opening.
+#[cfg(windows)]
+fn download_path_allowed(_app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+    !crate::downloads::is_staged(path)
+}
+
+fn checked_download_path(
+    app: &tauri::AppHandle,
+    id: u64,
+) -> Result<std::path::PathBuf, String> {
+    let path = app
+        .state::<crate::downloads::Downloads>()
+        .path(id)
+        .ok_or_else(|| tr("Download não encontrado").into_owned())?;
+    if !download_path_allowed(app, &path) {
+        crate::dlog::log("download: refused a path outside the download folder");
+        return Err(tr("Download não encontrado").into_owned());
+    }
+    Ok(path)
+}
+
 /// "Open" on the download toast (issue #21). The page names a download only by
 /// the id we gave it; a program or installer is shown in its folder instead of
 /// run (see downloads.rs).
 #[tauri::command]
 pub fn open_download(app: tauri::AppHandle, id: u64) -> Result<(), String> {
     lock::require_unlocked(&app)?;
-    let path = app
-        .state::<crate::downloads::Downloads>()
-        .path(id)
-        .ok_or_else(|| tr("Download não encontrado").into_owned())?;
+    let path = checked_download_path(&app, id)?;
     if crate::downloads::is_risky(&path) {
         crate::dlog::log("download: open refused for a program, revealing instead");
         crate::opener::reveal_file(&app, path);
@@ -99,10 +136,7 @@ pub fn open_download(app: tauri::AppHandle, id: u64) -> Result<(), String> {
 #[tauri::command]
 pub fn reveal_download(app: tauri::AppHandle, id: u64) -> Result<(), String> {
     lock::require_unlocked(&app)?;
-    let path = app
-        .state::<crate::downloads::Downloads>()
-        .path(id)
-        .ok_or_else(|| tr("Download não encontrado").into_owned())?;
+    let path = checked_download_path(&app, id)?;
     crate::opener::reveal_file(&app, path);
     Ok(())
 }

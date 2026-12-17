@@ -209,6 +209,7 @@ fn unlock_on_main(app: &AppHandle) {
         // app's entry point there.
         #[cfg(target_os = "macos")]
         if crate::menubar::enabled(app) {
+            crate::links::flush_pending(app);
             return;
         }
         crate::window::show_active(app);
@@ -230,6 +231,7 @@ fn unlock_on_main(app: &AppHandle) {
     if crate::sessions::enabled() {
         crate::sessions::restore_pending(app);
     }
+    crate::links::flush_pending(app);
     crate::integration::broadcast(app);
 }
 
