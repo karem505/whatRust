@@ -15,6 +15,8 @@ finish-args:
   - --filesystem=xdg-download
   - --filesystem=xdg-config/autostart:create
   - --filesystem=xdg-run/tray-icon:create
+  # Host keyring access (libsecret / Secret Service) for credentials and tokens.
+  - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.ScreenSaver

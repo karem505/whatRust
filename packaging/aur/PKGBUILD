@@ -1,0 +1,39 @@
+# Maintainer: Karem <karm92000@gmail.com>
+pkgname=whatrust-bin
+pkgver=0.7.1
+pkgrel=1
+pkgdesc="WhatsApp desktop client built with Tauri and Rust"
+arch=('x86_64' 'aarch64')
+url="https://github.com/karem505/whatRust"
+license=('MIT')
+depends=('gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'libsecret')
+provides=('whatrust' 'whatRust')
+conflicts=('whatrust' 'whatRust')
+options=('!strip')
+
+if [[ "$CARCH" == "x86_64" ]]; then
+  _asset_arch="amd64"
+else
+  _asset_arch="$CARCH"
+fi
+
+source=("whatRust_${pkgver}_${_asset_arch}.AppImage::https://github.com/karem505/whatRust/releases/download/v${pkgver}/whatRust_${pkgver}_${_asset_arch}.AppImage")
+sha256sums=('SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/whatRust_${pkgver}_${_asset_arch}.AppImage" \
+    "${pkgdir}/opt/whatrust/whatrust.AppImage"
+  install -Dm644 /dev/null "${pkgdir}/usr/share/applications/whatrust.desktop"
+  cat > "${pkgdir}/usr/share/applications/whatrust.desktop" <<'EOF'
+[Desktop Entry]
+Name=whatRust
+Exec=/opt/whatrust/whatrust.AppImage %U
+Icon=whatrust
+Terminal=false
+Type=Application
+Categories=Network;InstantMessaging;
+MimeType=x-scheme-handler/whatsapp;
+EOF
+  install -d "${pkgdir}/usr/bin"
+  ln -s /opt/whatrust/whatrust.AppImage "${pkgdir}/usr/bin/whatrust"
+}
