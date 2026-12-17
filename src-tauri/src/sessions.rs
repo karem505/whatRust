@@ -106,8 +106,18 @@ fn set_view_visible(app: &AppHandle, view: &tauri::Webview, visible: bool) {
                 .lock()
                 .unwrap()
                 .remove(view.label());
+        } else if view.label().starts_with("wa-") {
+            crate::memory::account_visibility_changed(app, view.label(), visible);
         }
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn view_is_visible(app: &AppHandle, label: &str) -> bool {
+    crate::lock::guard(&state(app).view_visibility)
+        .get(label)
+        .copied()
+        .unwrap_or(false)
 }
 
 /// Native focus/resize callbacks execute while Tauri owns listener locks.
