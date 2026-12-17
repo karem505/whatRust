@@ -3,12 +3,12 @@ on:
   push:
     tags: ["v*"]
   # Manual run. Leave `tag` empty to only build; give the version's tag (e.g.
-  # v0.6.4) to cut that release from the selected branch without pushing a tag
+  # v0.7.1) to cut that release from the selected branch without pushing a tag
   # first — the tag is created when the finished release is published.
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create from this branch (e.g. v0.6.4); empty = build only"
+        description: "Release tag to create from this branch (e.g. v0.7.1); empty = build only"
         required: false
         default: ""
 
