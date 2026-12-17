@@ -199,6 +199,8 @@ pub fn refresh(app: &tauri::AppHandle) {
     crate::tray::update_badge(app, total);
     #[cfg(windows)]
     crate::sessions::refresh_menus(app);
+    #[cfg(target_os = "macos")]
+    let _ = crate::tray::refresh_app_menu(app);
 }
 
 /// Script run in every local page before its own scripts: tells `i18n.js` the
