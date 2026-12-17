@@ -21,8 +21,9 @@ pub struct Settings {
     /// Windows: a sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
     /// own toast sound. `None` keeps Windows' sound. Toasts of an unpackaged
     /// app cannot point at a file, so the toast goes silent and whatRust plays
-    /// the file itself (see `sound`). A file that has gone away falls back to
-    /// Windows' sound.
+    /// the file itself (see `sound`). A file that has gone away or is no longer
+    /// a supported audio file is dropped on load, so the native default chime
+    /// plays instead of a silent toast.
     pub notification_sound_file: Option<String>,
     pub notify_when_focused: bool,
     pub notify_active_chat: bool,
@@ -305,7 +306,8 @@ impl Settings {
         self.download_dir = self.download_dir.filter(|d| !d.trim().is_empty());
         self.notification_sound_file = self
             .notification_sound_file
-            .filter(|f| !f.trim().is_empty());
+            .filter(|f| !f.trim().is_empty())
+            .filter(|f| crate::sound::usable(std::path::Path::new(f)));
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
@@ -616,6 +618,42 @@ mod tests {
         assert!(s.notification_sound);
         assert!(s.notify_when_focused && s.notify_active_chat && s.respect_muted);
         assert!(!s.suppress_web_notification_sounds);
+    }
+
+    #[test]
+    fn stale_or_unsupported_notification_sound_is_dropped_on_load() {
+        let dir = std::env::temp_dir().join(format!(
+            "whatrust-sound-setting-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("alert.wav");
+        std::fs::write(&good, b"").unwrap();
+        let bad = dir.join("alert.txt");
+        std::fs::write(&bad, b"").unwrap();
+        let with = |f: Option<String>| Settings {
+            notification_sound_file: f,
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            with(Some(good.to_string_lossy().into_owned()))
+                .sanitized()
+                .notification_sound_file,
+            Some(good.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            with(Some(dir.join("gone.wav").to_string_lossy().into_owned()))
+                .sanitized()
+                .notification_sound_file,
+            None
+        );
+        assert_eq!(
+            with(Some(bad.to_string_lossy().into_owned()))
+                .sanitized()
+                .notification_sound_file,
+            None
+        );
     }
 
     #[cfg(target_os = "linux")]
