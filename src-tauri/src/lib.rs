@@ -11,6 +11,7 @@ mod clipboard;
 mod commands;
 mod decorations;
 mod dlog;
+mod doctor;
 mod downloads;
 #[cfg(target_os = "linux")]
 mod gpu;
@@ -53,6 +54,15 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `whatrust --doctor` (issue #227): print a PII-free environment dump and
+    // exit before Tauri touches any webview, window, or single-instance socket.
+    // Runs first so it also works while another copy is already open.
+    let argv: Vec<String> = std::env::args().collect();
+    if doctor::requested(&argv) {
+        doctor::print();
+        return;
+    }
+
     let _ = integration::STARTED.set(std::time::Instant::now());
     // macOS: force overlay scrollers BEFORE any window/webview is created —
     // AppKit caches NSScroller.preferredScrollerStyle on first use, and
