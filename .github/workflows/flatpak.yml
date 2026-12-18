@@ -17,6 +17,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+      - name: Validate AppStream metadata
+        run: |
+          if ! command -v appstreamcli >/dev/null 2>&1; then
+            apt-get update && apt-get install -y appstream
+          fi
+          appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
       - uses: flatpak/flatpak-github-actions/flatpak-builder@401fe28a8384095fc1531b9d320b292f0ee45adb # v6.7
         with:
           bundle: whatRust_x86_64.flatpak

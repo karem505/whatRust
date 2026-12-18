@@ -38,16 +38,23 @@
       "minimumSystemVersion": "12.1"
     },
     "linux": {
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/io.github.karem505.whatRust.metainfo.xml": "../flatpak/io.github.karem505.whatRust.metainfo.xml"
+        }
+      },
       "deb": {
         "desktopTemplate": "linux/whatrust.desktop",
         "files": {
-          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy"
+          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy",
+          "/usr/share/metainfo/io.github.karem505.whatRust.metainfo.xml": "../flatpak/io.github.karem505.whatRust.metainfo.xml"
         }
       },
       "rpm": {
         "desktopTemplate": "linux/whatrust.desktop",
         "files": {
-          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy"
+          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy",
+          "/usr/share/metainfo/io.github.karem505.whatRust.metainfo.xml": "../flatpak/io.github.karem505.whatRust.metainfo.xml"
         }
       }
     },

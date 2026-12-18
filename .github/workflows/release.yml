@@ -78,7 +78,11 @@ jobs:
           sudo apt update
           sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf \
-            desktop-file-utils
+            desktop-file-utils appstream
+
+      - name: Validate AppStream metadata
+        if: startsWith(matrix.platform, 'ubuntu-')
+        run: appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:

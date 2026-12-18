@@ -25,7 +25,8 @@ jobs:
         run: |
           sudo apt update
           sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf
+            libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf \
+            appstream
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
@@ -102,6 +103,16 @@ jobs:
       # whatsapp scheme handler and the app-ID window class (issue #227).
       - name: Linux desktop entry consistency tests
         run: node --test tests/desktop-entry.test.js
+
+      # AppStream metadata drives GNOME Software and KDE Discover. The tests
+      # check every Linux bundle installs the same file; appstreamcli validates
+      # it with the strict pedantic profile.
+      - name: AppStream metadata tests
+        run: node --test tests/appstream-metainfo.test.js
+
+      - name: appstreamcli validate (pedantic)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
 
       - name: Profile picker helper tests
         run: node settings-ui/profiles.test.mjs
