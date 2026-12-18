@@ -65,8 +65,14 @@ pub fn report() -> String {
             "release"
         }
     ));
-    out.push_str(&format!("webview:   {}\n", webview_name()));
+    out.push_str(&format!(
+        "webview:   {} {}\n",
+        webview_name(),
+        webview_version()
+    ));
     out.push_str(&format!("session:   {}\n", session_kind()));
+    out.push_str(&format!("display:   {}\n", display_backend()));
+    out.push_str(&format!("keyring:   {}\n", keyring_status()));
     out.push_str(&format!(
         "flatpak:   {}\n",
         if flatpak() { "yes" } else { "no" }
@@ -94,6 +100,93 @@ fn env_value(key: &str) -> String {
         Ok(v) if !v.trim().is_empty() => v,
         _ => "<unset>".to_string(),
     }
+}
+
+fn webview_version() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        // Ask pkg-config for the webkit2gtk library version the Linux
+        // WebKitGTK links against (Debian/Ubuntu name it 4.1, Fedora 4.0).
+        for module in ["webkit2gtk-4.1", "webkit2gtk-4.0"] {
+            if let Ok(output) = std::process::Command::new("pkg-config")
+                .args(["--modversion", module])
+                .output()
+            {
+                if let Ok(text) = String::from_utf8(output.stdout) {
+                    let version = text.trim();
+                    if !version.is_empty() {
+                        return version.to_string();
+                    }
+                }
+            }
+        }
+        "unknown".to_string()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Windows WebView2 and macOS WKWebView versions are system-provided.
+        "system".to_string()
+    }
+}
+
+/// The display backend for this session: wayland, x11 or none.
+fn display_backend() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "wayland"
+        } else if std::env::var_os("DISPLAY").is_some() {
+            "x11"
+        } else {
+            "none"
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        "none"
+    }
+}
+
+/// Best-effort probe for the OS keyring tooling, so a missing secret service
+/// shows up in the dump instead of only in a crash report.
+fn keyring_status() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        if command_available("secret-tool") {
+            "available (Secret Service)".to_string()
+        } else {
+            "unavailable".to_string()
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if command_available("reg") {
+            "available (Windows Credential Manager)".to_string()
+        } else {
+            "unavailable".to_string()
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if command_available("security") {
+            "available (Keychain)".to_string()
+        } else {
+            "unavailable".to_string()
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        "unavailable".to_string()
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+fn command_available(cmd: &str) -> bool {
+    std::process::Command::new(cmd)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
 }
 
 #[cfg(windows)]
@@ -223,6 +316,14 @@ mod tests {
         assert!(report.contains(env!("CARGO_PKG_VERSION")));
         assert!(report.contains(std::env::consts::OS));
         assert!(report.contains("binary size budget"));
+    }
+
+    #[test]
+    fn report_lists_display_webview_runtime_and_keyring() {
+        let report = report();
+        assert!(report.contains("display:"));
+        assert!(report.contains("webview:"));
+        assert!(report.contains("keyring:"));
     }
 
     #[test]

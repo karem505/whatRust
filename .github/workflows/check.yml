@@ -26,6 +26,11 @@ jobs:
       - name: Version consistency check (Cargo.toml, tauri.conf.json, AppStream/Flatpak)
         run: python3 scripts/check-version-consistency.py
 
+      # Issue #227: the release profile must keep strip = true and
+      # lto = "thin"; a lost setting silently inflates the binary.
+      - name: Release profile check (strip / lto = "thin")
+        run: python3 scripts/check-release-profile.py
+
       - name: Install Linux deps
         if: matrix.platform == 'ubuntu-22.04'
         run: |

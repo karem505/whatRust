@@ -214,6 +214,18 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }} ${{ env.TAURI_SIGN_ARGS }}
 
+      # Issue #227: report the release binary size against the budget so a
+      # lost strip/LTO setting is visible in the build log.
+      - name: Release binary size budget
+        shell: bash
+        run: |
+          bin=$(find src-tauri/target -type f \( -name whatrust -o -name whatrust.exe \) | head -n1)
+          if [ -z "$bin" ]; then
+            echo "::warning::no release binary found; skipping the size budget check"
+            exit 0
+          fi
+          python3 scripts/check-binary-budget.py "$bin"
+
       # Confirm the Windows binaries and installers carry a valid Authenticode
       # signature when signing credentials are configured. Unsigned builds only
       # warn; users verify those against SHA256SUMS.
