@@ -106,6 +106,10 @@ pub struct Settings {
     pub quiet_hours: bool,
     pub quiet_start: String,
     pub quiet_end: String,
+    /// User-supplied Custom CSS, injected into WhatsApp Web through a
+    /// dedicated `<style id="whatrust-custom-css">` node (issue #226, item 8).
+    /// `None` (or empty after sanitization) disables it.
+    pub custom_css: Option<String>,
 }
 
 impl Default for Settings {
@@ -149,6 +153,7 @@ impl Default for Settings {
             quiet_hours: false,
             quiet_start: "22:00".to_string(),
             quiet_end: "08:00".to_string(),
+            custom_css: None,
         }
     }
 }
@@ -163,6 +168,16 @@ pub fn sanitize_rendering(value: &str) -> String {
         RENDERING_SOFTWARE => value.to_string(),
         _ => RENDERING_AUTO.to_string(),
     }
+}
+
+/// Sanitize user-supplied Custom CSS. Angle brackets are dropped (they could
+/// close the style element's raw text and inject markup) and control
+/// characters are removed. A CSS syntax error is the CSS parser's to report;
+/// it never halts the injected scripts.
+pub fn sanitize_custom_css(css: &str) -> String {
+    css.chars()
+        .filter(|c| !c.is_control() && *c != '<' && *c != '>')
+        .collect()
 }
 
 /// Do two accelerator strings name the same key combination? Compared after
@@ -309,6 +324,11 @@ impl Settings {
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
+        self.custom_css = self
+            .custom_css
+            .as_deref()
+            .map(sanitize_custom_css)
+            .filter(|c| !c.trim().is_empty());
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();
