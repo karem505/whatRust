@@ -200,7 +200,7 @@ fn check(app: &AppHandle) -> Option<Release> {
         }
     });
     publish(app);
-    let result = crate::updater::Net::from_settings(&crate::settings::load(app))
+    let result = crate::updater::Net::from_active_settings(&crate::settings::load(app))
         .and_then(|net| updater::fetch_latest(&net));
     let mut p = load_persisted(app);
     p.last_check_ms = now_ms();
@@ -373,7 +373,7 @@ fn run_install(app: &AppHandle, auto: bool) {
     });
     publish(app);
     let m = method();
-    let prepared = updater::Net::from_settings(&crate::settings::load(app)).and_then(|net| {
+    let prepared = updater::Net::from_active_settings(&crate::settings::load(app)).and_then(|net| {
         let downloads = downloads_dir(app);
         let plan = updater::plan(m, &rel, updater::Arch::current(), &downloads)?;
         let mut last = std::time::Instant::now();

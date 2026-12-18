@@ -107,17 +107,32 @@ pub fn webview_url(s: &Settings) -> Option<Url> {
 }
 
 static STARTUP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static STARTUP_URL: std::sync::OnceLock<Result<Option<Url>, String>> = std::sync::OnceLock::new();
 
 /// Remember the proxy this run's webviews were created with. Called once at
 /// startup, so the settings page can tell when a saved change still waits for
 /// a restart.
 pub fn note_startup(s: &Settings) {
     let _ = STARTUP.set(summary(s));
+    let _ = STARTUP_URL.set(url_for(s));
 }
 
 /// What the running webviews use (`""` when none).
 pub fn in_use() -> String {
     STARTUP.get().cloned().unwrap_or_default()
+}
+
+/// The validated proxy URL backend requests (update checks, asset and
+/// `SHA256SUMS` downloads) must use for this run. It stays on the startup
+/// configuration until a restart, matching the webviews: changing or turning
+/// off the saved proxy cannot make background requests go direct behind the
+/// user's back while the running webviews still tunnel. An invalid startup
+/// configuration fails closed instead of falling back to a direct connection.
+pub fn active_url(current: &Settings) -> Result<Option<Url>, String> {
+    match STARTUP_URL.get() {
+        Some(result) => result.clone(),
+        None => url_for(current),
+    }
 }
 
 /// Canonical form of a configuration, for comparing saved vs. running.
