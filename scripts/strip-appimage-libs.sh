@@ -35,6 +35,7 @@
 # where FUSE is unavailable (CI runners).
 set -eu
 
+script_dir=$(cd "$(dirname "$0")" && pwd)
 img=${1:?usage: $0 path/to/app.AppImage}
 img=$(cd "$(dirname "$img")" && pwd)/$(basename "$img")
 tool=${APPIMAGETOOL:-appimagetool}
@@ -56,6 +57,7 @@ list_excluded() {
 FALLBACK=usr/lib/gnutls-fallback
 TLS_LIBS='libgnutls.so.30* libnettle.so.8* libhogweed.so.6* libtasn1.so.6* libp11-kit.so.0*'
 HOOK=whatrust-system-gnutls.sh
+HOST_HOOK=whatrust-host-env.sh
 
 cd "$work"
 "$img" --appimage-extract >/dev/null
@@ -97,6 +99,18 @@ HOOK_EOF
   sed -i 's|^source "$this_dir"/apprun-hooks/"linuxdeploy-plugin-gtk.sh"$|&\nsource "$this_dir"/apprun-hooks/"'"$HOOK"'"|' squashfs-root/AppRun
 fi
 
+# Host CA certificates and GStreamer plugin paths (issue #227): the bundle is
+# built on Ubuntu, so its TLS stack and plugin search path assume Debian
+# locations. Fedora, openSUSE, Arch and NixOS keep them elsewhere; this hook
+# probes the host so HTTPS, voice notes (Ogg/Opus) and MP4 previews work.
+if [ ! -e "squashfs-root/apprun-hooks/$HOST_HOOK" ]; then
+  grep -q '^source "$this_dir"/apprun-hooks/"linuxdeploy-plugin-gtk.sh"$' squashfs-root/AppRun \
+    || { echo "strip-appimage-libs: unexpected AppRun, can't add the host environment hook" >&2; exit 1; }
+  cp "$script_dir/appimage-runtime-env.sh" "squashfs-root/apprun-hooks/$HOST_HOOK"
+  chmod 644 "squashfs-root/apprun-hooks/$HOST_HOOK"
+  sed -i 's|^source "$this_dir"/apprun-hooks/"linuxdeploy-plugin-gtk.sh"$|&\nsource "$this_dir"/apprun-hooks/"'"$HOST_HOOK"'"|' squashfs-root/AppRun
+fi
+
 # GIO lists its modules in giomodule.cache; drop entries for removed modules so
 # it doesn't try (and warn about failing) to load them.
 find squashfs-root -name giomodule.cache | while IFS= read -r cache; do
@@ -118,6 +132,10 @@ left=$(list_excluded squashfs-root)
 [ -z "$left" ] || { echo "strip-appimage-libs: still bundled: $left" >&2; exit 1; }
 grep -q "apprun-hooks/\"$HOOK\"" squashfs-root/AppRun \
   || { echo "strip-appimage-libs: AppRun does not source $HOOK" >&2; exit 1; }
+grep -q "apprun-hooks/\"$HOST_HOOK\"" squashfs-root/AppRun \
+  || { echo "strip-appimage-libs: AppRun does not source $HOST_HOOK" >&2; exit 1; }
+[ -s "squashfs-root/apprun-hooks/$HOST_HOOK" ] \
+  || { echo "strip-appimage-libs: host environment hook is missing" >&2; exit 1; }
 [ -e "squashfs-root/$FALLBACK/libgnutls.so.30" ] && [ ! -e squashfs-root/usr/lib/libgnutls.so.30 ] \
   || { echo "strip-appimage-libs: GnuTLS not moved to $FALLBACK" >&2; exit 1; }
 cd "$work"

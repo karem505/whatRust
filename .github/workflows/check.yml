@@ -26,7 +26,15 @@ jobs:
           sudo apt update
           sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf \
-            appstream
+            appstream gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+
+      # Issue #227: the AppImage AppRun hook must keep host GStreamer codecs
+      # working. Encode and decode Ogg/Opus (voice notes) and MP4/H.264
+      # (video previews) with the same plugins WebKitGTK uses.
+      - name: Verify GStreamer voice/video codecs
+        if: matrix.platform == 'ubuntu-22.04'
+        run: scripts/check-gstreamer-codecs.sh
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
@@ -109,6 +117,11 @@ jobs:
       # it with the strict pedantic profile.
       - name: AppStream metadata tests
         run: node --test tests/appstream-metainfo.test.js
+
+      # The AppImage AppRun hook probes host CA certificate bundles and
+      # GStreamer plugin paths across Debian, Fedora, Arch and openSUSE.
+      - name: AppImage runtime environment tests
+        run: node --test tests/appimage-runtime.test.js
 
       - name: appstreamcli validate (pedantic)
         if: matrix.platform == 'ubuntu-22.04'
