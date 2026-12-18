@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: Karem.whatRust
+PackageVersion: 0.7.1
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/karem505/whatRust/releases/download/v0.7.1/whatRust_0.7.1_x64-setup.exe
+  InstallerSha256: d77aa164e0123a72c98b5b44f5e3da1d4415db0e27598141dffd296889af7988
+  InstallerLocale: en-US
+  Scope: user
+- Architecture: arm64
+  InstallerUrl: https://github.com/karem505/whatRust/releases/download/v0.7.1/whatRust_0.7.1_arm64-setup.exe
+  InstallerSha256: 68e87c2b69429c0a345883c5850bfe0b5bd10c3c1db04544b42f8b1a21df3b48
+  InstallerLocale: en-US
+  Scope: user
+ManifestType: installer
+ManifestVersion: 1.6.0

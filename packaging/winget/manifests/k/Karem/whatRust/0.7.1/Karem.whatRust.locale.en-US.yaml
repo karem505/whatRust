@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Karem.whatRust
+PackageVersion: 0.7.1
+PackageLocale: en-US
+Publisher: Karem
+PublisherUrl: https://github.com/karem505/whatRust
+PublisherSupportUrl: https://github.com/karem505/whatRust/issues
+Author: Karem
+PackageName: whatRust
+PackageUrl: https://github.com/karem505/whatRust
+License: MIT
+LicenseUrl: https://github.com/karem505/whatRust/blob/master/LICENSE
+Copyright: Copyright (c) Karem
+ShortDescription: WhatsApp desktop client built with Tauri and Rust
+Description: A lightweight WhatsApp Web desktop client for Linux, Windows, and macOS built with Rust and Tauri.
+Moniker: whatrust
+Tags:
+- whatsapp
+- messaging
+- chat
+- tauri
+- rust
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -326,3 +326,185 @@ jobs:
           if [ -z "$COPR_WEBHOOK" ]; then
             echo "::notice::COPR_WEBHOOK is not configured; skipped COPR publishing."
           fi
+
+  # Homebrew Cask and WinGet consume the published release and its SHA256SUMS.
+  # Configure HOMEBREW_TOKEN (a GitHub token allowed to fork/open PRs in
+  # Homebrew/homebrew-cask) and WINGET_TOKEN (a GitHub token allowed to fork/open
+  # PRs in microsoft/winget-pkgs) to enable the corresponding submission jobs.
+  publish-homebrew:
+    name: Submit Homebrew Cask update
+    if: needs.prepare.outputs.tag != ''
+    needs: [prepare, publish-flatpak]
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      HOMEBREW_TOKEN: ${{ secrets.HOMEBREW_TOKEN || secrets.HOMEBREW_CASK_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download release checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir release-assets --clobber
+
+      - name: Update Homebrew Cask manifest
+        run: |
+          set -euo pipefail
+          bash scripts/update-homebrew.sh "$RELEASE_TAG" release-assets/SHA256SUMS packaging/homebrew/whatrust.rb
+
+      - name: Submit pull request to Homebrew/homebrew-cask
+        if: env.HOMEBREW_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TOKEN || secrets.HOMEBREW_CASK_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          branch="whatrust-${version}"
+          owner=$(gh api user --jq .login)
+
+          if ! gh api "repos/$owner/homebrew-cask" >/dev/null 2>&1; then
+            gh api --method POST repos/Homebrew/homebrew-cask/forks \
+              -F default_branch_only=true >/dev/null
+            for _ in $(seq 1 30); do
+              gh api "repos/$owner/homebrew-cask" >/dev/null 2>&1 && break
+              sleep 5
+            done
+          fi
+          gh api "repos/$owner/homebrew-cask" >/dev/null
+
+          existing=$(gh pr list --repo Homebrew/homebrew-cask \
+            --head "$owner:$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            echo "::notice::Homebrew Cask PR #$existing is already open for $version."
+            exit 0
+          fi
+
+          gh api --method POST "repos/$owner/homebrew-cask/merge-upstream" \
+            -f branch=main >/dev/null 2>&1 || true
+          base_sha=$(gh api "repos/$owner/homebrew-cask/git/ref/heads/main" --jq .object.sha)
+          gh api --method DELETE "repos/$owner/homebrew-cask/git/refs/heads/$branch" \
+            >/dev/null 2>&1 || true
+          gh api --method POST "repos/$owner/homebrew-cask/git/refs" \
+            -f ref="refs/heads/$branch" -f sha="$base_sha" >/dev/null
+
+          content=$(base64 -w0 packaging/homebrew/whatrust.rb)
+          file_sha=$(gh api \
+            "repos/$owner/homebrew-cask/contents/Casks/w/whatrust.rb?ref=$branch" \
+            --jq .sha 2>/dev/null || true)
+          args=(
+            -f "message=Update whatrust to $version"
+            -f "content=$content"
+            -f "branch=$branch"
+          )
+          if [ -n "$file_sha" ]; then
+            args+=(-f "sha=$file_sha")
+          fi
+          gh api --method PUT \
+            "repos/$owner/homebrew-cask/contents/Casks/w/whatrust.rb" \
+            "${args[@]}" >/dev/null
+
+          url=$(gh api --method POST repos/Homebrew/homebrew-cask/pulls \
+            -f "title=whatrust $version" \
+            -f "head=$owner:$branch" \
+            -f "base=main" \
+            -f "body=Automated update of whatRust to $version from the release workflow." \
+            --jq .html_url)
+          echo "Opened Homebrew Cask PR: $url"
+
+      - name: Report skipped Homebrew credentials
+        if: env.HOMEBREW_TOKEN == ''
+        run: echo "::notice::HOMEBREW_TOKEN is not configured; skipped Homebrew Cask PR."
+
+  publish-winget:
+    name: Submit WinGet manifest update
+    if: needs.prepare.outputs.tag != ''
+    needs: [prepare, publish-flatpak]
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.WINGET_PAT }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download release checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir release-assets --clobber
+
+      - name: Update WinGet manifests
+        run: |
+          set -euo pipefail
+          bash scripts/update-winget.sh "$RELEASE_TAG" release-assets/SHA256SUMS packaging/winget/manifests
+
+      - name: Submit pull request to microsoft/winget-pkgs
+        if: env.WINGET_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.WINGET_PAT }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          branch="whatrust-${version}"
+          owner=$(gh api user --jq .login)
+
+          if ! gh api "repos/$owner/winget-pkgs" >/dev/null 2>&1; then
+            gh api --method POST repos/microsoft/winget-pkgs/forks \
+              -F default_branch_only=true >/dev/null
+            for _ in $(seq 1 30); do
+              gh api "repos/$owner/winget-pkgs" >/dev/null 2>&1 && break
+              sleep 5
+            done
+          fi
+          gh api "repos/$owner/winget-pkgs" >/dev/null
+
+          existing=$(gh pr list --repo microsoft/winget-pkgs \
+            --head "$owner:$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            echo "::notice::WinGet PR #$existing is already open for $version."
+            exit 0
+          fi
+
+          gh api --method POST "repos/$owner/winget-pkgs/merge-upstream" \
+            -f branch=master >/dev/null 2>&1 || true
+          base_sha=$(gh api "repos/$owner/winget-pkgs/git/ref/heads/master" --jq .object.sha)
+          gh api --method DELETE "repos/$owner/winget-pkgs/git/refs/heads/$branch" \
+            >/dev/null 2>&1 || true
+          gh api --method POST "repos/$owner/winget-pkgs/git/refs" \
+            -f ref="refs/heads/$branch" -f sha="$base_sha" >/dev/null
+
+          manifest_dir="packaging/winget/manifests/k/Karem/whatRust/${version}"
+          for file in "$manifest_dir"/*.yaml; do
+            name=$(basename "$file")
+            target="manifests/k/Karem/whatRust/${version}/${name}"
+            content=$(base64 -w0 "$file")
+            file_sha=$(gh api \
+              "repos/$owner/winget-pkgs/contents/$target?ref=$branch" \
+              --jq .sha 2>/dev/null || true)
+            args=(
+              -f "message=Update Karem.whatRust to $version"
+              -f "content=$content"
+              -f "branch=$branch"
+            )
+            if [ -n "$file_sha" ]; then
+              args+=(-f "sha=$file_sha")
+            fi
+            gh api --method PUT "repos/$owner/winget-pkgs/contents/$target" \
+              "${args[@]}" >/dev/null
+          done
+
+          url=$(gh api --method POST repos/microsoft/winget-pkgs/pulls \
+            -f "title=Update Karem.whatRust to $version" \
+            -f "head=$owner:$branch" \
+            -f "base=master" \
+            -f "body=Automated manifest update for whatRust $version from the release workflow." \
+            --jq .html_url)
+          echo "Opened WinGet PR: $url"
+
+      - name: Report skipped WinGet credentials
+        if: env.WINGET_TOKEN == ''
+        run: echo "::notice::WINGET_TOKEN is not configured; skipped WinGet manifest PR."
