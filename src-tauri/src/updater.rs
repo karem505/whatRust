@@ -388,6 +388,24 @@ pub fn find_asset(release: &Release, kind: AssetKind, arch: Arch) -> Option<&Ass
         Arch::Arm64 => Some(arm),
         Arch::Other => None,
     };
+    let named = |suffix: &str, arch_token: &str| {
+        release.assets.iter().find(|a| {
+            let n = a.name.to_ascii_lowercase();
+            n.starts_with("whatrust") && n.ends_with(suffix) && n.contains(arch_token)
+        })
+    };
+    // A universal macOS build runs on both Intel and Apple Silicon, so prefer it
+    // over an architecture-specific asset when the release carries one.
+    if let AssetKind::MacTar | AssetKind::MacDmg = kind {
+        let suffix = if kind == AssetKind::MacTar {
+            ".app.tar.gz"
+        } else {
+            ".dmg"
+        };
+        if let Some(a) = named(suffix, "_universal") {
+            return Some(a);
+        }
+    }
     let (suffix, arch_token): (&str, &str) = match kind {
         AssetKind::AppImage => (".appimage", token("_amd64", "_aarch64")?),
         AssetKind::Deb => (".deb", token("_amd64", "_arm64")?),
@@ -397,10 +415,7 @@ pub fn find_asset(release: &Release, kind: AssetKind, arch: Arch) -> Option<&Ass
         AssetKind::MacTar => (".app.tar.gz", token("_x64", "_aarch64")?),
         AssetKind::MacDmg => (".dmg", token("_x64", "_aarch64")?),
     };
-    release.assets.iter().find(|a| {
-        let n = a.name.to_ascii_lowercase();
-        n.starts_with("whatrust") && n.ends_with(suffix) && n.contains(arch_token)
-    })
+    named(suffix, arch_token)
 }
 
 /// The expected SHA-256 of `name` in a `sha256sum` listing (file names only,
@@ -1330,6 +1345,35 @@ mod tests {
         assert_eq!(pick(AssetKind::MacTar, Arch::X64), None);
         assert_eq!(pick(AssetKind::MacDmg, Arch::X64), None);
         assert_eq!(pick(AssetKind::Flatpak, Arch::Other), None);
+    }
+
+    #[test]
+    fn universal_macos_assets_are_used_for_both_architectures() {
+        let mut assets = real_assets("1.2.3");
+        assets.retain(|(n, _)| !n.ends_with(".dmg") && !n.ends_with(".app.tar.gz"));
+        assets.push((
+            "whatRust_1.2.3_universal.dmg".to_string(),
+            "u-dmg".to_string(),
+        ));
+        assets.push((
+            "whatRust_universal.app.tar.gz".to_string(),
+            "u-tar".to_string(),
+        ));
+        let pairs: Vec<(&str, &str)> = assets
+            .iter()
+            .map(|(n, u)| (n.as_str(), u.as_str()))
+            .collect();
+        let r = parse_release(&release_json("v1.2.3", &pairs)).unwrap();
+        for arch in [Arch::X64, Arch::Arm64] {
+            assert_eq!(
+                find_asset(&r, AssetKind::MacDmg, arch).map(|a| a.name.as_str()),
+                Some("whatRust_1.2.3_universal.dmg")
+            );
+            assert_eq!(
+                find_asset(&r, AssetKind::MacTar, arch).map(|a| a.name.as_str()),
+                Some("whatRust_universal.app.tar.gz")
+            );
+        }
     }
 
     #[test]

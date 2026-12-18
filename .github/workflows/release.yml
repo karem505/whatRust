@@ -63,10 +63,14 @@ jobs:
           - platform: windows-latest
             target: aarch64-pc-windows-msvc
             args: --target aarch64-pc-windows-msvc --bundles nsis
+          # One universal DMG for both Apple Silicon and Intel, so Gatekeeper and
+          # Homebrew Cask see a single signed, notarized artifact. Both Rust
+          # targets are installed because universal-apple-darwin is a lipo of
+          # the two, not a target of its own.
           - platform: macos-latest
-          - platform: macos-latest
-            target: x86_64-apple-darwin
-            args: --target x86_64-apple-darwin
+            target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
     name: build (${{ matrix.platform }}${{ matrix.target && format(', {0}', matrix.target) || '' }})
     runs-on: ${{ matrix.platform }}
     steps:
@@ -86,7 +90,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust_targets || matrix.target }}
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -118,6 +122,16 @@ jobs:
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Empty secrets leave the macOS build unsigned (with deterministic
+          # SHA256SUMS); when set, Tauri signs with the Developer ID
+          # certificate, uses hardened runtime from tauri.conf.json, and
+          # notarizes the .app/.dmg with Apple's notary service.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           # Only create a release for a version tag (pushed, or given to a manual
           # run); otherwise tagName is empty so it just builds (no release
@@ -128,6 +142,30 @@ jobs:
           releaseDraft: ${{ env.RELEASE_TAG != '' }}
           prerelease: false
           args: ${{ matrix.args }}
+
+      # Verify the universal app really carries both slices and, when Apple
+      # credentials are configured, that its signature and notarization ticket
+      # satisfy Gatekeeper. Without them the build stays unsigned and users
+      # verify the download against SHA256SUMS.
+      - name: Verify macOS universal bundle
+        if: matrix.target == 'universal-apple-darwin'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          app=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos \
+            -maxdepth 1 -name '*.app' -print -quit)
+          [ -n "$app" ] || { echo "::error::no .app bundle was built"; exit 1; }
+          archs=$(lipo -archs "$app"/Contents/MacOS/*)
+          echo "architectures: $archs"
+          case "$archs" in *x86_64*) ;; *) echo "::error::missing x86_64 slice"; exit 1 ;; esac
+          case "$archs" in *arm64*) ;; *) echo "::error::missing arm64 slice"; exit 1 ;; esac
+          if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            codesign --verify --deep --strict --verbose=2 "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+          else
+            echo "::warning::APPLE_SIGNING_IDENTITY is not set; macOS build is unsigned"
+          fi
 
       # Build-only runs (no tag) publish nothing, so keep the Windows installers
       # as run artifacts for testing a branch before it is released.
@@ -243,7 +281,7 @@ jobs:
           # A release must carry the bundles the updater looks for; fail rather than
           # publish one it cannot use.
           for pattern in '*_x64-setup.exe' '*_x64_en-US.msi' '*_arm64-setup.exe' \
-                         '*_aarch64.dmg' '*_x64.dmg' '*_aarch64.app.tar.gz' '*_x64.app.tar.gz' \
+                         '*_universal.dmg' '*_universal.app.tar.gz' \
                          '*_amd64.deb' '*_amd64.AppImage' '*_arm64.deb' '*_aarch64.AppImage' \
                          '*.x86_64.rpm' '*.aarch64.rpm' \
                          'whatRust_x86_64.flatpak' 'whatRust_aarch64.flatpak'; do

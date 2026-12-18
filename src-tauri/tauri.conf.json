@@ -35,7 +35,9 @@
       "msi"
     ],
     "macOS": {
-      "minimumSystemVersion": "12.1"
+      "minimumSystemVersion": "12.1",
+      "hardenedRuntime": true,
+      "entitlements": "Entitlements.plist"
     },
     "linux": {
       "appimage": {

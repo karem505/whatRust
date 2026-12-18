@@ -81,7 +81,10 @@ EOF
       arm64|aarch64) PAT='aarch64|arm64' ;;
       *)             PAT='x64|x86_64|intel' ;;
     esac
-    URL=$(pick "(${PAT}).*\.dmg$")
+    # Prefer the universal DMG (one signed, notarized build for both
+    # architectures); fall back to an architecture-specific one, then any DMG.
+    URL=$(pick 'universal.*\.dmg$')
+    [ -n "$URL" ] || URL=$(pick "(${PAT}).*\.dmg$")
     [ -n "$URL" ] || URL=$(pick '\.dmg$')
     [ -n "$URL" ] || { red "No .dmg asset in the latest release."; exit 1; }
     TMP=$(mktemp -d); DMG="${TMP}/${APP}.dmg"
@@ -101,7 +104,8 @@ EOF
     grn "Installing ${NAME} to /Applications…"
     rm -rf "/Applications/${NAME}"
     cp -R "$BUNDLE" /Applications/
-    # Unsigned build: clear the quarantine flag so Gatekeeper doesn't block first launch.
+    # A notarized build passes Gatekeeper on its own. If this release was built
+    # without Apple credentials it is unsigned, so clear the quarantine flag.
     xattr -dr com.apple.quarantine "/Applications/${NAME}" 2>/dev/null || true
     grn "Installed to /Applications/${NAME}"
     grn "Launch it from Launchpad or /Applications."

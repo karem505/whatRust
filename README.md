@@ -193,15 +193,24 @@ It keeps its own sandboxed WhatsApp login, separate from a `.deb` or AppImage in
 ```bash
 curl -fsSL https://raw.githubusercontent.com/karem505/whatRust/master/install.sh | sh
 ```
-Installs the AppImage to `~/.local/bin` on Linux (with an application-menu entry), or the `.dmg` app into `/Applications` on macOS (Apple Silicon). The script also clears macOS's download quarantine flag, which the unsigned build needs.
+Installs the AppImage to `~/.local/bin` on Linux (with an application-menu entry), or the universal `.dmg` into `/Applications` on macOS (Apple Silicon and Intel). Releases built with Apple Developer credentials are signed and notarized, so Gatekeeper opens them normally; for an unsigned build the script also clears macOS's download quarantine flag.
 
-> **macOS: "whatRust is damaged and can't be opened"?** The app isn't damaged. The build is not signed with an Apple Developer ID, so macOS blocks it when it was downloaded with a browser (the `.dmg` from the release page). Drag whatRust into Applications, then run this once in Terminal and open it again:
+> **macOS: "whatRust is damaged and can't be opened"?** The app isn't damaged. If this release was built without an Apple Developer ID, macOS blocks it when it was downloaded with a browser (the `.dmg` from the release page). Drag whatRust into Applications, then run this once in Terminal and open it again:
 >
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/whatRust.app
 > ```
 >
 > Installing with the `install.sh` line above avoids this. Updates installed by whatRust itself are not affected.
+
+**Verify a download** — every release ships a `SHA256SUMS` file. Compare the hash of the file you downloaded with its entry:
+
+```bash
+cd ~/Downloads
+shasum -a 256 whatRust_*_universal.dmg
+```
+
+If the two hashes match, the file is exactly what CI built, signed or not.
 
 **Windows** — one line (PowerShell):
 ```powershell
@@ -333,7 +342,7 @@ whatRust doesn't talk to WhatsApp's servers itself: it shows the official `web.w
 - **Windows unread count**: Windows tray icons ignore text labels, so the unread *number* appears only in the hover tooltip (the icon still switches to a badged variant). macOS shows the count on the Dock icon and Linux on the tray icon.
 - **Linux launcher/dock badge**: the unread count is also sent to the launcher icon via the Unity `LauncherEntry` D-Bus API (.deb, AppImage with its `install.sh` desktop entry, and Flatpak). It shows on KDE Plasma's task manager, Dash to Dock / Ubuntu Dock, Plank and Latte; stock GNOME shows no app-icon badge without one of those extensions.
 - **Notification click** focuses the window on Windows only — elsewhere use the tray icon or the global shortcut.
-- **macOS** builds are unsigned (Apple Silicon and Intel). A `.dmg` downloaded with a browser shows "whatRust is damaged" until its quarantine flag is cleared (see Install).
+- **macOS** releases ship one universal `.dmg` for Apple Silicon and Intel. When the release was built with Apple Developer credentials it is signed and notarized and opens normally; otherwise macOS shows "whatRust is damaged" after a browser download until its quarantine flag is cleared (see Install). The `SHA256SUMS` entry verifies either kind of download.
 - **macOS and Windows file drops** go directly to WhatsApp through the native webview. Drag files from Finder/File Explorer onto the open conversation; use the attach (+) button if a drag source does not provide a file the webview can read.
 - **Linux drag-and-drop limits**: up to 200 files per drop, 500 MB per file, and 500 MB per drop total. Base64 transport is decoded incrementally while files stream in, but the page must still hold the final `File` data in memory. Larger batches can always be sent via WhatsApp's attach (+) → Document picker, which is not routed through these limits. Skipped files are reported in a notification. Native drops on macOS and Windows follow WhatsApp's own attachment limits.
 - **Multiple accounts on macOS** require macOS 14+ (older macOS runs a single account); Linux and Windows are unrestricted.
@@ -365,6 +374,8 @@ whatRust collects no data and has no telemetry. It loads the official `web.whats
 ## Code signing policy
 
 Windows builds are code signed for free through the [SignPath Foundation](https://signpath.org) program: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org) (application in progress; see [#70](https://github.com/karem505/whatRust/issues/70)).
+
+macOS builds are one universal (`universal-apple-darwin`) `.dmg` for Apple Silicon and Intel. When the `APPLE_*` secrets are configured, CI signs the app with a Developer ID Application certificate, enables the hardened runtime with the microphone and camera entitlements in [`src-tauri/Entitlements.plist`](src-tauri/Entitlements.plist), and notarizes the result with Apple's notary service. Without those secrets the DMG is unsigned; the release's `SHA256SUMS` still lets anyone verify that a download is byte-for-byte what CI built.
 
 - Committers and reviewers: [karem505](https://github.com/karem505) (community pull requests are reviewed before they are merged)
 - Approvers: [karem505](https://github.com/karem505)

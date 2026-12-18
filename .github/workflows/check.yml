@@ -123,6 +123,11 @@ jobs:
       - name: AppImage runtime environment tests
         run: node --test tests/appimage-runtime.test.js
 
+      # One universal, signed/notarized macOS DMG with explicit microphone and
+      # camera entitlements instead of two architecture-specific bundles.
+      - name: macOS packaging tests
+        run: node --test tests/macos-packaging.test.js
+
       - name: appstreamcli validate (pedantic)
         if: matrix.platform == 'ubuntu-22.04'
         run: appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
