@@ -140,3 +140,49 @@ mod win {
         unsafe { RegSetValueExW(hkey, PCWSTR(name.as_ptr()), None, REG_SZ, Some(bytes)) }.ok()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn crate_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    }
+
+    #[test]
+    fn windows_installers_register_the_configured_aumid() {
+        let config: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(crate_dir().join("tauri.conf.json")).unwrap())
+                .unwrap();
+        let aumid = config["identifier"].as_str().unwrap();
+        let windows = &config["bundle"]["windows"];
+
+        let fragments = windows["wix"]["fragmentPaths"].as_array().unwrap();
+        assert!(fragments
+            .iter()
+            .any(|p| p.as_str() == Some("windows/aumid.wxs")));
+        let components = windows["wix"]["componentRefs"].as_array().unwrap();
+        assert!(components
+            .iter()
+            .any(|c| c.as_str() == Some("AumidRegistryComponent")));
+        let hooks_path = windows["nsis"]["installerHooks"].as_str().unwrap();
+
+        let wxs = fs::read_to_string(crate_dir().join("windows/aumid.wxs")).unwrap();
+        assert!(wxs.contains(&format!("Software\\Classes\\AppUserModelId\\{aumid}")));
+        assert!(wxs.contains("DisplayName"));
+        assert!(wxs.contains("ForceCreateOnInstall"));
+        assert!(wxs.contains("ForceDeleteOnUninstall"));
+
+        let hooks = fs::read_to_string(crate_dir().join(hooks_path)).unwrap();
+        assert!(hooks.contains("NSIS_HOOK_POSTINSTALL"));
+        assert!(hooks.contains("NSIS_HOOK_POSTUNINSTALL"));
+        assert!(hooks.contains(&format!("Software\\Classes\\AppUserModelId\\{aumid}")));
+        assert!(hooks.contains("SetLnkAppUserModelId"));
+        assert!(hooks.contains("$UpdateMode"));
+
+        let nsis = fs::read_to_string(crate_dir().join("windows/installer.nsi")).unwrap();
+        assert!(nsis.contains("!include \"{{installer_hooks}}\""));
+        assert!(nsis.contains("SetLnkAppUserModelId"));
+    }
+}

@@ -211,6 +211,10 @@ Downloads and runs the latest NSIS installer (`.exe`); an `.msi` is also availab
 
 **Manual download** — grab a `.flatpak`, `.AppImage`/`.deb`/`.rpm`, `.dmg`, `.exe`, or `.msi` from the [latest release](https://github.com/karem505/whatRust/releases/latest). The `.rpm` (Fedora, openSUSE; since 0.6.17) is updated by your package manager from a newer `.rpm`: whatRust tells you about a new version but does not install it itself.
 
+**Linux package repositories** — every release also updates the `whatrust-bin` AUR package (`yay -S whatrust-bin` on Arch Linux) and triggers a rebuild of the Fedora COPR repository; both package the same AppImage as the one-line installer and update on each release.
+
+**Homebrew & WinGet** — every release submits updated manifests to `homebrew-cask` (`brew install --cask whatrust`) and `microsoft/winget-pkgs` (`winget install --id Karem.whatRust --exact`), so macOS and Windows package-manager installs stay current with each release.
+
 <details>
 <summary><b>Build from source</b> (Rust + Cargo + Tauri CLI)</summary>
 

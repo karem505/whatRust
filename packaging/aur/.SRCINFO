@@ -1,0 +1,23 @@
+pkgbase = whatrust-bin
+	pkgdesc = WhatsApp desktop client built with Tauri and Rust
+	pkgver = 0.7.1
+	pkgrel = 1
+	url = https://github.com/karem505/whatRust
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	depends = gtk3
+	depends = webkit2gtk-4.1
+	depends = libayatana-appindicator
+	depends = libsecret
+	provides = whatrust
+	provides = whatRust
+	conflicts = whatrust
+	conflicts = whatRust
+	options = !strip
+	source_x86_64 = whatRust_0.7.1_amd64.AppImage::https://github.com/karem505/whatRust/releases/download/v0.7.1/whatRust_0.7.1_amd64.AppImage
+	sha256sums_x86_64 = 91d843cceb3009620c7dff30045b3079d2ae120f40500463cd7bddf2bbb7c1d7
+	source_aarch64 = whatRust_0.7.1_aarch64.AppImage::https://github.com/karem505/whatRust/releases/download/v0.7.1/whatRust_0.7.1_aarch64.AppImage
+	sha256sums_aarch64 = b5d3ecd56c10682715b6317902fff8884f0b781bedf8ac922c3e1cf0c5a1b544
+
+pkgname = whatrust-bin

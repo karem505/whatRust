@@ -1,0 +1,59 @@
+name: e2e
+
+# Headless Tauri WebDriver smoke test on pull requests: boots the real desktop
+# app under Xvfb, checks the Settings view renders (sections, navigation, modal)
+# and exercises local IPC commands. This catches settings-modal and IPC
+# regressions that the Rust/Node unit tests cannot see.
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  settings-smoke:
+    name: Headless Settings smoke (Tauri WebDriver)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      WHATRUST_BIN: ${{ github.workspace }}/src-tauri/target/debug/whatrust
+      XDG_DATA_HOME: ${{ runner.temp }}/whatrust-e2e/data
+      XDG_CONFIG_HOME: ${{ runner.temp }}/whatrust-e2e/config
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            libhunspell-dev patchelf webkit2gtk-driver xvfb dbus-x11
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Build the debug app (WebDriver target)
+        working-directory: src-tauri
+        run: cargo build --locked
+
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      - name: Run headless Settings smoke
+        run: dbus-run-session -- xvfb-run -a node tests/e2e/smoke.mjs
+        env:
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+
+      - name: Upload app log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: whatrust-e2e-log
+          path: ${{ runner.temp }}/whatrust-e2e
+          if-no-files-found: ignore

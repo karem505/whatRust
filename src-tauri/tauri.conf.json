@@ -57,6 +57,14 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "wix": {
+        "fragmentPaths": [
+          "windows/aumid.wxs"
+        ],
+        "componentRefs": [
+          "AumidRegistryComponent"
+        ]
+      },
       "nsis": {
         "languages": [
           "English",
@@ -64,7 +72,8 @@
         ],
         "installMode": "currentUser",
         "startMenuFolder": "whatRust",
-        "template": "windows/installer.nsi"
+        "template": "windows/installer.nsi",
+        "installerHooks": "windows/aumid-hooks.nsh"
       }
     }
   }
