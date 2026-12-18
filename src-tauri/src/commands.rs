@@ -232,6 +232,9 @@ pub struct SettingsView {
     /// Whether the single-window option is offered (not on Windows, where it is
     /// always on; not on macOS < 14, which stays single-account).
     pub single_window_supported: bool,
+    /// macOS only: this Mac is older than 14, so the toggle is shown disabled
+    /// with a note that one window per account is used instead.
+    pub single_window_blocked_by_old_macos: bool,
 }
 
 #[tauri::command]
@@ -256,8 +259,8 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         proxy_in_use: crate::proxy::in_use(),
         proxy_supported: crate::proxy::engine_supported(),
         single_window_active: crate::sessions::enabled(),
-        single_window_supported: !cfg!(windows)
-            && crate::window::ensure_isolation_supported().is_ok(),
+        single_window_supported: crate::sessions::supported(),
+        single_window_blocked_by_old_macos: crate::sessions::blocked_by_old_macos(),
     })
 }
 

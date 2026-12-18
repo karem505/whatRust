@@ -202,10 +202,17 @@ async function load() {
       "Requer macOS 14 (Sonoma) ou superior — este Mac não consegue manter um painel oculto conectado";
   }
   // Single-window mode (Linux/macOS): applies after a restart; menu-bar-only wins.
+  // macOS 12/13 lack the profile APIs the mode needs, so keep the switch visible
+  // but disabled with the reason instead of hiding it.
   const swRow = document.getElementById("single_window_row");
-  swRow.hidden = !s.single_window_supported;
+  const sw = document.getElementById("single_window");
   const swNote = document.getElementById("single_window_subtitle");
-  if (s.single_window_supported && !!s.single_window !== !!s.single_window_active) {
+  swRow.hidden = !s.single_window_supported && !s.single_window_blocked_by_old_macos;
+  sw.disabled = !!s.single_window_blocked_by_old_macos;
+  if (s.single_window_blocked_by_old_macos) {
+    sw.checked = false;
+    swNote.textContent = "Requer macOS 14 (Sonoma) ou superior. No macOS 12 e 13 o whatRust usa uma janela por conta.";
+  } else if (s.single_window_supported && !!s.single_window !== !!s.single_window_active) {
     swNote.textContent = s.single_window && s.menubar_only
       ? "Reinicie o whatRust para aplicar. O modo somente barra de menus tem prioridade sobre esta opção."
       : "Reinicie o whatRust para aplicar a mudança.";

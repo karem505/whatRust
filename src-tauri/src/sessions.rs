@@ -47,6 +47,21 @@ pub fn enabled() -> bool {
     cfg!(windows) || ENABLED.load(Ordering::Relaxed)
 }
 
+/// Whether the "Show all accounts in one window" option is offered at all.
+/// Windows always hosts every account in one window, so there is nothing to
+/// choose; macOS before 14 cannot create the isolated data stores the mode
+/// needs. Linux and macOS 14+ can.
+pub fn supported() -> bool {
+    !cfg!(windows) && crate::window::ensure_isolation_supported().is_ok()
+}
+
+/// macOS 12/13 cannot isolate accounts, so single-window mode is unavailable.
+/// The settings UI keeps the toggle visible but disabled with a compatibility
+/// note instead of hiding it, which looked like a missing feature.
+pub fn blocked_by_old_macos() -> bool {
+    cfg!(target_os = "macos") && !supported()
+}
+
 /// Decide the window model for this run from the saved settings. Menu-bar-only
 /// mode (macOS) wins over single-window; macOS older than 14 cannot isolate
 /// accounts, so it keeps the one-account-per-window path.
