@@ -53,12 +53,18 @@ case "$OS" in
     APPS="${HOME}/.local/share/applications"; mkdir -p "$APPS"
     cat > "${APPS}/whatrust.desktop" <<EOF
 [Desktop Entry]
+Version=1.0
 Type=Application
 Name=${APP}
+Comment=Lightweight unofficial WhatsApp Web client
+Icon=whatrust
 Exec=${OUT} %u
 Terminal=false
 Categories=Network;InstantMessaging;
+Keywords=WhatsApp;WhatsApp Web;chat;messaging;multi-account;
 MimeType=x-scheme-handler/whatsapp;
+StartupWMClass=io.github.karem505.whatRust
+X-GNOME-UsesNotifications=true
 EOF
     # Open whatsapp:// links ("Open app" buttons on websites) in whatRust, unless
     # the user already picked another handler.

@@ -9,6 +9,6 @@ Terminal=false
 MimeType=x-scheme-handler/whatsapp;
 Categories=Network;InstantMessaging;
 Keywords=WhatsApp;WhatsApp Web;chat;messaging;multi-account;
-StartupWMClass=whatrust
+StartupWMClass=io.github.karem505.whatRust
 X-GNOME-UsesNotifications=true
 X-Flatpak=io.github.karem505.whatRust

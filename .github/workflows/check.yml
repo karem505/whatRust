@@ -98,5 +98,10 @@ jobs:
       - name: notification-chime suppression tests
         run: node --test tests/suppress-web-notification-sounds.test.js
 
+      # The .deb/.rpm/AppImage/Flatpak desktop entries must agree on the
+      # whatsapp scheme handler and the app-ID window class (issue #227).
+      - name: Linux desktop entry consistency tests
+        run: node --test tests/desktop-entry.test.js
+
       - name: Profile picker helper tests
         run: node settings-ui/profiles.test.mjs

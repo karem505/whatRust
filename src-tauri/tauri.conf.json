@@ -39,11 +39,13 @@
     },
     "linux": {
       "deb": {
+        "desktopTemplate": "linux/whatrust.desktop",
         "files": {
           "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy"
         }
       },
       "rpm": {
+        "desktopTemplate": "linux/whatrust.desktop",
         "files": {
           "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy"
         }
