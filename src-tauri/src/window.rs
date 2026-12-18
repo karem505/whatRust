@@ -2210,7 +2210,7 @@ fn open_settings_window_inner(app: &AppHandle) {
 }
 
 #[cfg(not(windows))]
-fn open_settings_legacy(app: &AppHandle) {
+pub(crate) fn open_settings_legacy(app: &AppHandle) {
     if !crate::lock::is_unlocked(app) {
         crate::lock::show_lock_window(app);
         return;

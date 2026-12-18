@@ -91,6 +91,12 @@ pub fn run() {
 
     let smoke_mode =
         cfg!(debug_assertions) && std::env::var("WHATRUST_SMOKE").as_deref() == Ok("1");
+    // Linux headless WebDriver smoke: WebKit's automation session binds to the
+    // first webview created, so boot the local Settings page first. The CI job
+    // in .github/workflows/e2e.yml then verifies window boot, modal rendering
+    // and IPC without depending on WhatsApp Web being reachable.
+    let e2e_settings =
+        cfg!(target_os = "linux") && std::env::var("WHATRUST_E2E").as_deref() == Ok("settings");
     let mut context = tauri::generate_context!();
     if smoke_mode {
         context.config_mut().identifier = "com.karem.whatrust.smoke".into();
@@ -311,6 +317,10 @@ pub fn run() {
                 s.start_minimized = true;
                 settings::save(handle, &s)?;
             }
+            if e2e_settings {
+                s.start_minimized = false;
+                s.single_window = false;
+            }
             // Window model for this run (Linux/macOS opt-in; Windows always single).
             sessions::init_mode(&s);
             unread::set_show(s.show_unread_counts);
@@ -383,10 +393,18 @@ pub fn run() {
             // CPU/disk heavy, and booting every account at once slows the one
             // the user is waiting for. The rest follow once its chat list shows
             // (integration.rs), after a safety timeout, or when switched to.
-            if let Some(account) = accounts::startup_account(&f) {
-                window::open_account_window(handle, account, open_hidden)?;
+            if !e2e_settings {
+                if let Some(account) = accounts::startup_account(&f) {
+                    window::open_account_window(handle, account, open_hidden)?;
+                }
+                dlog::log("startup: startup account built, others deferred");
             }
-            dlog::log("startup: startup account built, others deferred");
+            #[cfg(not(windows))]
+            if e2e_settings {
+                // First webview => the one WebKitWebDriver automates.
+                window::open_settings_legacy(handle);
+                dlog::log("startup: e2e settings window built");
+            }
             // Idle sleep (Settings → sleep_idle_hours) for single-window mode.
             if cfg!(windows) || sessions::enabled() {
                 let sleeper = handle.clone();
@@ -396,12 +414,15 @@ pub fn run() {
                     let _ = sleeper.run_on_main_thread(move || sessions::sleep_idle(&ui));
                 });
             }
-            let deferred = handle.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(window::DEFERRED_ACCOUNTS_TIMEOUT);
-                let ui = deferred.clone();
-                let _ = deferred.run_on_main_thread(move || window::open_deferred_accounts(&ui));
-            });
+            if !e2e_settings {
+                let deferred = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(window::DEFERRED_ACCOUNTS_TIMEOUT);
+                    let ui = deferred.clone();
+                    let _ =
+                        deferred.run_on_main_thread(move || window::open_deferred_accounts(&ui));
+                });
+            }
             // tao's content view must not re-interpret keys the webview left
             // unhandled (issue #73); needs a tao window to exist.
             #[cfg(target_os = "macos")]
