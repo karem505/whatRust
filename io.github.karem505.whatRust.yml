@@ -12,6 +12,7 @@ finish-args:
   - --socket=pulseaudio
   - --device=dri
   - --filesystem=home:ro
+  # Standard downloads plus portal-granted custom download folders.
   - --filesystem=xdg-download
   - --filesystem=xdg-config/autostart:create
   - --filesystem=xdg-run/tray-icon:create
