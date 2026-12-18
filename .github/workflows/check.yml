@@ -20,6 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # Issue #227: the version strings in Cargo.toml, tauri.conf.json
+      # and the Flatpak/AppStream metadata must agree before any artifact
+      # build, so a version bump cannot leave stale metadata behind.
+      - name: Version consistency check (Cargo.toml, tauri.conf.json, AppStream/Flatpak)
+        run: python3 scripts/check-version-consistency.py
+
       - name: Install Linux deps
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -117,6 +123,11 @@ jobs:
       # it with the strict pedantic profile.
       - name: AppStream metadata tests
         run: node --test tests/appstream-metainfo.test.js
+
+      # Cross-manifest version consistency: Cargo.toml, tauri.conf.json and
+      # the Flatpak/AppStream metadata must all carry the same version.
+      - name: version-consistency tests
+        run: node --test tests/version-consistency.test.js
 
       # The AppImage AppRun hook probes host CA certificate bundles and
       # GStreamer plugin paths across Debian, Fedora, Arch and openSUSE.
