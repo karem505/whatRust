@@ -81,6 +81,8 @@ jobs:
 
       - name: privacy blur tests
         run: node --test src-tauri/resources/privacy.test.mjs
+      - name: sidebar resize tests
+        run: node --test src-tauri/resources/sidebar-resize.test.mjs
       - name: app-banner hook tests
         run: node --test src-tauri/resources/upsell.test.mjs
 
