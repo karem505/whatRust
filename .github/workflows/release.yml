@@ -106,6 +106,52 @@ jobs:
           echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
           "/c/Program Files/LLVM/bin/clang" --version | head -1
 
+      # Authenticode signing through Azure Trusted Signing. Without credentials
+      # the Windows installers stay unsigned (and the verification step only
+      # warns), matching the macOS Apple credential fallback above.
+      - name: Install Azure Trusted Signing CLI
+        if: startsWith(matrix.platform, 'windows-')
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          if [ -z "$AZURE_CLIENT_ID" ]; then
+            echo "Windows code-signing credentials are not configured; skipping Trusted Signing CLI."
+            exit 0
+          fi
+          cargo install trusted-signing-cli --locked
+
+      - name: Configure Windows Authenticode signing
+        if: startsWith(matrix.platform, 'windows-')
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CODE_SIGNING_ENDPOINT: ${{ secrets.AZURE_CODE_SIGNING_ENDPOINT }}
+          AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+          AZURE_CODE_SIGNING_PROFILE: ${{ secrets.AZURE_CODE_SIGNING_PROFILE }}
+        run: |
+          if [ -z "$AZURE_CLIENT_ID" ] || [ -z "$AZURE_CODE_SIGNING_ENDPOINT" ]; then
+            echo "Windows code-signing credentials are not configured; building unsigned installers."
+            exit 0
+          fi
+          cfg="$RUNNER_TEMP/tauri-windows-sign.json"
+          cat > "$cfg" <<EOF
+          {
+            "bundle": {
+              "windows": {
+                "digestAlgorithm": "sha256",
+                "timestampUrl": "http://timestamp.digicert.com",
+                "tsp": true,
+                "signCommand": {
+                  "cmd": "trusted-signing-cli",
+                  "args": ["-e", "$AZURE_CODE_SIGNING_ENDPOINT", "-a", "$AZURE_CODE_SIGNING_ACCOUNT", "-c", "$AZURE_CODE_SIGNING_PROFILE", "-d", "whatRust", "%1"]
+                }
+              }
+            }
+          }
+          EOF
+          echo "TAURI_SIGN_ARGS=--config $(cygpath -w "$cfg")" >> "$GITHUB_ENV"
+
       # Release notes live in the repo (docs/release-notes/<tag>.md) and become
       # the release body, so a release never goes out with an empty page.
       - name: Release notes
@@ -132,6 +178,11 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Azure Trusted Signing credentials (used by trusted-signing-cli when
+          # the Windows signing secrets above are configured).
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         with:
           # Only create a release for a version tag (pushed, or given to a manual
           # run); otherwise tagName is empty so it just builds (no release
@@ -141,7 +192,31 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: ${{ env.RELEASE_TAG != '' }}
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ env.TAURI_SIGN_ARGS }}
+
+      # Confirm the Windows binaries and installers carry a valid Authenticode
+      # signature when signing credentials are configured. Unsigned builds only
+      # warn; users verify those against SHA256SUMS.
+      - name: Verify Windows Authenticode signatures
+        if: startsWith(matrix.platform, 'windows-')
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          $files = @(Get-ChildItem src-tauri/target -Recurse -File `
+            -Include whatrust.exe,*-setup.exe,*.msi -ErrorAction SilentlyContinue)
+          if ($files.Count -eq 0) { throw "no Windows installer or executable was built" }
+          if (-not $env:AZURE_CLIENT_ID) {
+            Write-Warning "Windows signing credentials are not configured; installers are unsigned."
+            exit 0
+          }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            Write-Host "$($f.FullName): $($sig.Status)"
+            if ($sig.Status -ne 'Valid') {
+              throw "invalid Authenticode signature on $($f.FullName): $($sig.Status)"
+            }
+          }
 
       # Verify the universal app really carries both slices and, when Apple
       # credentials are configured, that its signature and notarization ticket

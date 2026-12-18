@@ -4,6 +4,16 @@ version = "0.7.1"
 edition = "2021"
 rust-version = "1.90"
 
+# Complete the Windows PE VERSIONINFO resource. tauri-build fills the
+# version/product/company/copyright fields from tauri.conf.json and Cargo;
+# these extra keys describe the executable itself so SmartScreen and
+# antivirus metadata heuristics see a normal signed-style app.
+[package.metadata.tauri-winres]
+OriginalFilename = "whatrust.exe"
+InternalName = "whatrust"
+Comments = "whatRust - multiple WhatsApp accounts in one native window"
+LegalTrademarks = "whatRust"
+
 [profile.release]
 codegen-units = 1
 lto = true

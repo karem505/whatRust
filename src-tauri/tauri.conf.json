@@ -25,6 +25,13 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "karem505",
+    "copyright": "Copyright © 2026 karem505",
+    "category": "SocialNetworking",
+    "shortDescription": "Multiple WhatsApp accounts in one app",
+    "longDescription": "whatRust runs multiple WhatsApp accounts side by side in isolated native windows, with calls, notifications, an app lock and automatic updates.",
+    "homepage": "https://github.com/karem505/whatRust",
+    "license": "MIT",
     "targets": [
       "deb",
       "rpm",
@@ -68,6 +75,9 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "tsp": true,
       "webviewInstallMode": {
         "type": "embedBootstrapper",
         "silent": true
@@ -80,6 +90,9 @@
         "installMode": "currentUser",
         "startMenuFolder": "whatRust",
         "template": "windows/installer.nsi"
+      },
+      "wix": {
+        "upgradeCode": "7b22733e-790b-5c77-9cbc-e1e8b700a7bd"
       }
     }
   }

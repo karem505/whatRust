@@ -128,6 +128,11 @@ jobs:
       - name: macOS packaging tests
         run: node --test tests/macos-packaging.test.js
 
+      # Complete PE VERSIONINFO, pinned WiX upgrade code, Authenticode signing
+      # in release CI and strict NSIS/MSI flavor matching in the updater.
+      - name: Windows packaging tests
+        run: node --test tests/windows-packaging.test.js
+
       - name: appstreamcli validate (pedantic)
         if: matrix.platform == 'ubuntu-22.04'
         run: appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
