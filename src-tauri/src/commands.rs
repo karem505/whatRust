@@ -237,6 +237,7 @@ pub fn set_settings(
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
+    let requested_sound = settings.notification_sound_file.clone();
     let mut settings = settings.sanitized();
     let stored = crate::settings::load(&app);
     // A newly chosen download folder must work now. An unchanged one is not
@@ -247,12 +248,17 @@ pub fn set_settings(
             crate::downloads::validate_dir(std::path::Path::new(dir))?;
         }
     }
-    if settings.notification_sound_file != stored.notification_sound_file {
-        if let Some(file) = &settings.notification_sound_file {
-            if !crate::sound::usable(std::path::Path::new(file)) {
-                return Err(tr("Esse arquivo de som não pode ser usado.").into());
-            }
-        }
+    // `sanitized()` already dropped an unusable sound file. If there was a
+    // working custom sound before and the new value is not it, report the bad
+    // pick instead of silently falling back; a stale stored file (now gone)
+    // was already cleared above and should not block saving other settings.
+    if stored.notification_sound_file.is_some()
+        && requested_sound != stored.notification_sound_file
+        && requested_sound
+            .as_deref()
+            .is_some_and(|f| !f.trim().is_empty() && !crate::sound::usable(std::path::Path::new(f)))
+    {
+        return Err(tr("Esse arquivo de som não pode ser usado.").into());
     }
     // The icon is only switched through choose_app_icon / reset_app_icon.
     settings.custom_icon = stored.custom_icon;
