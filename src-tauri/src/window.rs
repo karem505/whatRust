@@ -2109,6 +2109,13 @@ pub fn show_active(app: &AppHandle) {
         crate::menubar::reveal(app, None, None);
         return;
     }
+    // Startup profile picker (issue #226): after App Lock resolves, the picker
+    // is the first surface. A reveal request must not jump past it into the
+    // startup account.
+    if crate::lock::wants_startup_picker(app) {
+        crate::sessions::show_startup_picker(app);
+        return;
+    }
     if let Some(active) = app.try_state::<ActiveAccount>() {
         let label = crate::lock::guard(&active).clone();
         if app.get_webview(&label).is_some() {

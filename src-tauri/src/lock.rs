@@ -6,21 +6,78 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
+/// Deterministic startup ordering between App Lock and the startup profile
+/// picker (issue #226). The picker may only mount in `ProfileSelect`, which is
+/// reachable from `Locked` solely through successful authentication. An account
+/// is only revealed in `ActiveAccount`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupPhase {
+    Locked,
+    ProfileSelect,
+    ActiveAccount,
+}
+
+/// Startup phase from the launch settings. The lock always wins: while it is on,
+/// the picker must not mount, regardless of the profile-picker setting.
+pub fn startup_phase(lock_on_launch: bool, picker: bool) -> StartupPhase {
+    if lock_on_launch {
+        StartupPhase::Locked
+    } else if picker {
+        StartupPhase::ProfileSelect
+    } else {
+        StartupPhase::ActiveAccount
+    }
+}
+
+/// Phase after successful authentication. Only `Locked` advances; a picker
+/// configured for this launch becomes `ProfileSelect`, everything else opens
+/// the startup account directly.
+pub fn unlocked_phase(phase: StartupPhase, picker: bool) -> StartupPhase {
+    match phase {
+        StartupPhase::Locked if picker => StartupPhase::ProfileSelect,
+        StartupPhase::Locked => StartupPhase::ActiveAccount,
+        phase => phase,
+    }
+}
+
 /// Runtime lock state. `unlocked == false` means the app is locked.
 pub struct LockState {
     pub unlocked: Mutex<bool>,
     /// Labels of windows hidden by `lock_now`, to re-show on `unlock`.
     pub hidden: Mutex<Vec<String>>,
+    /// Startup state machine; see [`StartupPhase`].
+    pub startup: Mutex<StartupPhase>,
     prompt_requested: AtomicBool,
 }
 
 impl LockState {
-    pub fn new(unlocked: bool) -> Self {
+    pub fn new(unlocked: bool, startup: StartupPhase) -> Self {
         Self {
             unlocked: Mutex::new(unlocked),
             hidden: Mutex::new(Vec::new()),
+            startup: Mutex::new(startup),
             prompt_requested: AtomicBool::new(false),
         }
+    }
+}
+
+/// Current startup phase. Defaults to `ActiveAccount` before setup runs, so no
+/// caller accidentally holds the UI back.
+pub fn startup_phase_now(app: &AppHandle) -> StartupPhase {
+    app.try_state::<LockState>()
+        .map(|s| *guard(&s.startup))
+        .unwrap_or(StartupPhase::ActiveAccount)
+}
+
+/// Whether the shell should show the startup profile picker instead of an
+/// account. Only true once authentication has resolved.
+pub fn wants_startup_picker(app: &AppHandle) -> bool {
+    startup_phase_now(app) == StartupPhase::ProfileSelect
+}
+
+pub fn set_startup_phase(app: &AppHandle, phase: StartupPhase) {
+    if let Some(s) = app.try_state::<LockState>() {
+        *guard(&s.startup) = phase;
     }
 }
 
@@ -199,6 +256,20 @@ fn unlock_on_main(app: &AppHandle) {
     state.prompt_requested.store(false, Ordering::SeqCst);
     crate::notify::on_unlock(app);
     *guard(&state.unlocked) = true;
+    // Authentication is the only exit from `Locked` (issue #226): advance the
+    // startup state machine here so the profile picker can only mount now,
+    // never while the lock screen is still up.
+    let phase = unlocked_phase(
+        *guard(&state.startup),
+        crate::sessions::startup_picker_pending(),
+    );
+    *guard(&state.startup) = phase;
+    let show_picker = phase == StartupPhase::ProfileSelect;
+    if show_picker {
+        // The picker wins over an account activation that arrived while locked.
+        crate::sessions::take_startup_picker();
+        crate::sessions::discard_pending(app);
+    }
     if let Some(w) = app.get_webview_window("lock") {
         let _ = w.destroy();
     }
@@ -208,11 +279,15 @@ fn unlock_on_main(app: &AppHandle) {
         // menu-bar mode) must not pop open on unlock; the tray icon is the
         // app's entry point there.
         #[cfg(target_os = "macos")]
-        if crate::menubar::enabled(app) {
+        if crate::menubar::enabled(app) && !show_picker {
             crate::links::flush_pending(app);
             return;
         }
-        crate::window::show_active(app);
+        if show_picker {
+            crate::sessions::show_startup_picker(app);
+        } else {
+            crate::window::show_active(app);
+        }
     } else {
         for label in hidden {
             // A menu-bar window goes back to how it was: presented panel or dismissed.
@@ -227,8 +302,11 @@ fn unlock_on_main(app: &AppHandle) {
                 }
             }
         }
+        if show_picker {
+            crate::sessions::show_startup_picker(app);
+        }
     }
-    if crate::sessions::enabled() {
+    if !show_picker && crate::sessions::enabled() {
         crate::sessions::restore_pending(app);
     }
     crate::links::flush_pending(app);
@@ -352,5 +430,36 @@ mod tests {
         assert!(is_lock_label("lock"));
         assert!(!is_lock_label("settings"));
         assert!(!is_lock_label("wa-default"));
+    }
+
+    #[test]
+    fn startup_phase_never_mounts_the_picker_while_locked() {
+        assert_eq!(startup_phase(true, true), StartupPhase::Locked);
+        assert_eq!(startup_phase(true, false), StartupPhase::Locked);
+        assert_eq!(startup_phase(false, true), StartupPhase::ProfileSelect);
+        assert_eq!(startup_phase(false, false), StartupPhase::ActiveAccount);
+    }
+
+    #[test]
+    fn startup_picker_only_appears_after_unlocking() {
+        // Locked -> ProfileSelect only through authentication, and only when a
+        // picker was configured for this launch.
+        assert_eq!(
+            unlocked_phase(StartupPhase::Locked, true),
+            StartupPhase::ProfileSelect
+        );
+        assert_eq!(
+            unlocked_phase(StartupPhase::Locked, false),
+            StartupPhase::ActiveAccount
+        );
+        // Re-locking a run that already passed the picker does not bring it back.
+        assert_eq!(
+            unlocked_phase(StartupPhase::ActiveAccount, true),
+            StartupPhase::ActiveAccount
+        );
+        assert_eq!(
+            unlocked_phase(StartupPhase::ProfileSelect, true),
+            StartupPhase::ProfileSelect
+        );
     }
 }

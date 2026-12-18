@@ -33,6 +33,43 @@ pub fn request_startup_picker(on: bool) {
     PICKER_PENDING.store(on, Ordering::Relaxed);
 }
 
+/// Whether the startup profile picker still has to mount. The unlock path reads
+/// this to decide between the picker and the startup account (issue #226).
+pub fn startup_picker_pending() -> bool {
+    PICKER_PENDING.load(Ordering::Relaxed)
+}
+
+/// Consume a pending startup picker request.
+pub fn take_startup_picker() -> bool {
+    PICKER_PENDING.swap(false, Ordering::Relaxed)
+}
+
+/// Drop a queued account activation. The startup picker wins over a request
+/// that arrived while the app was locked, so no stale account opens later.
+pub fn discard_pending(app: &AppHandle) {
+    *crate::lock::guard(&state(app).pending) = None;
+}
+
+/// Show the single-window shell with no account selected, so the startup profile
+/// picker is what the user lands on. Only runs in single-window mode and only
+/// after App Lock authentication has resolved (issue #226).
+pub fn show_startup_picker(app: &AppHandle) {
+    if !enabled() || !crate::lock::is_unlocked(app) {
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::lock::set_startup_phase(&handle, crate::lock::StartupPhase::ProfileSelect);
+        *crate::lock::guard(&state(&handle).main_active) = None;
+        if let Some(w) = handle.get_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            layout(&handle, "main");
+            let _ = w.set_focus();
+        }
+    });
+}
+
 /// True when the window's own top bar must be shown for this account view. With
 /// the in-page controls off nothing else can offer the account switcher and
 /// Settings, so the bar is there from the start instead of waiting for a
@@ -420,14 +457,23 @@ pub fn open_account(app: &AppHandle, account: &Account, hidden: bool) -> tauri::
     let parent = initialize(app, hidden)?;
     let label = accounts::window_label(&account.id);
     // The first account of a run stays built (it keeps connecting in the
-    // background) but is not selected, so the picker shows.
-    let picker = PICKER_PENDING.swap(false, Ordering::Relaxed);
+    // background) but is not selected, so the picker shows. While App Lock is
+    // still up the request stays pending and the account is left unselected;
+    // `unlock` mounts the picker through `show_startup_picker` (issue #226).
+    let picker_requested = PICKER_PENDING.load(Ordering::Relaxed);
+    let picker = picker_requested && crate::lock::is_unlocked(app);
+    if picker {
+        PICKER_PENDING.store(false, Ordering::Relaxed);
+    }
     if app.get_webview(&label).is_none() {
         let view = crate::window::build_account_view(app, &parent, account)?;
         set_view_visible(app, &view, false);
         crate::lock::guard(&state(app).last_seen).insert(label.clone(), std::time::Instant::now());
     }
-    if picker {
+    if picker_requested {
+        if picker {
+            crate::lock::set_startup_phase(app, crate::lock::StartupPhase::ProfileSelect);
+        }
         layout(app, "main");
         return Ok(());
     }
@@ -462,6 +508,8 @@ fn activate_on_main(app: &AppHandle, label: &str) {
         crate::lock::show_lock_window(app);
         return;
     }
+    // An account is now the active surface: the startup picker (if any) is done.
+    crate::lock::set_startup_phase(app, crate::lock::StartupPhase::ActiveAccount);
     if app.get_webview(label).is_none() {
         // Switched to an account the staggered startup has not built yet.
         let account = accounts::id_from_label(label).and_then(|id| {

@@ -344,19 +344,25 @@ pub fn run() {
             // App lock: decide the initial state and whether to start hidden.
             let lock_cfg = applock::load(handle);
             let lock_on_launch = lock_cfg.should_lock_on_launch();
-            handle.manage(lock::LockState::new(!lock_on_launch));
-            let open_hidden = start_hidden || lock_on_launch;
-
             // Several accounts: land on the profile picker instead of one chat
             // (Settings → show_profile_picker). Not in the smoke test, which
-            // expects the startup account on screen.
-            sessions::request_startup_picker(
-                !smoke_mode && s.show_profile_picker && f.accounts.len() > 1,
-            );
+            // expects the startup account on screen. The picker lives in the
+            // single-window shell, so it is only requested for that model.
+            let startup_picker =
+                !smoke_mode && s.show_profile_picker && f.accounts.len() > 1 && sessions::enabled();
+            // Deterministic startup order (issue #226): a locked launch stays
+            // `Locked` until authentication; only then may the picker mount.
+            let phase = lock::startup_phase(lock_on_launch, startup_picker);
+            handle.manage(lock::LockState::new(!lock_on_launch, phase));
+            let open_hidden = start_hidden || lock_on_launch;
+            sessions::request_startup_picker(startup_picker);
+
             let startup_label =
                 accounts::startup_account(&f).map(|account| accounts::window_label(&account.id));
-            if let Some(label) = &startup_label {
-                *crate::lock::guard(&handle.state::<accounts::ActiveAccount>()) = label.clone();
+            if !startup_picker {
+                if let Some(label) = &startup_label {
+                    *crate::lock::guard(&handle.state::<accounts::ActiveAccount>()) = label.clone();
+                }
             }
             #[cfg(target_os = "macos")]
             {
