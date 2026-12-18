@@ -57,6 +57,9 @@ jobs:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     permissions:
       contents: write
+      # id-token: write is required by actions/attest-build-provenance to
+      # mint the OIDC token for the SLSA provenance attestation.
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -158,6 +161,16 @@ jobs:
           }
           EOF
           echo "TAURI_SIGN_ARGS=--config $(cygpath -w "$cfg")" >> "$GITHUB_ENV"
+
+      # Issue #227: audit-ready builds. cargo-auditable embeds the exact
+      # dependency tree into the built binaries (scannable later with
+      # `cargo audit bin`); cargo-cyclonedx emits a CycloneDX SBOM from the
+      # workspace manifests.
+      - name: Install audit tools (cargo-auditable, cargo-cyclonedx)
+        shell: bash
+        run: |
+          cargo install cargo-auditable --locked
+          cargo install cargo-cyclonedx --locked
 
       # Release notes live in the repo (docs/release-notes/<tag>.md) and become
       # the release body, so a release never goes out with an empty page.
@@ -285,6 +298,29 @@ jobs:
             fi
           done
 
+      # Issue #227: CycloneDX SBOM for the workspace, published as a release
+      # asset next to the binaries it describes.
+      - name: Generate CycloneDX SBOM
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd src-tauri
+          cargo cyclonedx --format json --override-filename whatRust.cyclonedx.json
+          if [ -n "$RELEASE_TAG" ]; then
+            gh release upload "$RELEASE_TAG" whatRust.cyclonedx.json --clobber
+          fi
+
+      # Issue #227: GitHub Artifact Attestations. attest-build-provenance
+      # generates SLSA provenance (slsa-provenance) attestations for every
+      # built binary and bundle.
+      - name: Attest build artifacts (slsa-provenance)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            src-tauri/target/**/release/whatrust*
+            src-tauri/target/**/release/bundle/**
+
   flatpak:
     name: Flatpak (${{ matrix.variant.arch }})
     needs: prepare
@@ -366,7 +402,8 @@ jobs:
                          '*_universal.dmg' '*_universal.app.tar.gz' \
                          '*_amd64.deb' '*_amd64.AppImage' '*_arm64.deb' '*_aarch64.AppImage' \
                          '*.x86_64.rpm' '*.aarch64.rpm' \
-                         'whatRust_x86_64.flatpak' 'whatRust_aarch64.flatpak'; do
+                         'whatRust_x86_64.flatpak' 'whatRust_aarch64.flatpak' \
+                         'whatRust.cyclonedx.json'; do
             compgen -G "release-assets/$pattern" >/dev/null \
               || { echo "::error::release $RELEASE_TAG has no asset matching $pattern"; exit 1; }
           done
