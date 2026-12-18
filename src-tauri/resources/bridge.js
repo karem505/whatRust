@@ -4,6 +4,29 @@
   // Interface language, injected by Rust and re-set live on a language change.
   function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
 
+  // 0) Deep-link navigation bridge (issue #226, item 4). Rust maps an external
+  //    whatsapp:// or wa.me link to a sanitized WhatsApp Web URL and dispatches
+  //    it here. Re-validate origin/credentials in the page before navigating so
+  //    even a malformed bridge message can never leave WhatsApp Web.
+  window.__whatrustNavigate = function (target) {
+    try {
+      var raw = String(target == null ? "" : target);
+      var u = new URL(raw, window.location.href || "https://web.whatsapp.com/");
+      if (u.protocol !== "https:" || u.hostname.toLowerCase() !== "web.whatsapp.com") return "REJECT";
+      if (u.port && u.port !== "443") return "REJECT";
+      if (u.username || u.password) return "REJECT";
+      var href = u.href;
+      try {
+        window.dispatchEvent(new CustomEvent("whatrust:navigate", { detail: { url: href } }));
+      } catch (e) {}
+      if (window.location && typeof window.location.assign === "function") window.location.assign(href);
+      else window.location.href = href;
+      return "OK";
+    } catch (e) {
+      return "ERR";
+    }
+  };
+
   // 0a) Scrollbars (WebView2 / WebKitGTK only). WhatsApp Web's chat list and
   //     conversation panes have no scrollbar styling of their own, so the
   //     native webviews fall back to their unstyled system scrollbar: a

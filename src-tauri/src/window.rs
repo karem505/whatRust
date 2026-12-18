@@ -184,6 +184,14 @@ macro_rules! account_webview {
             // Belt-and-braces: cancel any `file://` navigation so a stray drop can never
             // navigate the window away and tear down the live WhatsApp session.
             .on_navigation(|url| url.scheme() != "file")
+            // Deep links that arrived while the page was still loading (cold
+            // start or App Lock unlock): once WhatsApp Web has loaded, hand the
+            // queued route to the navigation bridge.
+            .on_page_load(|webview, payload| {
+                if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                    crate::links::flush_pending(webview.app_handle());
+                }
+            })
             // Links (issue #30). WhatsApp opens every chat link in a new tab
             // (`target="_blank"` / `window.open`). Unanswered, the system webview drops
             // that request (WKWebView, WebKitGTK) or opens nothing useful, so a click

@@ -69,21 +69,72 @@ pub fn link_from_args<S: AsRef<str>>(args: &[S]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A navigation target we are allowed to send to an account webview. The parser
+/// above can only produce WhatsApp Web URLs; this second check also protects the
+/// bridge/fallback path if a target was persisted or crafted another way.
+pub fn is_whatsapp_web_target(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("web.whatsapp.com"))
+        && url.port().is_none_or(|p| p == 443)
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+/// The bridge call that hands a sanitized target to the page. If bridge.js has
+/// not loaded yet (cold start), the expression returns WAIT so Rust can fall
+/// back to a direct navigation instead of dropping the link. The target is
+/// JSON-encoded so a `text=` query can never break out into JS.
+fn navigation_bridge_js(target: &str) -> String {
+    let quoted = serde_json::to_string(target).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        "(function(){{try{{if(typeof window.__whatrustNavigate!=='function')return 'WAIT';return String(window.__whatrustNavigate({quoted}));}}catch(e){{return 'ERR';}}}})()"
+    )
+}
+
 /// One deferred navigation target. Kept behind a mutex so a link arriving on a
 /// second-instance thread cannot race the unlock handler.
 #[derive(Default)]
-struct Pending(Mutex<Option<String>>);
+struct PendingState {
+    target: Option<String>,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct Pending(Mutex<PendingState>);
 
 impl Pending {
-    fn stash(&self, target: String) {
-        *crate::lock::guard(&self.0) = Some(target);
+    fn stash(&self, target: String) -> u64 {
+        let mut state = crate::lock::guard(&self.0);
+        state.generation = state.generation.wrapping_add(1);
+        state.target = Some(target);
+        state.generation
     }
+    #[allow(dead_code)]
     fn take(&self) -> Option<String> {
-        crate::lock::guard(&self.0).take()
+        crate::lock::guard(&self.0).target.take()
+    }
+    fn take_generation(&self) -> Option<(u64, String)> {
+        let mut state = crate::lock::guard(&self.0);
+        let target = state.target.take()?;
+        Some((state.generation, target))
+    }
+    fn restore_if_absent(&self, generation: u64, target: String) {
+        let mut state = crate::lock::guard(&self.0);
+        if state.generation == generation && state.target.is_none() {
+            state.target = Some(target);
+        }
+    }
+    fn is_current_generation(&self, generation: u64) -> bool {
+        crate::lock::guard(&self.0).generation == generation
     }
 }
 
-static PENDING: Pending = Pending(Mutex::new(None));
+static PENDING: Pending = Pending(Mutex::new(PendingState {
+    target: None,
+    generation: 0,
+}));
 
 /// Open a WhatsApp link from outside the app (command line, single-instance
 /// relaunch, macOS open-URL event): load the chat in the active account's window
@@ -93,37 +144,68 @@ static PENDING: Pending = Pending(Mutex::new(None));
 ///
 /// While App Lock is active the sanitized target waits until `flush_pending`
 /// runs after authentication, so the hidden session is never navigated behind
-/// the lock screen and the click is not lost.
+/// the lock screen and the click is not lost. Both cold starts and the
+/// single-instance callback go through this same path.
 pub fn open_from_outside(app: &AppHandle, raw: &str) {
     match whatsapp_web_url(raw) {
         Some(target) => {
+            PENDING.stash(target.to_string());
             if !crate::lock::is_unlocked(app) {
-                PENDING.stash(target.to_string());
                 crate::dlog::log("links: WhatsApp link queued until App Lock unlocks");
             } else {
                 crate::dlog::log("links: opening a WhatsApp link in-app");
-                if let Some(win) = active_account_window(app) {
-                    let _ = win.navigate(target);
-                }
             }
         }
         None => crate::dlog::log("links: unrecognized WhatsApp link, focusing only"),
     }
     // Defers to the lock screen when locked, like every other "reveal" path.
+    // Raising the window first also makes sure a minimized/tray instance comes
+    // forward before the bridge event reaches its active webview.
     crate::window::show_main(app);
+    flush_pending(app);
 }
 
-/// Navigate the active account to any WhatsApp link queued while locked. Called
-/// once authentication completes; a no-op when nothing is waiting.
+/// Send any queued WhatsApp link to the active account. Called after App Lock
+/// authentication, after a WhatsApp page finishes loading, and right after a
+/// warm second-instance handoff. A no-op when nothing is waiting or locked.
 pub fn flush_pending(app: &AppHandle) {
-    let Some(target) = PENDING.take() else {
+    if !crate::lock::is_unlocked(app) {
+        return;
+    }
+    let Some((generation, target)) = PENDING.take_generation() else {
         return;
     };
-    if let Ok(url) = Url::parse(&target) {
-        if let Some(win) = active_account_window(app) {
-            crate::dlog::log("links: opening queued WhatsApp link in-app");
-            let _ = win.navigate(url);
+    let Ok(url) = Url::parse(&target) else {
+        crate::dlog::log("links: discarded a malformed pending link");
+        return;
+    };
+    if !is_whatsapp_web_target(&url) {
+        crate::dlog::log("links: discarded a pending link outside WhatsApp Web");
+        return;
+    }
+    let Some(win) = active_account_window(app) else {
+        PENDING.restore_if_absent(generation, target);
+        return;
+    };
+    crate::dlog::log("links: dispatching WhatsApp navigation to the active account");
+    let js = navigation_bridge_js(url.as_str());
+    let fallback_url = url.clone();
+    let fallback_win = win.clone();
+    let result = win.eval_with_callback(js, move |ack| {
+        if ack.contains("OK") {
+            crate::dlog::log("links: navigation bridge accepted WhatsApp link");
+        } else if ack.contains("REJECT") {
+            crate::dlog::log("links: navigation bridge rejected unsafe target");
+        } else if PENDING.is_current_generation(generation) {
+            // Bridge not ready yet (cold start) or errored: navigate directly so
+            // the click is still honoured and query parameters stay intact.
+            crate::dlog::log("links: navigation bridge unavailable, using direct navigation");
+            let _ = fallback_win.navigate(fallback_url.clone());
         }
+    });
+    if result.is_err() && PENDING.is_current_generation(generation) {
+        crate::dlog::log("links: bridge eval failed, using direct navigation");
+        let _ = win.navigate(url);
     }
 }
 
@@ -291,5 +373,51 @@ mod tests {
             Some("https://web.whatsapp.com/send?phone=2")
         );
         assert_eq!(pending.take(), None);
+    }
+
+    #[test]
+    fn only_whatsapp_web_targets_are_dispatched() {
+        let ok = Url::parse("https://web.whatsapp.com/send?phone=15551234567").unwrap();
+        assert!(is_whatsapp_web_target(&ok));
+        for bad in [
+            "http://web.whatsapp.com/send?phone=1",
+            "https://evil.example/send?phone=1",
+            "https://web.whatsapp.com.evil.example/send?phone=1",
+            "https://user:pass@web.whatsapp.com/send?phone=1",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                !is_whatsapp_web_target(&Url::parse(bad).unwrap()),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn bridge_js_escapes_the_sanitized_target() {
+        let js = navigation_bridge_js(
+            "https://web.whatsapp.com/send?phone=1&text=%22%3C%2Fscript%3E",
+        );
+        assert!(js.contains("window.__whatrustNavigate("));
+        assert!(js.contains("https://web.whatsapp.com/send?phone=1&text=%22%3C%2Fscript%3E"));
+        let injected = navigation_bridge_js("https://web.whatsapp.com/\";alert(1);//");
+        assert!(injected.contains(r#"https://web.whatsapp.com/\";alert(1);//"#));
+        assert!(!injected.contains(r#"window.__whatrustNavigate("https://web.whatsapp.com/";"#));
+    }
+
+    #[test]
+    fn stale_dispatch_cannot_overwrite_a_newer_pending_link() {
+        let pending = Pending::default();
+        let old = pending.stash("https://web.whatsapp.com/send?phone=1".into());
+        let (gen, target) = pending.take_generation().unwrap();
+        assert_eq!(gen, old);
+        assert_eq!(target, "https://web.whatsapp.com/send?phone=1");
+        let new = pending.stash("https://web.whatsapp.com/send?phone=2".into());
+        pending.restore_if_absent(old, target);
+        assert_eq!(
+            pending.take_generation().map(|(_, t)| t).as_deref(),
+            Some("https://web.whatsapp.com/send?phone=2")
+        );
+        assert!(new > old);
     }
 }
