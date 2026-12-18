@@ -11,16 +11,18 @@ provides=('whatrust' 'whatRust')
 conflicts=('whatrust' 'whatRust')
 options=('!strip')
 
-if [[ "$CARCH" == "x86_64" ]]; then
-  _asset_arch="amd64"
-else
-  _asset_arch="$CARCH"
-fi
-
-source=("whatRust_${pkgver}_${_asset_arch}.AppImage::https://github.com/karem505/whatRust/releases/download/v${pkgver}/whatRust_${pkgver}_${_asset_arch}.AppImage")
-sha256sums=('SKIP')
+source_x86_64=("whatRust_${pkgver}_amd64.AppImage::https://github.com/karem505/whatRust/releases/download/v${pkgver}/whatRust_${pkgver}_amd64.AppImage")
+source_aarch64=("whatRust_${pkgver}_aarch64.AppImage::https://github.com/karem505/whatRust/releases/download/v${pkgver}/whatRust_${pkgver}_aarch64.AppImage")
+sha256sums_x86_64=('91d843cceb3009620c7dff30045b3079d2ae120f40500463cd7bddf2bbb7c1d7')
+sha256sums_aarch64=('b5d3ecd56c10682715b6317902fff8884f0b781bedf8ac922c3e1cf0c5a1b544')
 
 package() {
+  case "$CARCH" in
+    x86_64) _asset_arch="amd64" ;;
+    aarch64) _asset_arch="aarch64" ;;
+    *) echo "Unsupported architecture: $CARCH" >&2; exit 1 ;;
+  esac
+
   install -Dm755 "${srcdir}/whatRust_${pkgver}_${_asset_arch}.AppImage" \
     "${pkgdir}/opt/whatrust/whatrust.AppImage"
   install -Dm644 /dev/null "${pkgdir}/usr/share/applications/whatrust.desktop"

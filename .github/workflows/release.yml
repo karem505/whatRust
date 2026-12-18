@@ -253,3 +253,76 @@ jobs:
 
           # Publishing also creates the tag when a manual run cut the release.
           gh release edit "$RELEASE_TAG" --draft=false --latest
+
+  # Arch AUR and Fedora COPR consume the published release, so they run after
+  # publish-flatpak has attached SHA256SUMS and flipped the draft to published.
+  # Configure AUR_SSH_PRIVATE_KEY (private key of the AUR account) and
+  # COPR_WEBHOOK (the project's GitHub webhook URL from copr.fedorainfracloud.org)
+  # as repository secrets to enable the corresponding publishing steps.
+  publish-linux-repos:
+    name: Publish Linux repositories (AUR & COPR)
+    if: needs.prepare.outputs.tag != ''
+    needs: [prepare, publish-flatpak]
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY || secrets.AUR_SSH_KEY }}
+      COPR_WEBHOOK: ${{ secrets.COPR_WEBHOOK || secrets.COPR_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download release checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir release-assets --clobber
+
+      - name: Update AUR PKGBUILD and .SRCINFO
+        run: |
+          set -euo pipefail
+          bash scripts/update-aur.sh "$RELEASE_TAG" release-assets/SHA256SUMS packaging/aur
+
+      - name: Publish AUR package
+        if: env.AUR_SSH_PRIVATE_KEY != ''
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$HOME/.ssh/aur"
+          chmod 600 "$HOME/.ssh/aur"
+          ssh-keyscan -H aur.archlinux.org >> "$HOME/.ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/whatrust-bin.git aur-repo
+          cp packaging/aur/PKGBUILD packaging/aur/.SRCINFO aur-repo/
+          cd aur-repo
+          git config user.name "whatRust Release Bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR package is already up to date"
+          else
+            git commit -m "Update to ${RELEASE_TAG#v}"
+            git push origin master
+          fi
+
+      - name: Publish Fedora COPR package
+        if: env.COPR_WEBHOOK != ''
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            --request POST \
+            --header 'Content-Type: application/json' \
+            --data "{\"ref\":\"refs/tags/${RELEASE_TAG}\",\"tag\":\"${RELEASE_TAG}\",\"clone_url\":\"https://github.com/${GITHUB_REPOSITORY}.git\"}" \
+            "$COPR_WEBHOOK"
+
+      - name: Report skipped Linux repository credentials
+        if: env.AUR_SSH_PRIVATE_KEY == '' || env.COPR_WEBHOOK == ''
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::notice::AUR_SSH_PRIVATE_KEY is not configured; skipped AUR publishing."
+          fi
+          if [ -z "$COPR_WEBHOOK" ]; then
+            echo "::notice::COPR_WEBHOOK is not configured; skipped COPR publishing."
+          fi
