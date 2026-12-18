@@ -3,6 +3,7 @@ name = "whatrust"
 version = "0.7.1"
 edition = "2021"
 rust-version = "1.90"
+license = "MIT"
 
 # Complete the Windows PE VERSIONINFO resource. tauri-build fills the
 # version/product/company/copyright fields from tauri.conf.json and Cargo;

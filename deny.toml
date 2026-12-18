@@ -1,0 +1,33 @@
+# cargo-deny configuration for the whatRust dependency graph
+# (src-tauri/Cargo.toml). cargo-deny finds this file by walking up from the
+# manifest directory.
+
+[advisories]
+version = 2
+
+[bans]
+multiple-versions = "warn"
+
+[licenses]
+version = 2
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
