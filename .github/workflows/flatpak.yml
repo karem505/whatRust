@@ -7,6 +7,33 @@ on:
   workflow_dispatch:
 
 jobs:
+  lint:
+    name: Flatpak lint & offline sources
+    runs-on: ubuntu-24.04
+    container:
+      # Current Flathub linter image, independent of the runtime used to build.
+      image: ghcr.io/flathub/flatpak-builder-lint:latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+
+      # Flathub's linter checks the manifest against submission rules
+      # (sandbox permissions, app ID, runtime, metadata). It is kept separate
+      # from the slower flatpak-builder job so a manifest regression fails fast.
+      - name: flatpak-builder-lint (manifest)
+        run: flatpak-builder-lint manifest io.github.karem505.whatRust.yml
+
+      # Wraps appstreamcli with Flathub's stricter metadata overrides.
+      - name: flatpak-builder-lint (AppStream)
+        run: flatpak-builder-lint appstream flatpak/io.github.karem505.whatRust.metainfo.xml
+
+      # The Flatpak build is offline (CARGO_NET_OFFLINE=true), so every
+      # registry crate in src-tauri/Cargo.lock must be vendored in
+      # flatpak/cargo-sources.json with the exact checksum.
+      - name: Verify offline Cargo sources
+        run: python3 scripts/check-flatpak-cargo-sources.py
+
   build-flatpak:
     name: Flatpak (x86_64)
     runs-on: ubuntu-24.04
