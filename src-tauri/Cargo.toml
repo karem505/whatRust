@@ -50,6 +50,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Com",         # existing (webview2 permission handler)
   "Security_Credentials_UI",  # UserConsentVerifier + result/availability enums
   "Win32_System_WinRT",       # IUserConsentVerifierInterop
+  "Win32_System_Diagnostics_Debug", # MessageBeep: fallback chime when a custom sound fails
   "Foundation",
   "Data_Xml_Dom",
   "UI_Notifications",               # async return-type plumbing

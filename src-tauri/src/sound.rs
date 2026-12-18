@@ -35,16 +35,33 @@ pub fn custom(settings: &crate::settings::Settings) -> Option<String> {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::Mutex;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
     use windows::{
         core::HSTRING,
-        Foundation::Uri,
-        Media::{Core::MediaSource, Playback::MediaPlayer},
+        Foundation::{TypedEventHandler, Uri},
+        Media::{
+            Core::MediaSource,
+            Playback::{MediaPlayer, MediaPlayerFailedEventArgs},
+        },
+        Win32::{
+            System::Diagnostics::Debug::MessageBeep,
+            UI::WindowsAndMessaging::MB_ICONASTERISK,
+        },
     };
 
     /// The player of the sound playing now: kept alive until the next one, which
     /// cuts it off, so that a burst of messages does not pile up sounds.
     static PLAYER: Mutex<Option<MediaPlayer>> = Mutex::new(None);
+
+    fn fallback(reason: &str) {
+        crate::dlog::log(&format!(
+            "notification sound: {reason}; using the system notification chime"
+        ));
+        let _ = unsafe { MessageBeep(MB_ICONASTERISK) };
+    }
 
     pub fn play(path: &str) {
         let path = path.to_string();
@@ -57,6 +74,7 @@ mod imp {
                     windows::Win32::System::Com::COINIT_MULTITHREADED,
                 )
             };
+            let failed = Arc::new(AtomicBool::new(false));
             let started = (|| -> windows::core::Result<MediaPlayer> {
                 let url = tauri::Url::from_file_path(&path).map_err(|_| {
                     windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32))
@@ -64,6 +82,19 @@ mod imp {
                 let player = MediaPlayer::new()?;
                 // Not a media session: no entry in Windows' media controls.
                 player.CommandManager()?.SetIsEnabled(false)?;
+                // A corrupt or undecodable file may fail after Play returns, so
+                // listen for that too and fall back to Windows' own chime.
+                let failed_event = failed.clone();
+                player.MediaFailed(
+                    &TypedEventHandler::<MediaPlayer, MediaPlayerFailedEventArgs>::new(
+                        move |_, _| {
+                            if !failed_event.swap(true, Ordering::SeqCst) {
+                                fallback("the chosen file could not be decoded");
+                            }
+                            Ok(())
+                        },
+                    ),
+                )?;
                 player.SetSource(&MediaSource::CreateFromUri(&Uri::CreateUri(
                     &HSTRING::from(url.as_str()),
                 )?)?)?;
@@ -77,7 +108,11 @@ mod imp {
                         let _ = p.Close();
                     }
                 }
-                Err(e) => crate::dlog::log(&format!("notification sound: {e}")),
+                Err(e) => {
+                    if !failed.swap(true, Ordering::SeqCst) {
+                        fallback(&e.to_string());
+                    }
+                }
             }
         });
     }
