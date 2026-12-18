@@ -383,7 +383,13 @@ pub fn from_event(
             label,
             &id,
             identity,
-            os_notify(app, &title, &body, icon.as_deref()),
+            os_notify(
+                app,
+                &title,
+                &body,
+                icon.as_deref(),
+                crate::accounts::id_from_label(label),
+            ),
         );
     }
 }
@@ -514,7 +520,7 @@ pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Pa
     );
     #[cfg(not(windows))]
     {
-        let _ = os_notify(app, title, body, icon);
+        let _ = os_notify(app, title, body, icon, None);
     }
 }
 
@@ -538,7 +544,13 @@ fn desktop_entry(flatpak_id: Option<&str>, appimage: bool) -> String {
 /// desktop file (`desktop-entry`), uses normal urgency and the instant-message
 /// category. The notification plugin sends none of these.
 #[cfg(target_os = "linux")]
-fn os_notify(_app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> bool {
+fn os_notify(
+    app: &AppHandle,
+    title: &str,
+    body: &str,
+    icon: Option<&Path>,
+    account_id: Option<&str>,
+) -> bool {
     use notify_rust::{Hint, Notification, Urgency};
     let mut n = Notification::new();
     n.appname("whatRust")
@@ -554,8 +566,27 @@ fn os_notify(_app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> 
         Some(p) => n.icon(&p.to_string_lossy()),
         None => n.auto_icon(),
     };
+    // A notification body click is reported as the "default" action. Register it
+    // so the click stays deliverable across notification daemons, then route it
+    // to the account that produced the message (issue #226, item 1).
+    if account_id.is_some() {
+        n.action("default", "");
+    }
     match n.show() {
-        Ok(_) => true,
+        Ok(handle) => {
+            if let Some(id) = account_id {
+                let click = app.clone();
+                let id = id.to_string();
+                std::thread::spawn(move || {
+                    handle.wait_for_action(move |action| {
+                        if action == "default" {
+                            crate::window::reveal_notification_account(&click, Some(&id));
+                        }
+                    });
+                });
+            }
+            true
+        }
         Err(e) => {
             crate::dlog::log(&format!("notification: desktop service refused it ({e})"));
             false
@@ -565,7 +596,14 @@ fn os_notify(_app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> 
 
 /// macOS: the notification plugin.
 #[cfg(target_os = "macos")]
-fn os_notify(app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> bool {
+fn os_notify(
+    app: &AppHandle,
+    title: &str,
+    body: &str,
+    icon: Option<&Path>,
+    account_id: Option<&str>,
+) -> bool {
+    let _ = account_id;
     use tauri_plugin_notification::NotificationExt;
     let mut b = app.notification().builder().title(title).body(body);
     if let Some(p) = icon {
@@ -794,6 +832,15 @@ fn windows_toast(
             }
             let click = app.clone();
             let clicked = delivery.clone();
+            // Bind the click to the account that produced the notification, not to
+            // whichever window is focused. In single-window mode the shared window
+            // is already up, so the click must also switch the active tab (issue
+            // #226, item 1).
+            let target_id = account
+                .as_deref()
+                .and_then(crate::accounts::id_from_label)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
             toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
                 move |_, _| {
                     if let Some(d) = &clicked {
@@ -804,10 +851,8 @@ fn windows_toast(
                     }
                     if open_updates {
                         crate::update_service::open_updates(&click);
-                    } else if let Some(label) = &account {
-                        crate::window::show_account(&click, label);
                     } else {
-                        crate::window::show_main(&click);
+                        crate::window::reveal_notification_account(&click, target_id.as_deref());
                     }
                     Ok(())
                 },

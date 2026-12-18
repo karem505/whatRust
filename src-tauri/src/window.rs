@@ -2026,6 +2026,34 @@ pub fn show_account(app: &AppHandle, label: &str) {
     }
 }
 
+/// Bring the account that produced a notification to the front.
+///
+/// A notification click is bound to the *originating account id*, not to
+/// whichever window happens to be focused. In single-window mode the shared
+/// window is usually already up, so raising it alone would leave whatever tab
+/// was last active on screen. Switching the active view (which publishes the
+/// switcher state in `main_active`/`ActiveAccount`) and raising/focusing the
+/// window are one operation (issue #226, item 1).
+pub fn reveal_notification_account(app: &AppHandle, account_id: Option<&str>) {
+    let Some(label) = notification_target_label(account_id) else {
+        show_main(app);
+        return;
+    };
+    if crate::sessions::enabled() {
+        crate::sessions::activate(app, &label);
+    } else {
+        show_account(app, &label);
+    }
+}
+
+/// The label a notification click targets, or `None` when the click carries no
+/// account (an update/app notice, which only raises the window).
+pub fn notification_target_label(account_id: Option<&str>) -> Option<String> {
+    account_id
+        .filter(|id| !id.is_empty())
+        .map(accounts::window_label)
+}
+
 #[cfg(not(windows))]
 fn show_account_legacy(app: &AppHandle, label: &str) {
     if !crate::lock::is_unlocked(app) {
@@ -2246,10 +2274,25 @@ mod tests {
     use super::{
         base64_encode, drop_ack_failed, drop_msg_begin, drop_msg_chunk_prefix_parts,
         drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin, mime_for,
-        plan_drop, run_drop_queue, safari_ua, stream_chunks, summarize_skips, toggle_decision,
-        DropSkips, StreamAbort, ToggleAct, CHUNKS_PER_EVAL, DROP_CHUNK_BYTES,
-        DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
+        notification_target_label, plan_drop, run_drop_queue, safari_ua, stream_chunks,
+        summarize_skips, toggle_decision, DropSkips, StreamAbort, ToggleAct, CHUNKS_PER_EVAL,
+        DROP_CHUNK_BYTES, DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
     };
+
+    #[test]
+    fn notification_click_targets_the_account_that_sent_it() {
+        assert_eq!(
+            notification_target_label(Some("acct-2")).as_deref(),
+            Some("wa-acct-2")
+        );
+        assert_eq!(
+            notification_target_label(Some("default")).as_deref(),
+            Some("wa-default")
+        );
+        // An app-level notice has no account: it only raises the active window.
+        assert_eq!(notification_target_label(None), None);
+        assert_eq!(notification_target_label(Some("")), None);
+    }
 
     #[test]
     fn per_window_drop_worker_preserves_os_event_order() {
