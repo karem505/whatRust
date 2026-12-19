@@ -76,16 +76,59 @@ pub fn dlog(msg: String) {
     crate::dlog::log(&format!("js: {msg}"));
 }
 
+/// Only files recorded inside the download folder are handed to the OS. The
+/// id already prevents a page from naming arbitrary paths; this second check
+/// keeps a wrong/engine-reported path from escaping the configured folder.
+#[cfg(not(windows))]
+fn download_path_allowed(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+    let settings = crate::settings::load(app);
+    // When a usable custom folder is configured, the file must live there; the
+    // default Downloads folder is only a fallback when the custom one is gone.
+    if let Some(dir) = crate::downloads::configured_dir(settings.download_dir.as_deref()) {
+        return crate::downloads::is_inside_dir(path, &dir);
+    }
+    app.path()
+        .download_dir()
+        .ok()
+        .is_some_and(|dir| crate::downloads::is_inside_dir(path, &dir))
+}
+
+/// Windows finishes downloads through a Save As dialog, where the user may
+/// choose any folder, so the path is already user-authorized. Still require
+/// the engine's private staging folder to be gone before opening.
+#[cfg(windows)]
+fn download_path_allowed(_app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+    !crate::downloads::is_staged(path)
+}
+
+fn checked_download_path(
+    app: &tauri::AppHandle,
+    id: u64,
+) -> Result<std::path::PathBuf, String> {
+    let downloads = app.state::<crate::downloads::Downloads>();
+    let recorded = downloads
+        .path(id)
+        .ok_or_else(|| tr("Download não encontrado").into_owned())?;
+    // Resolve the final on-disk name only now that the write has finished, so a
+    // toast action never races the engine's rename/de-dup or a delayed flush.
+    let path = crate::downloads::canonical_finished_path(&recorded);
+    if !download_path_allowed(app, &path) {
+        crate::dlog::log("download: refused a path outside the download folder");
+        return Err(tr("Download não encontrado").into_owned());
+    }
+    if path != recorded {
+        downloads.set_path(id, path.clone());
+    }
+    Ok(path)
+}
+
 /// "Open" on the download toast (issue #21). The page names a download only by
 /// the id we gave it; a program or installer is shown in its folder instead of
 /// run (see downloads.rs).
 #[tauri::command]
 pub fn open_download(app: tauri::AppHandle, id: u64) -> Result<(), String> {
     lock::require_unlocked(&app)?;
-    let path = app
-        .state::<crate::downloads::Downloads>()
-        .path(id)
-        .ok_or_else(|| tr("Download não encontrado").into_owned())?;
+    let path = checked_download_path(&app, id)?;
     if crate::downloads::is_risky(&path) {
         crate::dlog::log("download: open refused for a program, revealing instead");
         crate::opener::reveal_file(&app, path);
@@ -99,12 +142,21 @@ pub fn open_download(app: tauri::AppHandle, id: u64) -> Result<(), String> {
 #[tauri::command]
 pub fn reveal_download(app: tauri::AppHandle, id: u64) -> Result<(), String> {
     lock::require_unlocked(&app)?;
-    let path = app
-        .state::<crate::downloads::Downloads>()
-        .path(id)
-        .ok_or_else(|| tr("Download não encontrado").into_owned())?;
+    let path = checked_download_path(&app, id)?;
     crate::opener::reveal_file(&app, path);
     Ok(())
+}
+
+/// Privacy Blur state reported by each account page (privacy.js). Remote
+/// WhatsApp origin only; it carries no message content, just the on/off bit
+/// used to redact that account's OS notifications.
+#[tauri::command(async)]
+pub fn set_privacy_blur(window: tauri::Webview, app: tauri::AppHandle, active: bool) {
+    if crate::integration::remote(&window).is_err() {
+        return;
+    }
+    app.state::<crate::privacy::PrivacyBlur>()
+        .set(window.label(), active);
 }
 
 #[tauri::command(async)]
@@ -198,6 +250,9 @@ pub struct SettingsView {
     /// Whether the single-window option is offered (not on Windows, where it is
     /// always on; not on macOS < 14, which stays single-account).
     pub single_window_supported: bool,
+    /// macOS only: this Mac is older than 14, so the toggle is shown disabled
+    /// with a note that one window per account is used instead.
+    pub single_window_blocked_by_old_macos: bool,
 }
 
 #[tauri::command]
@@ -222,8 +277,8 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         proxy_in_use: crate::proxy::in_use(),
         proxy_supported: crate::proxy::engine_supported(),
         single_window_active: crate::sessions::enabled(),
-        single_window_supported: !cfg!(windows)
-            && crate::window::ensure_isolation_supported().is_ok(),
+        single_window_supported: crate::sessions::supported(),
+        single_window_blocked_by_old_macos: crate::sessions::blocked_by_old_macos(),
     })
 }
 
@@ -557,8 +612,8 @@ pub async fn pick_notification_sound(
     Ok(Some(path))
 }
 
-/// Pick a PNG, validate it, keep a copy and use it as the app icon.
-/// `false` means the picker was cancelled.
+/// Pick an image (PNG, ICO or ICNS), validate/normalize it, keep a PNG copy and
+/// use it as the app and tray icon. `false` means the picker was cancelled.
 #[tauri::command]
 pub async fn choose_app_icon(
     window: tauri::Webview,
@@ -573,7 +628,7 @@ pub async fn choose_app_icon(
         .dialog()
         .file()
         .set_title(tr("Ícone do aplicativo"))
-        .add_filter("PNG", &["png"])
+        .add_filter("PNG, ICO, ICNS", &["png", "ico", "icns"])
         .set_parent(&window.window())
         .blocking_pick_file()
     else {
@@ -701,6 +756,8 @@ pub struct AccountView {
     pub photo: Option<String>,
     /// Whether this account may raise OS notifications and play alert tones.
     pub notifications: bool,
+    /// Whether this account's notification snooze is active right now.
+    pub snooze: bool,
 }
 
 fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
@@ -723,6 +780,7 @@ fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
             is_default: accounts::startup_account(&f).is_some_and(|startup| startup.id == a.id),
             photo: crate::accountphoto::data_url(app, &a.id),
             notifications: a.notifications,
+            snooze: accounts::snooze_active_at(&f, &a.id, accounts::unix_now()),
         })
         .collect();
     views.sort_by_key(|v| v.order);
@@ -889,6 +947,7 @@ pub async fn add_account(
         detached: false,
         photo: None,
         notifications: true,
+        snooze: false,
     })
 }
 
@@ -975,6 +1034,48 @@ pub async fn set_account_notifications(
     accounts::set_notifications(&mut f, &id, on)?;
     accounts::save(&app, &f).map_err(|e| e.to_string())?;
     crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::integration::broadcast(&app);
+    Ok(())
+}
+
+/// Start (or replace) one account's notification snooze (issue #226, item 16).
+/// `mode` is "1h", "8h" or "until". Starting a new snooze replaces any
+/// previous one for the account.
+#[tauri::command]
+pub async fn set_account_snooze(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    id: String,
+    mode: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let _guard = accounts::lock_mutations();
+    let mode = accounts::SnoozeMode::parse(&mode).ok_or_else(|| tr("Modo de snooze inválido."))?;
+    accounts::apply_snooze(&app, &id, Some(mode))?;
+    crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::tray::rebuild_menu(&app);
+    crate::integration::broadcast(&app);
+    Ok(())
+}
+
+/// Clear one account's notification snooze (unmute). Errors if the id is unknown.
+#[tauri::command]
+pub async fn unmute_account(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let _guard = accounts::lock_mutations();
+    accounts::apply_snooze(&app, &id, None)?;
+    crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::tray::rebuild_menu(&app);
     crate::integration::broadcast(&app);
     Ok(())
 }
@@ -1069,6 +1170,10 @@ pub struct LockStatus {
     pub enabled: bool,
     pub biometric_available: bool,
     pub biometric_enabled: bool,
+    /// Biometrics was turned on, but the OS enrollment/auth backend is no
+    /// longer usable (unavailable mid-session). The lock screen falls back to
+    /// the password prompt with a clear status message.
+    pub biometric_unavailable: bool,
     pub biometric_label: String,
     pub lock_on_launch: bool,
     pub lock_on_hide: bool,
@@ -1094,6 +1199,7 @@ pub fn get_lock_status(
         enabled: c.is_active(),
         biometric_available: available,
         biometric_enabled: c.biometric_enabled && available,
+        biometric_unavailable: c.biometric_enabled && !available,
         biometric_label: crate::biometric::label().to_string(),
         lock_on_launch: c.lock_on_launch,
         lock_on_hide: c.lock_on_hide,
@@ -1293,11 +1399,22 @@ pub fn unlock_biometric(window: tauri::Webview, app: tauri::AppHandle) -> Result
     if !applock::load(&app).biometric_enabled {
         return Err(tr("O desbloqueio por biometria não está ativado.").into());
     }
-    if crate::biometric::authenticate(&app, tr("Desbloquear o whatRust").as_ref())? {
-        lock::unlock(&app);
-        Ok(true)
-    } else {
-        Ok(false)
+    // Re-check availability on every attempt: enrollment/hardware/polkit can
+    // disappear mid-session, and the lock screen must fall back to the password
+    // prompt with an explicit status message instead of failing ambiguously.
+    if !matches!(
+        crate::biometric::availability(),
+        crate::biometric::Availability::Available
+    ) {
+        return Err(format!("biometric_unavailable:{}", crate::biometric::label()));
+    }
+    match crate::biometric::authenticate(&app, tr("Desbloquear o whatRust").as_ref()) {
+        Ok(true) => {
+            lock::unlock(&app);
+            Ok(true)
+        }
+        Ok(false) => Ok(false),
+        Err(_) => Err(format!("biometric_failed:{}", crate::biometric::label())),
     }
 }
 

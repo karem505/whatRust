@@ -34,10 +34,43 @@ pub struct Account {
     /// On by default; files written before it existed read as on.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Per-account notification snooze (issue #226, item 16).
+    /// Files written before it existed read as no snooze.
+    #[serde(default)]
+    pub snooze: Option<AccountSnooze>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+/// Per-account notification snooze modes (issue #226, item 16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnoozeMode {
+    OneHour,
+    EightHours,
+    UntilUnmuted,
+}
+
+impl SnoozeMode {
+    /// Parse a command-line mode token: "1h", "8h" or "until".
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "1h" => Some(SnoozeMode::OneHour),
+            "8h" => Some(SnoozeMode::EightHours),
+            "until" => Some(SnoozeMode::UntilUnmuted),
+            _ => None,
+        }
+    }
+}
+
+/// A started snooze for one account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSnooze {
+    pub mode: SnoozeMode,
+    /// Absolute unix-second end for timed modes; `None` for UntilUnmuted.
+    pub until: Option<u64>,
 }
 
 /// The persisted accounts file. `next_seq` is a monotonic counter so a removed-then
@@ -61,6 +94,7 @@ impl Default for AccountsFile {
                 order: 0,
                 store_uuid: None,
                 notifications: true,
+                snooze: None,
             }],
             next_seq: 1,
             startup_account: None,
@@ -89,6 +123,7 @@ pub fn add(f: &mut AccountsFile, name: &str) -> Account {
         order,
         store_uuid: Some(gen_store_uuid()),
         notifications: true,
+        snooze: None,
     };
     f.accounts.push(acct.clone());
     acct
@@ -150,6 +185,71 @@ pub fn notifications_on(f: &AccountsFile, label: &str) -> bool {
     id_from_label(label)
         .and_then(|id| f.accounts.iter().find(|a| a.id == id))
         .is_none_or(|a| a.notifications)
+}
+
+/// Start (or replace) the account's snooze with `mode`, using `now`
+/// (unix seconds). A timed mode ends at `now + 1h` / `now + 8h`;
+/// UntilUnmuted stays until the account is unmuted.
+pub fn start_snooze(
+    f: &mut AccountsFile,
+    id: &str,
+    mode: SnoozeMode,
+    now: u64,
+) -> Result<AccountSnooze, String> {
+    let Some(acct) = f.accounts.iter_mut().find(|a| a.id == id) else {
+        return Err(trf("Conta não encontrada: {0}", &[&id]));
+    };
+    let until = match mode {
+        SnoozeMode::OneHour => Some(now + 60 * 60),
+        SnoozeMode::EightHours => Some(now + 8 * 60 * 60),
+        SnoozeMode::UntilUnmuted => None,
+    };
+    let snooze = AccountSnooze { mode, until };
+    acct.snooze = Some(snooze.clone());
+    Ok(snooze)
+}
+
+/// Whether the account's snooze is active at `now` (unix seconds). A timed
+/// snooze is active until its end; UntilUnmuted stays active until cleared.
+pub fn snooze_active_at(f: &AccountsFile, id: &str, now: u64) -> bool {
+    f.accounts
+        .iter()
+        .find(|a| a.id == id)
+        .and_then(|a| a.snooze.as_ref())
+        .is_some_and(|s| s.until.is_none_or(|u| now < u))
+}
+
+/// Clear the account's snooze (unmute). Errors if the id is unknown.
+pub fn clear_snooze(f: &mut AccountsFile, id: &str) -> Result<(), String> {
+    let Some(acct) = f.accounts.iter_mut().find(|a| a.id == id) else {
+        return Err(trf("Conta não encontrada: {0}", &[&id]));
+    };
+    acct.snooze = None;
+    Ok(())
+}
+
+/// Current unix seconds (0 if the clock is before the epoch).
+pub fn unix_now() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Load the accounts, apply the snooze (or unmute when `mode` is None),
+/// and persist. Shared by the commands and the tray menu actions.
+pub fn apply_snooze(app: &AppHandle, id: &str, mode: Option<SnoozeMode>) -> Result<(), String> {
+    let mut f = load(app);
+    match mode {
+        Some(m) => {
+            start_snooze(&mut f, id, m, unix_now())?;
+        }
+        None => {
+            clear_snooze(&mut f, id)?;
+        }
+    }
+    save(app, &f).map_err(|e| e.to_string())
 }
 
 /// Exact permutation only: no omitted or repeated accounts.
@@ -572,5 +672,61 @@ mod tests {
         m.insert("acct-1".to_string(), 0);
         assert_eq!(aggregate_unread(&m), 0);
         assert_eq!(aggregate_unread(&HashMap::new()), 0);
+    }
+
+    #[test]
+    fn snooze_modes_parse() {
+        assert_eq!(SnoozeMode::parse("1h"), Some(SnoozeMode::OneHour));
+        assert_eq!(SnoozeMode::parse("8h"), Some(SnoozeMode::EightHours));
+        assert_eq!(SnoozeMode::parse("until"), Some(SnoozeMode::UntilUnmuted));
+        assert_eq!(SnoozeMode::parse("2h"), None);
+        assert_eq!(SnoozeMode::parse(""), None);
+    }
+
+    #[test]
+    fn start_snooze_one_hour_sets_an_absolute_end() {
+        let mut f = AccountsFile::default();
+        let other = add(&mut f, "Work");
+        let now = 1_000_000u64;
+        let snooze = start_snooze(&mut f, &other.id, SnoozeMode::OneHour, now).unwrap();
+        assert_eq!(snooze.until, Some(now + 60 * 60));
+        assert!(snooze_active_at(&f, &other.id, now));
+        assert!(snooze_active_at(&f, &other.id, now + 60 * 60 - 1));
+        assert!(!snooze_active_at(&f, &other.id, now + 60 * 60));
+    }
+
+    #[test]
+    fn start_snooze_eight_hours_and_until_unmuted() {
+        let mut f = AccountsFile::default();
+        let other = add(&mut f, "Work");
+        let now = 1_000_000u64;
+        let snooze = start_snooze(&mut f, &other.id, SnoozeMode::EightHours, now).unwrap();
+        assert_eq!(snooze.until, Some(now + 8 * 60 * 60));
+        assert!(snooze_active_at(&f, &other.id, now));
+        assert!(!snooze_active_at(&f, &other.id, now + 8 * 60 * 60 + 1));
+        let until = start_snooze(&mut f, &other.id, SnoozeMode::UntilUnmuted, now).unwrap();
+        assert_eq!(until.until, None);
+        assert!(snooze_active_at(&f, &other.id, now + 10 * 60 * 60));
+        assert!(clear_snooze(&mut f, &other.id).is_ok());
+        assert!(!snooze_active_at(&f, &other.id, now + 10 * 60 * 60));
+    }
+
+    #[test]
+    fn snooze_is_per_account_and_errors_on_unknown_id() {
+        let mut f = AccountsFile::default();
+        let other = add(&mut f, "Work");
+        start_snooze(&mut f, &other.id, SnoozeMode::OneHour, 0).unwrap();
+        assert!(!snooze_active_at(&f, "default", 0));
+        assert!(start_snooze(&mut f, "nope", SnoozeMode::OneHour, 0).is_err());
+        assert!(clear_snooze(&mut f, "nope").is_err());
+    }
+
+    #[test]
+    fn snooze_survives_a_serde_roundtrip() {
+        let mut f = AccountsFile::default();
+        let other = add(&mut f, "Work");
+        start_snooze(&mut f, &other.id, SnoozeMode::OneHour, 500).unwrap();
+        let back: AccountsFile = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+        assert!(snooze_active_at(&back, &other.id, 500));
     }
 }

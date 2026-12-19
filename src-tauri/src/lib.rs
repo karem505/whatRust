@@ -21,6 +21,7 @@ mod jsonfile;
 mod keys;
 mod links;
 mod lock;
+mod media;
 mod memory;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod menubar;
@@ -28,19 +29,23 @@ mod native_icon;
 mod notif_icon;
 mod notify;
 mod opener;
+mod privacy;
 mod proxy;
+mod reconnect;
 mod scrollbars;
 mod sessions;
 mod settings;
 #[cfg(all(windows, debug_assertions))]
 mod smoke;
 mod sound;
+mod spellcheck;
 mod theme;
 mod tray;
 mod ui_health;
 mod unread;
 mod update_service;
 mod updater;
+mod webcache;
 mod window;
 
 // Linux only: the capability files are the same on every OS, and a second
@@ -179,6 +184,10 @@ pub fn run() {
                     )
                     .build(),
             )
+            // Issue #226, item 21: registered after window-state so the
+            // restored position is checked against the current monitors and
+            // centered on the primary display if it is now off-screen.
+            .plugin(window::geometry_plugin())
             .plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(|app, shortcut, event| {
@@ -206,12 +215,19 @@ pub fn run() {
             ));
     }
 
-    let builder = builder.manage(sessions::Sessions::default());
+    let builder = builder
+        .manage(sessions::Sessions::default())
+        .manage(media::MediaPermissions::default())
+        // Central media permission policy for every webview (issue #226, item 12):
+        // mic/camera grants are recorded per account and shared with the others.
+        .on_permission_request(media::on_request);
 
     builder
         .manage(accounts::UnreadMap::default())
+        .manage(reconnect::Connections::default())
         .manage(downloads::Downloads::default())
         .manage(notify::Recent::default())
+        .manage(privacy::PrivacyBlur::default())
         .manage(native_icon::Broker::default())
         .manage(integration::Integration::default())
         .manage(accounts::ActiveAccount::new("wa-default".into()))
@@ -232,6 +248,8 @@ pub fn run() {
             commands::notify,
             commands::notification_icon,
             commands::set_unread,
+            reconnect::set_connection,
+            commands::set_privacy_blur,
             commands::dlog,
             commands::open_download,
             commands::reveal_download,
@@ -254,6 +272,8 @@ pub fn run() {
             commands::remove_account,
             commands::rename_account,
             commands::set_account_notifications,
+            commands::set_account_snooze,
+            commands::unmute_account,
             commands::open_account,
             commands::set_default_account,
             commands::get_lock_status,
@@ -274,6 +294,7 @@ pub fn run() {
             commands::unlock_password,
             commands::unlock_biometric,
             commands::reset_app_lock,
+            webcache::clear_web_cache,
         ])
         .setup(move |app| {
             // Menu-bar-only on macOS: load settings early (the rest of setup needs them
@@ -344,19 +365,25 @@ pub fn run() {
             // App lock: decide the initial state and whether to start hidden.
             let lock_cfg = applock::load(handle);
             let lock_on_launch = lock_cfg.should_lock_on_launch();
-            handle.manage(lock::LockState::new(!lock_on_launch));
-            let open_hidden = start_hidden || lock_on_launch;
-
             // Several accounts: land on the profile picker instead of one chat
             // (Settings → show_profile_picker). Not in the smoke test, which
-            // expects the startup account on screen.
-            sessions::request_startup_picker(
-                !smoke_mode && s.show_profile_picker && f.accounts.len() > 1,
-            );
+            // expects the startup account on screen. The picker lives in the
+            // single-window shell, so it is only requested for that model.
+            let startup_picker =
+                !smoke_mode && s.show_profile_picker && f.accounts.len() > 1 && sessions::enabled();
+            // Deterministic startup order (issue #226): a locked launch stays
+            // `Locked` until authentication; only then may the picker mount.
+            let phase = lock::startup_phase(lock_on_launch, startup_picker);
+            handle.manage(lock::LockState::new(!lock_on_launch, phase));
+            let open_hidden = start_hidden || lock_on_launch;
+            sessions::request_startup_picker(startup_picker);
+
             let startup_label =
                 accounts::startup_account(&f).map(|account| accounts::window_label(&account.id));
-            if let Some(label) = &startup_label {
-                *crate::lock::guard(&handle.state::<accounts::ActiveAccount>()) = label.clone();
+            if !startup_picker {
+                if let Some(label) = &startup_label {
+                    *crate::lock::guard(&handle.state::<accounts::ActiveAccount>()) = label.clone();
+                }
             }
             #[cfg(target_os = "macos")]
             {
@@ -411,6 +438,11 @@ pub fn run() {
             tray::setup(handle)?;
             update_service::start(handle);
             memory::start(handle);
+            // Optional periodic web-cache cap (issue #226, item 6).
+            webcache::start(handle);
+            // OS sleep/wake, network-change and disconnected-page recovery
+            // (issue #226, item 7).
+            reconnect::start(handle);
             // Let setup return before accessing tray/window APIs again. This
             // avoids waiting on the Windows UI loop while it is being created.
             let startup_handle = handle.clone();

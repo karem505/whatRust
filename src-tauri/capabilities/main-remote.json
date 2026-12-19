@@ -11,6 +11,8 @@
     "allow-notify",
     "allow-notification-icon",
     "allow-set-unread",
+    "allow-set-connection",
+    "allow-set-privacy-blur",
     "allow-dlog",
     "allow-open-download",
     "allow-reveal-download",

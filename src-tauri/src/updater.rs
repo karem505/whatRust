@@ -453,8 +453,20 @@ pub struct Net {
 impl Net {
     /// Same proxy as the WhatsApp webviews. An invalid saved proxy fails closed:
     /// the update is not fetched directly behind the user's back.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn from_settings(s: &crate::settings::Settings) -> Res<Net> {
-        match crate::proxy::url_for(s) {
+        Self::from_url(crate::proxy::url_for(s))
+    }
+
+    /// The proxy fixed at startup for this run (see `proxy::active_url`).
+    /// Used by background checks and downloads so a settings edit that still
+    /// waits for a restart cannot make them bypass the running proxy.
+    pub fn from_active_settings(s: &crate::settings::Settings) -> Res<Net> {
+        Self::from_url(crate::proxy::active_url(s))
+    }
+
+    fn from_url(url: Result<Option<tauri::Url>, String>) -> Res<Net> {
+        match url {
             Ok(url) => Ok(Net {
                 proxy: url.map(|u| u.as_str().trim_end_matches('/').to_string()),
             }),
@@ -2417,6 +2429,20 @@ mod tests {
         );
         assert_eq!(
             Net::from_settings(&settings_with_proxy("socks5", "h", 0))
+                .unwrap_err()
+                .kind,
+            Kind::Network
+        );
+        // The background path uses the same fail-closed proxy decision.
+        assert_eq!(
+            Net::from_active_settings(&settings_with_proxy("socks5", "127.0.0.1", 1080))
+                .unwrap()
+                .proxy
+                .as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+        assert_eq!(
+            Net::from_active_settings(&settings_with_proxy("http", "bad host", 8080))
                 .unwrap_err()
                 .kind,
             Kind::Network

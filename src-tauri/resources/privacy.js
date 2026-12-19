@@ -61,12 +61,19 @@
       out.push("html[data-wr-idle='on'] #app{filter:blur(" + num(cfg.idle.amt, 1, 40) + "px)!important}");
     return out.join("\n");
   }
+  function reportBlur() {
+    try {
+      var t = window.__TAURI__;
+      if (t && t.core && typeof t.core.invoke === "function")
+        t.core.invoke("set_privacy_blur", { active: !!cfg.on }).catch(function () {});
+    } catch (e) {}
+  }
   function apply() {
     var root = document.documentElement;
     if (!styleEl) { styleEl = document.createElement("style"); styleEl.id = STYLE_ID; (document.head || root).appendChild(styleEl); }
     styleEl.textContent = css();
     root.setAttribute("data-wr-privacy", cfg.on ? "on" : "off");
-    armIdle(); save();
+    armIdle(); save(); reportBlur();
   }
 
   // Idle blur: any input resets the timer; after `secs` without input, blur #app.
@@ -155,9 +162,15 @@
     // and the sender's photo follow the matching groups.
     mask: function (title, options) {
       options = options || {};
-      if (!cfg.on || !cfg.notif) return { title: title, options: options };
+      if (!cfg.on) return { title: title, options: options };
       var o = {};
       Object.keys(options).forEach(function (k) { o[k] = options[k]; });
+      if (window.__WHATRUST_REDACT_NOTIFICATIONS_ON_BLUR === true) {
+        o.body = L("Nova mensagem (Desfoque de privacidade ativo)", "New message (Privacy Blur active)");
+        delete o.icon; delete o.image;
+        return { title: "WhatsApp", options: o };
+      }
+      if (!cfg.notif) return { title: title, options: options };
       var hideText = cfg.g.chat.on || cfg.g.preview.on;
       // The sender's name and photo identify the chat as much as the text.
       if (hideText || cfg.g.names.on) title = "WhatsApp";

@@ -73,6 +73,121 @@ const MEDIA_JS: &str = if cfg!(target_os = "linux") {
     ""
 };
 
+/// A rectangle in physical pixels used to check restored window geometry
+/// against the monitor layout (issue #226, item 21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ScreenRect {
+    fn right(&self) -> i64 {
+        self.x as i64 + self.width as i64
+    }
+
+    fn bottom(&self) -> i64 {
+        self.y as i64 + self.height as i64
+    }
+
+    pub(crate) fn intersects(&self, other: &Self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && other.width > 0
+            && other.height > 0
+            && (self.x as i64) < other.right()
+            && (other.x as i64) < self.right()
+            && (self.y as i64) < other.bottom()
+            && (other.y as i64) < self.bottom()
+    }
+}
+
+/// Where a restored window should be placed when its saved position no longer
+/// touches any active monitor work area (e.g. the external display was
+/// unplugged). `None` means the saved position is still visible and should be
+/// kept; `Some((x, y))` centers it on the primary work area instead.
+pub(crate) fn recovered_position(
+    window: ScreenRect,
+    work_areas: &[ScreenRect],
+    primary: Option<ScreenRect>,
+) -> Option<(i32, i32)> {
+    if work_areas.iter().any(|area| window.intersects(area)) {
+        return None;
+    }
+    let area = primary
+        .filter(|area| area.width > 0 && area.height > 0)
+        .or_else(|| {
+            work_areas
+                .iter()
+                .copied()
+                .find(|area| area.width > 0 && area.height > 0)
+        })?;
+    let offset_x = ((area.width as i64 - window.width as i64).div_euclid(2))
+        .clamp(0, area.width.saturating_sub(1) as i64);
+    let offset_y = ((area.height as i64 - window.height as i64).div_euclid(2))
+        .clamp(0, area.height.saturating_sub(1) as i64);
+    Some((
+        area.x.saturating_add(offset_x as i32),
+        area.y.saturating_add(offset_y as i32),
+    ))
+}
+
+fn monitor_work_area(monitor: &tauri::Monitor) -> ScreenRect {
+    let area = monitor.work_area();
+    ScreenRect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width,
+        height: area.size.height,
+    }
+}
+
+/// After the window-state plugin restores saved geometry, move the window to
+/// the center of the primary display if its position falls outside every
+/// currently connected monitor's work area.
+pub fn validate_window_position<R: tauri::Runtime>(window: &tauri::Window<R>) {
+    let Ok(position) = window.outer_position() else {
+        return;
+    };
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let Ok(monitors) = window.available_monitors() else {
+        return;
+    };
+    let work_areas: Vec<ScreenRect> = monitors.iter().map(monitor_work_area).collect();
+    let primary = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor_work_area(&monitor));
+    let current = ScreenRect {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    };
+    if let Some((x, y)) = recovered_position(current, &work_areas, primary) {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        crate::dlog::log(&format!(
+            "window: recovered off-screen geometry to ({x}, {y})"
+        ));
+    }
+}
+
+/// Runs after the window-state plugin's `on_window_ready` hook so saved
+/// geometry is validated against the monitors that exist on this launch.
+pub fn geometry_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("whatrust-window-geometry")
+        .on_window_ready(|window| validate_window_position(&window))
+        .build()
+}
+
 /// Platform routing keeps the existing non-Windows account-window flow.
 pub fn open_account_window(app: &AppHandle, account: &Account, hidden: bool) -> tauri::Result<()> {
     #[cfg(windows)]
@@ -125,6 +240,13 @@ macro_rules! account_webview {
             Some(url) => $builder.proxy_url(url),
             None => $builder,
         })
+            // Spellcheck dictionaries (issue #226, item 17): WebView2 reads
+            // --spellcheck-languages from AdditionalBrowserArguments; WebKitGTK
+            // gets its WebContext dictionary list in enable_webview_media.
+            // Native context menus (with spelling suggestions) stay enabled.
+            .additional_browser_args(&crate::spellcheck::browser_args(
+                &crate::settings::load($app),
+            ))
             .user_agent(&user_agent())
             // Keep the page running while hidden or minimized: WebKit suspends an
             // inactive WKWebView, which drops WhatsApp's socket after a few
@@ -158,6 +280,18 @@ macro_rules! account_webview {
                 "window.__whatrustSound={};",
                 sound_on($app, &$label)
             ))
+            // Account name for the desktop media controls (issue #226, item 15):
+            // injected rather than fetched over IPC so media.js has it before
+            // the first voice note or video can set MediaSession metadata.
+            .initialization_script(format!(
+                "window.__whatrustMediaAccount={};",
+                serde_json::to_string(&media_account_name($app, &$label))
+                    .unwrap_or_else(|_| "\"WhatsApp\"".to_string())
+            ))
+            .initialization_script(format!(
+                "window.__WHATRUST_REDACT_NOTIFICATIONS_ON_BLUR={};",
+                crate::settings::load($app).redact_notifications_on_blur
+            ))
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
             // Opt-in: block only automatic page chimes, not native OS notifications.
@@ -181,9 +315,24 @@ macro_rules! account_webview {
             // on X11 the GTK drop is accepted — the "+" cursor shows — but it still never
             // reaches WhatsApp Web), so relying on in-page HTML5 drop simply does not work
             // there. The handler is what hands us the dropped paths via `WindowEvent::DragDrop`.
-            // Belt-and-braces: cancel any `file://` navigation so a stray drop can never
-            // navigate the window away and tear down the live WhatsApp session.
-            .on_navigation(|url| url.scheme() != "file")
+            // Issue #226, item 18: the strict scheme allowlist runs for
+            // top-level navigations too, not only new-window requests. `mailto:`
+            // and `tel:` go to the OS opener (which re-checks the allowlist);
+            // `file:`, `javascript:`, custom app schemes, and anything else are
+            // refused so a link in a chat can never replace the live session or
+            // reach an unvalidated OS handler.
+            .on_navigation({
+                let app = $app.clone();
+                move |url| account_navigation(&app, url)
+            })
+            // Deep links that arrived while the page was still loading (cold
+            // start or App Lock unlock): once WhatsApp Web has loaded, hand the
+            // queued route to the navigation bridge.
+            .on_page_load(|webview, payload| {
+                if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                    crate::links::flush_pending(webview.app_handle());
+                }
+            })
             // Links (issue #30). WhatsApp opens every chat link in a new tab
             // (`target="_blank"` / `window.open`). Unanswered, the system webview drops
             // that request (WKWebView, WebKitGTK) or opens nothing useful, so a click
@@ -495,7 +644,7 @@ pub(crate) fn build_account_window(
     apply_zoom(&win, crate::settings::load(app).zoom);
     register_focus_listener(app, &win);
     register_drop_handler(&win);
-    enable_webview_media(win.as_ref());
+    enable_webview_media(win.as_ref(), app);
     Ok(win)
 }
 
@@ -546,7 +695,7 @@ pub(crate) fn build_account_view(
     }
     #[cfg(not(windows))]
     {
-        enable_webview_media(&view);
+        enable_webview_media(&view, app);
         #[cfg(target_os = "linux")]
         register_view_drop_handler(app, &view);
     }
@@ -683,6 +832,49 @@ fn new_window_route(url: &tauri::Url) -> NewWindowRoute {
     }
 }
 
+/// What a top-level navigation inside an account webview is allowed to do.
+#[derive(Debug, PartialEq, Eq)]
+enum AccountNavigation {
+    /// Stay in WhatsApp Web.
+    Allow,
+    /// Hand an allowed external scheme to the OS opener.
+    External(tauri::Url),
+    /// Refuse the navigation without touching the OS.
+    Deny,
+}
+
+/// Top-level navigations reuse the opener's scheme allowlist (issue #226, item
+/// 18): web pages stay in the webview, `mailto:`/`tel:` leave the app, and
+/// `file:`, `javascript:`, `data:`, custom app schemes, and unknown schemes are
+/// blocked before any OS handler can see them.
+fn account_navigation_route(url: &tauri::Url) -> AccountNavigation {
+    match url.scheme() {
+        "http" | "https" => AccountNavigation::Allow,
+        "about" if url.as_str() == "about:blank" => AccountNavigation::Allow,
+        _ if crate::opener::is_openable_external(url) => {
+            AccountNavigation::External(url.clone())
+        }
+        _ => AccountNavigation::Deny,
+    }
+}
+
+fn account_navigation(app: &AppHandle, url: &tauri::Url) -> bool {
+    match account_navigation_route(url) {
+        AccountNavigation::Allow => true,
+        AccountNavigation::External(url) => {
+            crate::opener::open_url(app, url);
+            false
+        }
+        AccountNavigation::Deny => {
+            crate::dlog::log(&format!(
+                "links: blocked navigation scheme {}",
+                url.scheme()
+            ));
+            false
+        }
+    }
+}
+
 /// Whether a `window.open` request is WhatsApp's own call pop-out (issue #96):
 /// a blank document the opener fills in, or a same-origin WhatsApp Web page
 /// opened with explicit window features (size/position). Everything else keeps
@@ -691,7 +883,7 @@ fn new_window_route(url: &tauri::Url) -> NewWindowRoute {
 fn is_call_popup(url: &tauri::Url, has_window_features: bool) -> bool {
     match url.scheme() {
         "about" => url.as_str() == "about:blank",
-        "https" => has_window_features && is_whatsapp_origin(url.as_str()),
+        "https" => has_window_features && crate::media::is_whatsapp_origin(url.as_str()),
         _ => false,
     }
 }
@@ -711,7 +903,7 @@ enum PopupNav {
 
 #[cfg(any(windows, test))]
 fn popup_navigation(url: &tauri::Url) -> PopupNav {
-    if url.as_str() == "about:blank" || is_whatsapp_origin(url.as_str()) {
+    if url.as_str() == "about:blank" || crate::media::is_whatsapp_origin(url.as_str()) {
         PopupNav::Allow
     } else if crate::opener::is_openable_external(url) {
         PopupNav::External
@@ -784,54 +976,8 @@ fn open_call_popup(
             }
         });
     }
-    let handle = app.clone();
-    win.as_ref()
-        .with_webview(move |platform| enable_popup_media_windows(platform, handle))?;
     crate::dlog::log("call popup: window created");
     Ok(win)
-}
-
-/// Windows: microphone/camera/notification permissions for the call pop-out, same
-/// policy as [`enable_media_windows`] (WhatsApp origin only), without the
-/// account-specific notification/keyboard hooks.
-#[cfg(windows)]
-fn enable_popup_media_windows(webview: tauri::webview::PlatformWebview, _app: AppHandle) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2PermissionRequestedEventArgs, COREWEBVIEW2_PERMISSION_KIND,
-        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
-    };
-    use webview2_com::PermissionRequestedEventHandler;
-    // SAFETY: with_webview runs on the UI thread where the WebView2 controller lives.
-    unsafe {
-        let Ok(core) = webview.controller().CoreWebView2() else {
-            return;
-        };
-        let handler = PermissionRequestedEventHandler::create(Box::new(
-            move |_wv: Option<ICoreWebView2>,
-                  args: Option<ICoreWebView2PermissionRequestedEventArgs>|
-                  -> windows_core::Result<()> {
-                if let Some(args) = args {
-                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-                    args.PermissionKind(&mut kind)?;
-                    let mut uri = windows_core::PWSTR::null();
-                    args.Uri(&mut uri)?;
-                    let uri = webview2_com::take_pwstr(uri);
-                    let allow = is_whatsapp_origin(&uri)
-                        && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA);
-                    args.SetState(if allow {
-                        COREWEBVIEW2_PERMISSION_STATE_ALLOW
-                    } else {
-                        COREWEBVIEW2_PERMISSION_STATE_DENY
-                    })?;
-                }
-                Ok(())
-            },
-        ));
-        let mut token: i64 = 0;
-        let _ = core.add_PermissionRequested(&handler, &mut token);
-    }
 }
 
 fn route_new_window(app: &AppHandle, label: &str, url: tauri::Url) {
@@ -871,11 +1017,29 @@ pub fn apply_zoom_all(app: &AppHandle, zoom: f64) {
     }
 }
 
+/// Name shown for this webview in the desktop's media controls (issue #226,
+/// item 15). GNOME/KDE show whichever account a media player belongs to, so two
+/// whatRust windows stay distinguishable while a voice note or video plays.
+fn media_account_name(app: &AppHandle, label: &str) -> String {
+    accounts::id_from_label(label)
+        .and_then(|id| {
+            accounts::load(app)
+                .accounts
+                .into_iter()
+                .find(|a| a.id == id)
+        })
+        .map(|a| a.name)
+        .unwrap_or_else(|| "WhatsApp".to_string())
+}
+
 /// Whether WhatsApp's alert tones may play in this account's page: the global
 /// Notification sound setting and the account's own Notifications switch.
 fn sound_on(app: &AppHandle, label: &str) -> bool {
+    let f = accounts::load(app);
+    let id = accounts::id_from_label(label).unwrap_or(label);
     crate::settings::load(app).notification_sound
-        && accounts::notifications_on(&accounts::load(app), label)
+        && accounts::notifications_on(&f, label)
+        && !accounts::snooze_active_at(&f, id, accounts::unix_now())
 }
 
 /// Apply the notification-sound setting to every open account page, so the
@@ -883,8 +1047,10 @@ fn sound_on(app: &AppHandle, label: &str) -> bool {
 /// not open read the same value from their initialization script. An account
 /// with notifications off stays silent whatever the global value is.
 pub fn apply_notification_sound(app: &AppHandle, global: bool) {
-    for a in accounts::load(app).accounts {
-        let on = global && a.notifications;
+    let f = accounts::load(app);
+    let now = accounts::unix_now();
+    for a in f.accounts.iter() {
+        let on = global && a.notifications && !accounts::snooze_active_at(&f, &a.id, now);
         if let Some(v) = app.get_webview(&accounts::window_label(&a.id)) {
             let _ = v.eval(format!(
                 "window.__whatrustSetNotificationSound&&window.__whatrustSetNotificationSound({on});"
@@ -1678,11 +1844,11 @@ pub fn ensure_isolation_supported() -> Result<(), String> {
     }
 }
 
-/// Grant microphone/camera + media settings to WhatsApp Web, and make sure the
+/// Grant microphone/camera media settings to WhatsApp Web, and make sure the
 /// site actually sees our Chrome UA. The system webview denies getUserMedia by
 /// default, which blocks voice messages (the "Allow microphone" prompt). We
-/// enable the media settings and auto-approve the webview's permission requests
-/// for the WhatsApp window.
+/// enable the media settings here; the permission request itself is answered
+/// centrally by [`crate::media::on_request`] (issue #226, item 12).
 ///
 /// Reality check (verified against webkit2gtk 2.52.3 on this distro): the
 /// library is built WITHOUT a WebRTC backend — `RTCPeerConnection` stays
@@ -1691,12 +1857,15 @@ pub fn ensure_isolation_supported() -> Result<(), String> {
 /// system webview no matter what we spoof; WhatsApp's "your browser doesn't
 /// support calling" is, on Linux, literally true. Calls can work on Windows
 /// (WebView2 is Chromium and ships WebRTC).
-fn enable_webview_media(win: &tauri::Webview) {
+fn enable_webview_media(win: &tauri::Webview, app: &AppHandle) {
     #[cfg(target_os = "linux")]
     {
         use webkit2gtk::glib::prelude::ObjectExt;
-        use webkit2gtk::{PermissionRequestExt, WebViewExt};
-        let _ = win.with_webview(|webview| {
+        use webkit2gtk::{WebContextExt, WebViewExt};
+        let spell_languages = crate::spellcheck::webkit_languages(
+            &crate::settings::load(app).spellcheck_languages,
+        );
+        let _ = win.with_webview(move |webview| {
             let wv = webview.inner();
             if let Some(settings) = WebViewExt::settings(&wv) {
                 settings.set_property("enable-media-stream", true);
@@ -1717,19 +1886,16 @@ fn enable_webview_media(win: &tauri::Webview) {
                     settings.set_property("enable-developer-extras", true);
                 }
             }
-            wv.connect_permission_request(|wv, req| {
-                // Grant only to WhatsApp itself; any other page that ends up in
-                // this webview gets nothing.
-                let from_whatsapp = wv
-                    .uri()
-                    .is_some_and(|u| u.starts_with("https://web.whatsapp.com/"));
-                if from_whatsapp {
-                    req.allow();
-                } else {
-                    req.deny();
+            // Spell checking (issue #226, item 17): enable it on this view's
+            // context and apply the configured dictionaries. The native
+            // WebKit context menu then offers spelling suggestions.
+            if let Some(context) = wv.context() {
+                context.set_spell_checking_enabled(true);
+                if !spell_languages.is_empty() {
+                    let refs: Vec<&str> = spell_languages.iter().map(String::as_str).collect();
+                    context.set_spell_checking_languages(&refs);
                 }
-                true
-            });
+            }
             // The initial navigation was issued before this callback ran, i.e.
             // with the quirked UA still active. Reload once so the session is
             // consistently Chrome from the very first request WhatsApp sees.
@@ -1741,14 +1907,17 @@ fn enable_webview_media(win: &tauri::Webview) {
     }
     #[cfg(target_os = "windows")]
     {
-        let (app, label) = (win.app_handle().clone(), win.label().to_string());
+        let (app, label) = (app.clone(), win.label().to_string());
         let _ = win.with_webview(move |webview| enable_media_windows(webview, app, label));
     }
     #[cfg(target_os = "macos")]
     {
-        // wry already installs a WKUIDelegate that auto-grants requestMediaCapturePermission;
-        // mic/camera are gated only by the Info.plist usage-description keys (see src-tauri/Info.plist).
-        let _ = win;
+        // wry's WKUIDelegate asks the app-level handler (crate::media::on_request)
+        // before granting requestMediaCapturePermission; mic/camera are also gated
+        // by the Info.plist usage-description keys (see src-tauri/Info.plist).
+        // WKWebView's native context menu keeps its spelling suggestions; the
+        // system dictionaries follow the macOS preferred languages.
+        let _ = (win, app);
     }
 }
 
@@ -1802,36 +1971,26 @@ pub fn native_report(app: &AppHandle, id: &str, action: &str) {
     });
 }
 
-/// Windows (WebView2): auto-allow microphone/camera permission requests so WhatsApp
-/// voice messages and calls work without a prompt (and can't be wedged by a prior "Block").
+/// Windows (WebView2): install the account-specific notification and keyboard
+/// hooks. Microphone/camera/notification permissions are answered centrally by
+/// [`crate::media::on_request`] for every webview (issue #226, item 12).
 ///
-/// Notifications (issue #3): also allow the notification permission, and take
-/// over every notification WebView2 receives from the page. bridge.js only sees
-/// notifications raised in the page itself; one raised from a worker never
-/// reached it, so a v0.6.4 tester got a toast for WhatsApp's test notification
-/// but none for real messages. WebView2's `NotificationReceived` sees those too:
-/// it is turned into a whatRust toast (lock-aware, de-duplicated) instead of
-/// WebView2's own popup.
-/// Whether a permission request comes from WhatsApp's own origin.
-#[cfg(any(target_os = "windows", test))]
-fn is_whatsapp_origin(uri: &str) -> bool {
-    uri == "https://web.whatsapp.com" || uri.starts_with("https://web.whatsapp.com/")
-}
-
+/// Notifications (issue #3): take over every notification WebView2 receives
+/// from the page. bridge.js only sees notifications raised in the page itself;
+/// one raised from a worker never reached it, so a v0.6.4 tester got a toast for
+/// WhatsApp's test notification but none for real messages. WebView2's
+/// `NotificationReceived` sees those too: it is turned into a whatRust toast
+/// (lock-aware, de-duplicated) instead of WebView2's own popup.
 #[cfg(target_os = "windows")]
 fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle, label: String) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2NotificationReceivedEventArgs,
-        ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2_24, COREWEBVIEW2_PERMISSION_KIND,
-        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-        COREWEBVIEW2_PERMISSION_STATE_DENY,
+        ICoreWebView2, ICoreWebView2NotificationReceivedEventArgs, ICoreWebView2_24,
     };
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_PHYSICAL_KEY_STATUS,
     };
-    use webview2_com::{NotificationReceivedEventHandler, PermissionRequestedEventHandler};
+    use webview2_com::NotificationReceivedEventHandler;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
     use windows_core::Interface;
 
@@ -1843,31 +2002,6 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
             Ok(c) => c,
             Err(_) => return,
         };
-        let handler = PermissionRequestedEventHandler::create(Box::new(
-            move |_wv: Option<ICoreWebView2>,
-                  args: Option<ICoreWebView2PermissionRequestedEventArgs>|
-                  -> windows_core::Result<()> {
-                if let Some(args) = args {
-                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-                    args.PermissionKind(&mut kind)?;
-                    let mut uri = windows_core::PWSTR::null();
-                    args.Uri(&mut uri)?;
-                    let uri = webview2_com::take_pwstr(uri);
-                    if is_whatsapp_origin(&uri)
-                        && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS)
-                    {
-                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
-                    } else {
-                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-                    }
-                }
-                Ok(())
-            },
-        ));
-        let mut token: i64 = 0;
-        let _ = core.add_PermissionRequested(&handler, &mut token);
 
         // Issue #80: Ctrl+Shift+P is a WebView2 browser accelerator ("print with
         // the system dialog"). WebView2 handles it before the page, so the
@@ -1885,10 +2019,10 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
                 args.VirtualKey(&mut vk)?;
                 let held = |k: u16| GetKeyState(k as i32) < 0;
                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                    && vk == u32::from(b'P')
                     && held(VK_CONTROL.0)
                     && held(VK_SHIFT.0)
                     && !held(VK_MENU.0)
+                    && (vk == u32::from(b'P') || vk == u32::from(b'R'))
                 {
                     args.SetHandled(true)?;
                     let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
@@ -1896,7 +2030,12 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
                     // A held key repeats; toggle once per press.
                     if !status.WasKeyDown.as_bool() {
                         if let Some(v) = keys_app.get_webview(&keys_label) {
-                            let _ = v.eval(PRIVACY_PANEL_JS);
+                            if vk == u32::from(b'P') {
+                                let _ = v.eval(PRIVACY_PANEL_JS);
+                            } else {
+                                // Issue #226, item 13: Reload Webview (Keep Session).
+                                let _ = v.reload();
+                            }
                         }
                     }
                 }
@@ -2026,6 +2165,34 @@ pub fn show_account(app: &AppHandle, label: &str) {
     }
 }
 
+/// Bring the account that produced a notification to the front.
+///
+/// A notification click is bound to the *originating account id*, not to
+/// whichever window happens to be focused. In single-window mode the shared
+/// window is usually already up, so raising it alone would leave whatever tab
+/// was last active on screen. Switching the active view (which publishes the
+/// switcher state in `main_active`/`ActiveAccount`) and raising/focusing the
+/// window are one operation (issue #226, item 1).
+pub fn reveal_notification_account(app: &AppHandle, account_id: Option<&str>) {
+    let Some(label) = notification_target_label(account_id) else {
+        show_main(app);
+        return;
+    };
+    if crate::sessions::enabled() {
+        crate::sessions::activate(app, &label);
+    } else {
+        show_account(app, &label);
+    }
+}
+
+/// The label a notification click targets, or `None` when the click carries no
+/// account (an update/app notice, which only raises the window).
+pub fn notification_target_label(account_id: Option<&str>) -> Option<String> {
+    account_id
+        .filter(|id| !id.is_empty())
+        .map(accounts::window_label)
+}
+
 #[cfg(not(windows))]
 fn show_account_legacy(app: &AppHandle, label: &str) {
     if !crate::lock::is_unlocked(app) {
@@ -2071,6 +2238,13 @@ pub fn show_active(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if crate::menubar::enabled(app) {
         crate::menubar::reveal(app, None, None);
+        return;
+    }
+    // Startup profile picker (issue #226): after App Lock resolves, the picker
+    // is the first surface. A reveal request must not jump past it into the
+    // startup account.
+    if crate::lock::wants_startup_picker(app) {
+        crate::sessions::show_startup_picker(app);
         return;
     }
     if let Some(active) = app.try_state::<ActiveAccount>() {
@@ -2126,6 +2300,20 @@ pub fn toggle_privacy_blur(app: &AppHandle) {
     for (label, view) in app.webviews() {
         if crate::accounts::id_from_label(&label).is_some() {
             let _ = view.eval("window.__whatrustPrivacy&&window.__whatrustPrivacy.toggle()");
+        }
+    }
+}
+
+/// Push the "Redact notifications while Privacy Blur is active" setting to
+/// open account pages so their page-side notification shim uses the same rule
+/// as Rust's native redaction.
+pub fn apply_notification_redaction(app: &AppHandle, on: bool) {
+    let flag = if on { "true" } else { "false" };
+    for (label, view) in app.webviews() {
+        if crate::accounts::id_from_label(&label).is_some() {
+            let _ = view.eval(format!(
+                "window.__WHATRUST_REDACT_NOTIFICATIONS_ON_BLUR={flag};"
+            ));
         }
     }
 }
@@ -2245,11 +2433,26 @@ fn open_settings_legacy(app: &AppHandle) {
 mod tests {
     use super::{
         base64_encode, drop_ack_failed, drop_msg_begin, drop_msg_chunk_prefix_parts,
-        drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin, mime_for,
-        plan_drop, run_drop_queue, safari_ua, stream_chunks, summarize_skips, toggle_decision,
-        DropSkips, StreamAbort, ToggleAct, CHUNKS_PER_EVAL, DROP_CHUNK_BYTES,
-        DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
+        drop_msg_commit, drop_msg_end, ensure_download_destination, mime_for,
+        notification_target_label, plan_drop, run_drop_queue, safari_ua, stream_chunks,
+        summarize_skips, toggle_decision, DropSkips, StreamAbort, ToggleAct, CHUNKS_PER_EVAL,
+        DROP_CHUNK_BYTES, DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
     };
+
+    #[test]
+    fn notification_click_targets_the_account_that_sent_it() {
+        assert_eq!(
+            notification_target_label(Some("acct-2")).as_deref(),
+            Some("wa-acct-2")
+        );
+        assert_eq!(
+            notification_target_label(Some("default")).as_deref(),
+            Some("wa-default")
+        );
+        // An app-level notice has no account: it only raises the active window.
+        assert_eq!(notification_target_label(None), None);
+        assert_eq!(notification_target_label(Some("")), None);
+    }
 
     #[test]
     fn per_window_drop_worker_preserves_os_event_order() {
@@ -2642,6 +2845,115 @@ mod tests {
         assert!(!popup("javascript:alert(1)", true));
         assert_eq!(route("file:///etc/passwd"), NewWindowRoute::Ignore);
         assert_eq!(route("javascript:alert(1)"), NewWindowRoute::Ignore);
+        // Issue #226, item 18: top-level navigation uses the same allowlist.
+        let nav_route = |u: &str| super::account_navigation_route(&u.parse().unwrap());
+        assert_eq!(
+            nav_route("https://web.whatsapp.com/send?phone=1"),
+            super::AccountNavigation::Allow
+        );
+        assert_eq!(
+            nav_route("about:blank"),
+            super::AccountNavigation::Allow
+        );
+        assert_eq!(
+            nav_route("tel:+123456"),
+            super::AccountNavigation::External("tel:+123456".parse().unwrap())
+        );
+        assert_eq!(
+            nav_route("mailto:a@b.c"),
+            super::AccountNavigation::External("mailto:a@b.c".parse().unwrap())
+        );
+        for blocked in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "blob:https://web.whatsapp.com/1",
+            "custom-app://open",
+            "about:srcdoc",
+        ] {
+            assert_eq!(
+                nav_route(blocked),
+                super::AccountNavigation::Deny,
+                "{blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn off_screen_restored_geometry_centers_on_the_primary_work_area() {
+        let primary = super::ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        let external = super::ScreenRect {
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1400,
+        };
+        let window = super::ScreenRect {
+            x: 2500,
+            y: 200,
+            width: 1100,
+            height: 800,
+        };
+        // Still on the connected external display: keep the saved position.
+        assert_eq!(
+            super::recovered_position(window, &[primary, external], Some(primary)),
+            None
+        );
+        // External display unplugged: saved coordinates are off-screen.
+        assert_eq!(
+            super::recovered_position(window, &[primary], Some(primary)),
+            Some((410, 120))
+        );
+        // Coordinates left of every monitor are also recovered.
+        let negative = super::ScreenRect {
+            x: -3000,
+            y: -900,
+            width: 1100,
+            height: 800,
+        };
+        assert_eq!(
+            super::recovered_position(negative, &[primary], Some(primary)),
+            Some((410, 120))
+        );
+    }
+
+    #[test]
+    fn window_recovery_handles_missing_primary_and_oversized_windows() {
+        let area = super::ScreenRect {
+            x: 100,
+            y: 50,
+            width: 800,
+            height: 600,
+        };
+        let offscreen = super::ScreenRect {
+            x: 9000,
+            y: 9000,
+            width: 400,
+            height: 300,
+        };
+        // No primary reported: fall back to the first usable work area.
+        assert_eq!(
+            super::recovered_position(offscreen, &[area], None),
+            Some((300, 200))
+        );
+        // Oversized window anchors at the work area's top-left.
+        let oversized = super::ScreenRect {
+            x: 9000,
+            y: 9000,
+            width: 1200,
+            height: 900,
+        };
+        assert_eq!(
+            super::recovered_position(oversized, &[area], Some(area)),
+            Some((100, 50))
+        );
+        // No monitor information: never move the window blindly.
+        assert_eq!(super::recovered_position(offscreen, &[], None), None);
     }
 
     #[test]
@@ -2661,11 +2973,17 @@ mod tests {
 
     #[test]
     fn permissions_are_granted_to_whatsapp_origin_only() {
-        assert!(is_whatsapp_origin("https://web.whatsapp.com/"));
-        assert!(is_whatsapp_origin("https://web.whatsapp.com"));
-        assert!(!is_whatsapp_origin("https://web.whatsapp.com.evil.test/"));
-        assert!(!is_whatsapp_origin("http://web.whatsapp.com/"));
-        assert!(!is_whatsapp_origin(
+        assert!(crate::media::is_whatsapp_origin(
+            "https://web.whatsapp.com/"
+        ));
+        assert!(crate::media::is_whatsapp_origin("https://web.whatsapp.com"));
+        assert!(!crate::media::is_whatsapp_origin(
+            "https://web.whatsapp.com.evil.test/"
+        ));
+        assert!(!crate::media::is_whatsapp_origin(
+            "http://web.whatsapp.com/"
+        ));
+        assert!(!crate::media::is_whatsapp_origin(
             "https://evil.test/https://web.whatsapp.com/"
         ));
     }

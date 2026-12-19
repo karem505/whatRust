@@ -57,12 +57,14 @@ node src-tauri/resources/bridge.test.mjs
 node settings-ui/comboToAccelerator.test.mjs
 node settings-ui/dialog.test.mjs
 node settings-ui/i18n.test.mjs
+node settings-ui/offline-assets.test.mjs
 node settings-ui/panel.test.mjs
 node src-tauri/resources/notifications.test.mjs
 node --test src-tauri/resources/privacy.test.mjs
 node --test src-tauri/resources/upsell.test.mjs
 node src-tauri/resources/media.test.mjs
 node --test src-tauri/resources/media-audio.test.mjs
+node --test src-tauri/resources/media-session.test.mjs
 node settings-ui/notes.test.mjs
 node --test tests/suppress-web-notification-sounds.test.js
 node settings-ui/profiles.test.mjs

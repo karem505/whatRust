@@ -37,7 +37,7 @@
         <p id="accounts-note" class="group-note" role="status" aria-live="polite"></p>
       </section>
       <section class="group" id="sec-notificacoes"><h2 class="group-title">Notificações</h2><div class="boxed-list">
-<label class="row"><span class="row-text"><span class="row-title">Receber notificações</span><span class="row-subtitle">Ativa os avisos de mensagens do whatRust.</span></span><input type="checkbox" class="switch" id="notifications"></label><label class="row"><span class="row-text"><span class="row-title">Som de notificação</span><span class="row-subtitle">Silencia os avisos sonoros de mensagens do WhatsApp. O toque de chamadas continua.</span></span><input type="checkbox" class="switch" id="notification_sound"></label>
+<label class="row"><span class="row-text"><span class="row-title">Receber notificações</span><span class="row-subtitle">Ativa os avisos de mensagens do whatRust.</span></span><input type="checkbox" class="switch" id="notifications"></label><label class="row"><span class="row-text"><span class="row-title">Ocultar dados das notificações com o desfoque de privacidade ativo</span><span class="row-subtitle">Substitui o texto das notificações do sistema por "Nova mensagem (Desfoque de privacidade ativo)" enquanto o desfoque de privacidade estiver ativo.</span></span><input type="checkbox" class="switch" id="redact_notifications_on_blur"></label><label class="row"><span class="row-text"><span class="row-title">Som de notificação</span><span class="row-subtitle">Silencia os avisos sonoros de mensagens do WhatsApp. O toque de chamadas continua.</span></span><input type="checkbox" class="switch" id="notification_sound"></label>
 <div class="row" id="notification_sound_file_row" hidden>
   <span class="row-text"><span class="row-title">Som do aviso</span>
     <span class="row-subtitle" id="notification_sound_file_subtitle">Som padrão do Windows</span></span>
@@ -159,15 +159,20 @@
               <option value="id">Bahasa Indonesia</option>
             </select>
           </label>
+          <label class="row spellcheck-row">
+            <span class="row-text"><span class="row-title">Idiomas da correção ortográfica</span>
+              <span class="row-subtitle">Códigos de idioma separados por vírgula, como en-US, pt-BR. Deixe vazio para usar o idioma do sistema. No Windows e no Linux, vale ao reiniciar o whatRust; no macOS, segue o idioma do sistema.</span></span>
+            <input type="text" id="spellcheck_languages" autocomplete="off" spellcheck="false" aria-label="Idiomas da correção ortográfica" />
+          </label>
           <div class="row">
             <span class="row-text"><span class="row-title">Ícone do aplicativo</span>
               <span class="row-subtitle" id="icon_subtitle">Padrão</span></span>
             <div class="hotkey-row">
-              <button type="button" id="choose_icon" class="secondary">Escolher PNG…</button>
+              <button type="button" id="choose_icon" class="secondary">Escolher imagem…</button>
               <button type="button" id="reset_icon" class="secondary">Restaurar padrão</button>
             </div>
           </div>
-          <p class="group-note" id="icon_note">Imagem PNG quadrada, de 32 a 1024 px e até 5 MB. Vale para o aplicativo todo; a bandeja não muda. No Linux com Wayland, o ícone da janela vem do arquivo .desktop e não muda.</p>
+          <p class="group-note" id="icon_note">Imagem PNG, ICO ou ICNS quadrada, de 32 a 1024 px e até 5 MB. Normalizada e aplicada ao aplicativo e à bandeja. No Linux com Wayland, o ícone da janela vem do arquivo .desktop e não muda.</p>
           <div class="row">
             <span class="row-text"><span class="row-title">Pasta de downloads</span>
               <span class="row-subtitle" id="download_dir_subtitle">Pasta Downloads do sistema</span></span>
@@ -185,6 +190,22 @@
               <option value="4">Após 4 horas</option>
               <option value="8">Após 8 horas</option>
               <option value="24">Após 24 horas</option>
+            </select>
+          </label>
+          <div class="row">
+            <span class="row-text"><span class="row-title">Limpar cache da web (mantém o login)</span>
+              <span class="row-subtitle">Remove imagens, CacheStorage e service workers antigos de todas as contas. Seu login não é afetado.</span></span>
+            <button type="button" id="clear_web_cache" class="secondary">Limpar agora</button>
+          </div>
+          <label class="row">
+            <span class="row-text"><span class="row-title">Limite de tamanho do cache</span>
+              <span class="row-subtitle">Quando o cache das contas passa desse tamanho, ele é limpo automaticamente. O login permanece.</span></span>
+            <select id="web_cache_cap_mb">
+              <option value="0">Desativado</option>
+              <option value="500">500 MB</option>
+              <option value="1024">1 GB</option>
+              <option value="2048">2 GB</option>
+              <option value="4096">4 GB</option>
             </select>
           </label>
           <div class="row">
@@ -217,6 +238,18 @@
           <label class="row entry-row proxy-field">
             <span class="row-title">Porta</span>
             <input type="text" id="proxy_port" inputmode="numeric" autocomplete="off" placeholder="1080" />
+          </label>
+        </div>
+        <div class="boxed-list">
+          <label class="row">
+            <span class="row-text"><span class="row-title">Recarregar contas desconectadas</span>
+              <span class="row-subtitle">Se uma conta continuar desconectada depois de acordar o sistema ou trocar a rede, recarrega a página do WhatsApp passado esse tempo. Desativado por padrão.</span></span>
+            <select id="auto_reload_disconnected_secs">
+              <option value="0">Desativado</option>
+              <option value="30">30 segundos</option>
+              <option value="60">1 minuto</option>
+              <option value="300">5 minutos</option>
+            </select>
           </label>
         </div>
         <p class="group-note">Proxy com usuário e senha não é suportado: os navegadores embutidos não aceitam credenciais por esse caminho. A alteração vale após reiniciar o whatRust.</p>

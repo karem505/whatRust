@@ -4,6 +4,29 @@
   // Interface language, injected by Rust and re-set live on a language change.
   function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
 
+  // 0) Deep-link navigation bridge (issue #226, item 4). Rust maps an external
+  //    whatsapp:// or wa.me link to a sanitized WhatsApp Web URL and dispatches
+  //    it here. Re-validate origin/credentials in the page before navigating so
+  //    even a malformed bridge message can never leave WhatsApp Web.
+  window.__whatrustNavigate = function (target) {
+    try {
+      var raw = String(target == null ? "" : target);
+      var u = new URL(raw, window.location.href || "https://web.whatsapp.com/");
+      if (u.protocol !== "https:" || u.hostname.toLowerCase() !== "web.whatsapp.com") return "REJECT";
+      if (u.port && u.port !== "443") return "REJECT";
+      if (u.username || u.password) return "REJECT";
+      var href = u.href;
+      try {
+        window.dispatchEvent(new CustomEvent("whatrust:navigate", { detail: { url: href } }));
+      } catch (e) {}
+      if (window.location && typeof window.location.assign === "function") window.location.assign(href);
+      else window.location.href = href;
+      return "OK";
+    } catch (e) {
+      return "ERR";
+    }
+  };
+
   // 0a) Scrollbars (WebView2 / WebKitGTK only). WhatsApp Web's chat list and
   //     conversation panes have no scrollbar styling of their own, so the
   //     native webviews fall back to their unstyled system scrollbar: a
@@ -129,6 +152,70 @@
     setTimeout(function () { wheelBusy = false; wheelAcc = 0; }, 150);
     invoke("zoom_step", { action: action });
   }, { capture: true, passive: false });
+
+  // Audio device hot-plug (issue #226, item 13): native webviews do not always
+  // surface OS PipeWire/PulseAudio/CoreAudio endpoint changes as a
+  // `devicechange` event, so WhatsApp keeps capturing from / playing to the
+  // previous microphone, headphones or speaker until a restart. Poll the
+  // stream-free device list and re-dispatch `devicechange` on
+  // `navigator.mediaDevices` when the set of audio endpoints changes.
+  try {
+    var md = navigator.mediaDevices;
+    if (md && typeof md.enumerateDevices === "function" && md.dispatchEvent) {
+      var audioSig = null;
+      var audioSignature = function (list) {
+        return list.filter(function (d) {
+          return d && (d.kind === "audioinput" || d.kind === "audiooutput");
+        }).map(function (d) {
+          return (d.kind || "") + ":" + (d.deviceId || "") + ":" + (d.groupId || "");
+        }).sort().join("|");
+      };
+      var wakeDevices = function () {
+        try {
+          md.dispatchEvent(new Event("devicechange"));
+        } catch (e) {
+          try {
+            var ev = document.createEvent("Event");
+            ev.initEvent("devicechange", false, false);
+            md.dispatchEvent(ev);
+          } catch (e2) {}
+        }
+      };
+      var pollDevices = function () {
+        try {
+          var p = md.enumerateDevices();
+          if (!p || typeof p.then !== "function") return;
+          p.then(function (list) {
+            var sig = audioSignature(list || []);
+            if (audioSig === null) audioSig = sig;
+            else if (sig !== audioSig) {
+              audioSig = sig;
+              wakeDevices();
+            }
+          }).catch(function () {});
+        } catch (e) {}
+      };
+      pollDevices();
+      setInterval(pollDevices, 2500);
+      // Re-check promptly when the window regains focus or becomes visible.
+      window.addEventListener("focus", pollDevices);
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) pollDevices();
+      });
+    }
+  } catch (e) {}
+
+  // Reload the webview without clearing the persistent profile (issue #226,
+  // item 13): Ctrl+Shift+R (Cmd+Shift+R on macOS) refreshes audio routing and
+  // permissions while keeping the WhatsApp login.
+  window.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey) return;
+    if (!(IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || !e.shiftKey) return;
+    if (e.key !== "R" && e.key !== "r" && e.code !== "KeyR") return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { window.location.reload(); } catch (err) {}
+  }, true);
 
   // A small, keyboard-accessible account switcher owned by whatRust. It exposes
   // only account names/unread counts and a request to focus an existing account.
@@ -619,6 +706,54 @@
     apply(soundOn);
   })();
 
+  // 2b) Connection state — system sleep/wake and network changes can leave
+  // WhatsApp's socket stalled while navigator.onLine still says true. Rust asks
+  // for a soft check after resume/network-change; the offline/online events
+  // report ordinary network drops. A disconnect clears the stale unread badge
+  // in Rust, and `__whatrustReportUnread(true)` resyncs it once back online.
+  var lastReportedOnline = null;
+  var checkSeq = 0;
+  function reportConnection(online, force) {
+    online = !!online;
+    if (!force && lastReportedOnline === online) return;
+    lastReportedOnline = online;
+    invoke("set_connection", { online: online });
+  }
+  function checkNetwork(force) {
+    var online = navigator.onLine !== false;
+    if (!online) {
+      reportConnection(false, force);
+      return;
+    }
+    var seq = ++checkSeq;
+    if (typeof fetch === "function") {
+      try {
+        fetch(location.origin + "/favicon.ico?whatrust_net=" + Date.now(), {
+          method: "HEAD",
+          cache: "no-store",
+          credentials: "omit",
+        }).then(function () {
+          if (seq !== checkSeq) return;
+          reportConnection(true, true);
+          try { window.__whatrustReportUnread && window.__whatrustReportUnread(true); } catch (e) {}
+        }).catch(function () {
+          if (seq !== checkSeq) return;
+          reportConnection(false, true);
+        });
+      } catch (e) {
+        reportConnection(online, force);
+      }
+    } else {
+      reportConnection(online, force);
+    }
+  }
+  window.__whatrustCheckNetwork = checkNetwork;
+  try {
+    window.addEventListener("online", function () { checkNetwork(true); });
+    window.addEventListener("offline", function () { reportConnection(false, true); });
+    reportConnection(navigator.onLine !== false, true);
+  } catch (e) {}
+
   // 3) Unread count — forward the raw <title> string on change; Rust parses it.
   // `settled`: the page has been up long enough that a rising count means new
   // messages, not WhatsApp syncing after a launch or reload (Rust only raises
@@ -626,8 +761,8 @@
   var lastTitle = "";
   var pageStart = Date.now();
   var SETTLE_MS = 30000;
-  function report() {
-    if (document.title === lastTitle) return;
+  function report(force) {
+    if (!force && document.title === lastTitle) return;
     lastTitle = document.title;
     invoke("set_unread", { title: document.title, settled: Date.now() - pageStart > SETTLE_MS });
   }
@@ -648,7 +783,7 @@
       report();
     }, UNREAD_DEBOUNCE_MS);
   }
-  window.__whatrustReportUnread = report;
+  window.__whatrustReportUnread = function (force) { report(!!force); };
   function start() {
     try {
       var opts = { childList: true, characterData: true, subtree: true };

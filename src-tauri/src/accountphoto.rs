@@ -28,7 +28,7 @@ fn path_for(app: &AppHandle, id: &str) -> Option<PathBuf> {
 
 /// Validate and store the photo for an account.
 pub fn set(app: &AppHandle, id: &str, png: &[u8]) -> Result<(), String> {
-    crate::appicon::validate(png)?;
+    crate::appicon::validate_png(png)?;
     let path = path_for(app, id).ok_or("invalid account id")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -50,14 +50,14 @@ pub fn clear(app: &AppHandle, id: &str) {
 /// #54), if there is a valid one.
 pub fn image(app: &AppHandle, id: &str) -> Option<tauri::image::Image<'static>> {
     let bytes = std::fs::read(path_for(app, id)?).ok()?;
-    crate::appicon::validate(&bytes).ok()?;
+    crate::appicon::validate_png(&bytes).ok()?;
     tauri::image::Image::from_bytes(&bytes).ok()
 }
 
 /// The photo as a `data:` URL for the settings page, if there is a valid one.
 pub fn data_url(app: &AppHandle, id: &str) -> Option<String> {
     let bytes = std::fs::read(path_for(app, id)?).ok()?;
-    crate::appicon::validate(&bytes).ok()?;
+    crate::appicon::validate_png(&bytes).ok()?;
     Some(format!("data:image/png;base64,{}", base64(&bytes)))
 }
 

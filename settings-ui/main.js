@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "show_unread_counts", "show_profile_picker"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "redact_notifications_on_blur", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "show_unread_counts", "show_profile_picker"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
@@ -100,6 +100,34 @@ function flash(message, ms = 4000) {
   const note = document.getElementById("note");
   note.textContent = message;
   setTimeout(() => { if (note.textContent === message) note.textContent = ""; }, ms);
+}
+
+// Human-readable size for the "Cache cleared" note (issue #226, item 6).
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(1).replace(".", ",") + " GB";
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1).replace(".", ",") + " MB";
+  if (n >= 1024) return Math.round(n / 1024) + " KB";
+  return n + " B";
+}
+
+// Purge only transient web caches; IndexedDB/localStorage (the login) is left
+// alone by the backend. Safe to do while the accounts stay connected.
+async function clearWebCache() {
+  if (!(await Dlg.confirm(
+    "Remove o cache salvo de todas as contas. Seu login permanece.",
+    { title: "Limpar cache da web?", okLabel: "Limpar" }
+  ))) return;
+  const btn = document.getElementById("clear_web_cache");
+  btn.disabled = true;
+  try {
+    const r = await invoke("clear_web_cache");
+    flash(t("Cache limpo: {0} liberados.", [formatBytes(r && r.bytes)]), 5000);
+  } catch (e) {
+    flash(String(e), 6000);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function chooseDownloadDir() {
@@ -202,10 +230,17 @@ async function load() {
       "Requer macOS 14 (Sonoma) ou superior — este Mac não consegue manter um painel oculto conectado";
   }
   // Single-window mode (Linux/macOS): applies after a restart; menu-bar-only wins.
+  // macOS 12/13 lack the profile APIs the mode needs, so keep the switch visible
+  // but disabled with the reason instead of hiding it.
   const swRow = document.getElementById("single_window_row");
-  swRow.hidden = !s.single_window_supported;
+  const sw = document.getElementById("single_window");
   const swNote = document.getElementById("single_window_subtitle");
-  if (s.single_window_supported && !!s.single_window !== !!s.single_window_active) {
+  swRow.hidden = !s.single_window_supported && !s.single_window_blocked_by_old_macos;
+  sw.disabled = !!s.single_window_blocked_by_old_macos;
+  if (s.single_window_blocked_by_old_macos) {
+    sw.checked = false;
+    swNote.textContent = "Requer macOS 14 (Sonoma) ou superior. No macOS 12 e 13 o whatRust usa uma janela por conta.";
+  } else if (s.single_window_supported && !!s.single_window !== !!s.single_window_active) {
     swNote.textContent = s.single_window && s.menubar_only
       ? "Reinicie o whatRust para aplicar. O modo somente barra de menus tem prioridade sobre esta opção."
       : "Reinicie o whatRust para aplicar a mudança.";
@@ -218,6 +253,9 @@ async function load() {
   const lang = LANGS.includes(s.language) ? s.language : "en";
   document.getElementById("language").value = lang;
   if (I18n.lang() !== lang) I18n.setLang(lang);
+  document.getElementById("spellcheck_languages").value = s.spellcheck_languages || "";
+  document.getElementById("web_cache_cap_mb").value = String(s.web_cache_cap_mb || 0);
+  document.getElementById("auto_reload_disconnected_secs").value = String(s.auto_reload_disconnected_secs || 0);
   menuBarIconChecked = document.getElementById("menu_bar_icon").checked;
   syncMenuBarIconRow();
   downloadDir = s.download_dir || null;
@@ -283,6 +321,9 @@ async function save() {
   s.title_bar = document.getElementById("title_bar").value || "auto";
   s.rendering = document.getElementById("rendering").value || "auto";
   s.language = document.getElementById("language").value;
+  s.spellcheck_languages = document.getElementById("spellcheck_languages").value.trim();
+  s.web_cache_cap_mb = parseInt(document.getElementById("web_cache_cap_mb").value, 10) || 0;
+  s.auto_reload_disconnected_secs = parseInt(document.getElementById("auto_reload_disconnected_secs").value, 10) || 0;
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
@@ -352,6 +393,10 @@ function accountMenu(a, accounts, anchor) {
     ...( /Win/.test(navigator.platform || navigator.userAgent) ? [[a.detached ? "Reintegrar à janela" : "Abrir em janela separada", () => accountAction(() => invoke(a.detached?"attach_account":"detach_account",{id:a.id}))]] : []),
     ["Usar ao iniciar",()=>accountAction(()=>invoke("set_default_account",{id:a.id}))],
     [a.notifications===false?"Ativar notificações desta conta":"Desativar notificações desta conta",()=>accountAction(()=>invoke("set_account_notifications",{id:a.id,on:a.notifications===false}))],
+    ["Silenciar por 1h",()=>accountAction(()=>invoke("set_account_snooze",{id:a.id,mode:"1h"}))],
+    ["Silenciar por 8h",()=>accountAction(()=>invoke("set_account_snooze",{id:a.id,mode:"8h"}))],
+    ["Silenciar até desativar",()=>accountAction(()=>invoke("set_account_snooze",{id:a.id,mode:"until"}))],
+    ...(a.snooze?[["Ativar novamente",()=>accountAction(()=>invoke("unmute_account",{id:a.id}))]]:[]),
     ["Alterar foto",()=>pickAccountPhoto(a.id)],
     ...(a.photo?[["Remover foto",()=>accountAction(()=>invoke("remove_account_photo",{id:a.id}))]]:[]),
     ["Renomear",async()=>{const name=await Dlg.prompt("",{title:"Renomear conta",value:a.name,okLabel:"Renomear",requiredMessage:"Informe um nome."});if(name!==null&&name!==a.name)await accountAction(()=>invoke("rename_account",{id:a.id,name}));}],
@@ -529,6 +574,7 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("title_bar").addEventListener("change", save);
   document.getElementById("rendering").addEventListener("change", save);
   document.getElementById("quiet_hours").addEventListener("change", syncQuietRow);
+  document.getElementById("clear_web_cache").addEventListener("click", clearWebCache);
   document.getElementById("export_backup").addEventListener("click", exportBackup);
   document.getElementById("import_backup").addEventListener("click", importBackup);
   // The zoom shortcuts change it from the WhatsApp window; catch up on return.

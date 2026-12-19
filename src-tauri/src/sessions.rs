@@ -33,6 +33,43 @@ pub fn request_startup_picker(on: bool) {
     PICKER_PENDING.store(on, Ordering::Relaxed);
 }
 
+/// Whether the startup profile picker still has to mount. The unlock path reads
+/// this to decide between the picker and the startup account (issue #226).
+pub fn startup_picker_pending() -> bool {
+    PICKER_PENDING.load(Ordering::Relaxed)
+}
+
+/// Consume a pending startup picker request.
+pub fn take_startup_picker() -> bool {
+    PICKER_PENDING.swap(false, Ordering::Relaxed)
+}
+
+/// Drop a queued account activation. The startup picker wins over a request
+/// that arrived while the app was locked, so no stale account opens later.
+pub fn discard_pending(app: &AppHandle) {
+    *crate::lock::guard(&state(app).pending) = None;
+}
+
+/// Show the single-window shell with no account selected, so the startup profile
+/// picker is what the user lands on. Only runs in single-window mode and only
+/// after App Lock authentication has resolved (issue #226).
+pub fn show_startup_picker(app: &AppHandle) {
+    if !enabled() || !crate::lock::is_unlocked(app) {
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::lock::set_startup_phase(&handle, crate::lock::StartupPhase::ProfileSelect);
+        *crate::lock::guard(&state(&handle).main_active) = None;
+        if let Some(w) = handle.get_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            layout(&handle, "main");
+            let _ = w.set_focus();
+        }
+    });
+}
+
 /// True when the window's own top bar must be shown for this account view. With
 /// the in-page controls off nothing else can offer the account switcher and
 /// Settings, so the bar is there from the start instead of waiting for a
@@ -45,6 +82,21 @@ fn needs_top_bar(app: &AppHandle, label: &str) -> bool {
 /// [`init_mode`] at startup, `false` until then.
 pub fn enabled() -> bool {
     cfg!(windows) || ENABLED.load(Ordering::Relaxed)
+}
+
+/// Whether the "Show all accounts in one window" option is offered at all.
+/// Windows always hosts every account in one window, so there is nothing to
+/// choose; macOS before 14 cannot create the isolated data stores the mode
+/// needs. Linux and macOS 14+ can.
+pub fn supported() -> bool {
+    !cfg!(windows) && crate::window::ensure_isolation_supported().is_ok()
+}
+
+/// macOS 12/13 cannot isolate accounts, so single-window mode is unavailable.
+/// The settings UI keeps the toggle visible but disabled with a compatibility
+/// note instead of hiding it, which looked like a missing feature.
+pub fn blocked_by_old_macos() -> bool {
+    cfg!(target_os = "macos") && !supported()
 }
 
 /// Decide the window model for this run from the saved settings. Menu-bar-only
@@ -316,7 +368,9 @@ fn install_menu(app: &AppHandle, w: &Window) -> tauri::Result<()> {
     // Issue #80: a visible way to the privacy blur panel besides Ctrl+Shift+P.
     let privacy =
         MenuItemBuilder::with_id("app.privacy", tr("Desfoque de privacidade…")).build(app)?;
-    let reload = MenuItemBuilder::with_id("app.reload", tr("Recarregar conta")).build(app)?;
+    let reload = MenuItemBuilder::with_id("app.reload", tr("Recarregar conta"))
+        .accelerator("CmdOrCtrl+Shift+R")
+        .build(app)?;
     let lock = MenuItemBuilder::with_id("app.lock", tr("Bloquear")).build(app)?;
     let quit = MenuItemBuilder::with_id("app.quit", tr("Sair do whatRust")).build(app)?;
     let submenu = SubmenuBuilder::new(app, "whatRust")
@@ -405,14 +459,23 @@ pub fn open_account(app: &AppHandle, account: &Account, hidden: bool) -> tauri::
     let parent = initialize(app, hidden)?;
     let label = accounts::window_label(&account.id);
     // The first account of a run stays built (it keeps connecting in the
-    // background) but is not selected, so the picker shows.
-    let picker = PICKER_PENDING.swap(false, Ordering::Relaxed);
+    // background) but is not selected, so the picker shows. While App Lock is
+    // still up the request stays pending and the account is left unselected;
+    // `unlock` mounts the picker through `show_startup_picker` (issue #226).
+    let picker_requested = PICKER_PENDING.load(Ordering::Relaxed);
+    let picker = picker_requested && crate::lock::is_unlocked(app);
+    if picker {
+        PICKER_PENDING.store(false, Ordering::Relaxed);
+    }
     if app.get_webview(&label).is_none() {
         let view = crate::window::build_account_view(app, &parent, account)?;
         set_view_visible(app, &view, false);
         crate::lock::guard(&state(app).last_seen).insert(label.clone(), std::time::Instant::now());
     }
-    if picker {
+    if picker_requested {
+        if picker {
+            crate::lock::set_startup_phase(app, crate::lock::StartupPhase::ProfileSelect);
+        }
         layout(app, "main");
         return Ok(());
     }
@@ -447,6 +510,8 @@ fn activate_on_main(app: &AppHandle, label: &str) {
         crate::lock::show_lock_window(app);
         return;
     }
+    // An account is now the active surface: the startup picker (if any) is done.
+    crate::lock::set_startup_phase(app, crate::lock::StartupPhase::ActiveAccount);
     if app.get_webview(label).is_none() {
         // Switched to an account the staggered startup has not built yet.
         let account = accounts::id_from_label(label).and_then(|id| {

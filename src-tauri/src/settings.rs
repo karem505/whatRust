@@ -18,12 +18,17 @@ pub struct Settings {
     /// Play WhatsApp's own message alert tones and give the native toasts a
     /// sound. Off silences both; calls still ring. On by default.
     pub notification_sound: bool,
-    /// Windows: a sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
+    /// Windows: a notification sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
     /// own toast sound. `None` keeps Windows' sound. Toasts of an unpackaged
     /// app cannot point at a file, so the toast goes silent and whatRust plays
     /// the file itself (see `sound`). A file that has gone away falls back to
     /// Windows' sound.
     pub notification_sound_file: Option<String>,
+    /// While Privacy Blur is active in an account, replace its desktop
+    /// notification title/body/icon with a generic message so OS toasts on a
+    /// shared screen never reveal the sender or the message (issue #226, item 9).
+    /// On by default; the blur itself is still off until the user enables it.
+    pub redact_notifications_on_blur: bool,
     pub notify_when_focused: bool,
     pub notify_active_chat: bool,
     pub respect_muted: bool,
@@ -106,6 +111,24 @@ pub struct Settings {
     pub quiet_hours: bool,
     pub quiet_start: String,
     pub quiet_end: String,
+    /// User-supplied Custom CSS, injected into WhatsApp Web through a
+    /// dedicated `<style id="whatrust-custom-css">` node (issue #226, item 8).
+    /// `None` (or empty after sanitization) disables it.
+    pub custom_css: Option<String>,
+    /// Comma-separated spellcheck dictionary language codes (`en-US, pt-BR`,
+    /// issue #226, item 17). Empty follows the OS primary locale. Applied to
+    /// WebView2's browser arguments and WebKitGTK's WebContext; macOS keeps its
+    /// native WKWebView context menu dictionaries.
+    pub spellcheck_languages: String,
+    /// Optional cap, in megabytes, on the total size of the engines' transient
+    /// web caches (issue #226, item 6). `0` disables it. When a periodic check
+    /// finds the caches over the cap they are emptied; IndexedDB/localStorage
+    /// authentication keys are never touched.
+    pub web_cache_cap_mb: u32,
+    /// Optional auto-reload watchdog for a WhatsApp page that stays
+    /// disconnected after a resume, network change or offline report
+    /// (issue #226, item 7). Seconds; `0` disables it.
+    pub auto_reload_disconnected_secs: u32,
 }
 
 impl Default for Settings {
@@ -121,6 +144,7 @@ impl Default for Settings {
             notifications: true,
             notification_sound: true,
             notification_sound_file: None,
+            redact_notifications_on_blur: true,
             notify_when_focused: true,
             notify_active_chat: true,
             respect_muted: true,
@@ -149,6 +173,10 @@ impl Default for Settings {
             quiet_hours: false,
             quiet_start: "22:00".to_string(),
             quiet_end: "08:00".to_string(),
+            custom_css: None,
+            spellcheck_languages: String::new(),
+            web_cache_cap_mb: 0,
+            auto_reload_disconnected_secs: 0,
         }
     }
 }
@@ -163,6 +191,16 @@ pub fn sanitize_rendering(value: &str) -> String {
         RENDERING_SOFTWARE => value.to_string(),
         _ => RENDERING_AUTO.to_string(),
     }
+}
+
+/// Sanitize user-supplied Custom CSS. Angle brackets are dropped (they could
+/// close the style element's raw text and inject markup) and control
+/// characters are removed. A CSS syntax error is the CSS parser's to report;
+/// it never halts the injected scripts.
+pub fn sanitize_custom_css(css: &str) -> String {
+    css.chars()
+        .filter(|c| !c.is_control() && *c != '<' && *c != '>')
+        .collect()
 }
 
 /// Do two accelerator strings name the same key combination? Compared after
@@ -309,7 +347,15 @@ impl Settings {
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
+        self.custom_css = self
+            .custom_css
+            .as_deref()
+            .map(sanitize_custom_css)
+            .filter(|c| !c.trim().is_empty());
+        self.spellcheck_languages = crate::spellcheck::sanitize(&self.spellcheck_languages);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
+        self.web_cache_cap_mb = self.web_cache_cap_mb.min(16 * 1024);
+        self.auto_reload_disconnected_secs = self.auto_reload_disconnected_secs.min(3600);
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();
         }
@@ -440,6 +486,7 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
         refresh_unread_display(app);
     }
     crate::window::apply_notification_sound(app, s.notification_sound);
+    crate::window::apply_notification_redaction(app, s.redact_notifications_on_blur);
     crate::appicon::apply(app, s.custom_icon, false);
     crate::decorations::apply_all(app, &s.title_bar);
     crate::theme::apply(app, &s.theme);
@@ -646,6 +693,7 @@ mod tests {
         assert!(s.close_to_tray);
         assert!(s.notifications);
         assert!(s.notification_sound);
+        assert!(s.redact_notifications_on_blur);
         // The menu-bar mode is opt-in.
         assert!(!s.menubar_only);
         assert_eq!(s.hotkey, "CmdOrCtrl+Shift+W");
