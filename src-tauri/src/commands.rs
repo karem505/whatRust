@@ -1170,6 +1170,10 @@ pub struct LockStatus {
     pub enabled: bool,
     pub biometric_available: bool,
     pub biometric_enabled: bool,
+    /// Biometrics was turned on, but the OS enrollment/auth backend is no
+    /// longer usable (unavailable mid-session). The lock screen falls back to
+    /// the password prompt with a clear status message.
+    pub biometric_unavailable: bool,
     pub biometric_label: String,
     pub lock_on_launch: bool,
     pub lock_on_hide: bool,
@@ -1195,6 +1199,7 @@ pub fn get_lock_status(
         enabled: c.is_active(),
         biometric_available: available,
         biometric_enabled: c.biometric_enabled && available,
+        biometric_unavailable: c.biometric_enabled && !available,
         biometric_label: crate::biometric::label().to_string(),
         lock_on_launch: c.lock_on_launch,
         lock_on_hide: c.lock_on_hide,
@@ -1394,11 +1399,22 @@ pub fn unlock_biometric(window: tauri::Webview, app: tauri::AppHandle) -> Result
     if !applock::load(&app).biometric_enabled {
         return Err(tr("O desbloqueio por biometria não está ativado.").into());
     }
-    if crate::biometric::authenticate(&app, tr("Desbloquear o whatRust").as_ref())? {
-        lock::unlock(&app);
-        Ok(true)
-    } else {
-        Ok(false)
+    // Re-check availability on every attempt: enrollment/hardware/polkit can
+    // disappear mid-session, and the lock screen must fall back to the password
+    // prompt with an explicit status message instead of failing ambiguously.
+    if !matches!(
+        crate::biometric::availability(),
+        crate::biometric::Availability::Available
+    ) {
+        return Err(format!("biometric_unavailable:{}", crate::biometric::label()));
+    }
+    match crate::biometric::authenticate(&app, tr("Desbloquear o whatRust").as_ref()) {
+        Ok(true) => {
+            lock::unlock(&app);
+            Ok(true)
+        }
+        Ok(false) => Ok(false),
+        Err(_) => Err(format!("biometric_failed:{}", crate::biometric::label())),
     }
 }
 
