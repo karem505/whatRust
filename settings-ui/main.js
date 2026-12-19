@@ -102,6 +102,34 @@ function flash(message, ms = 4000) {
   setTimeout(() => { if (note.textContent === message) note.textContent = ""; }, ms);
 }
 
+// Human-readable size for the "Cache cleared" note (issue #226, item 6).
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(1).replace(".", ",") + " GB";
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1).replace(".", ",") + " MB";
+  if (n >= 1024) return Math.round(n / 1024) + " KB";
+  return n + " B";
+}
+
+// Purge only transient web caches; IndexedDB/localStorage (the login) is left
+// alone by the backend. Safe to do while the accounts stay connected.
+async function clearWebCache() {
+  if (!(await Dlg.confirm(
+    "Remove o cache salvo de todas as contas. Seu login permanece.",
+    { title: "Limpar cache da web?", okLabel: "Limpar" }
+  ))) return;
+  const btn = document.getElementById("clear_web_cache");
+  btn.disabled = true;
+  try {
+    const r = await invoke("clear_web_cache");
+    flash(t("Cache limpo: {0} liberados.", [formatBytes(r && r.bytes)]), 5000);
+  } catch (e) {
+    flash(String(e), 6000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function chooseDownloadDir() {
   try {
     const dir = await invoke("pick_download_dir");
@@ -226,6 +254,7 @@ async function load() {
   document.getElementById("language").value = lang;
   if (I18n.lang() !== lang) I18n.setLang(lang);
   document.getElementById("spellcheck_languages").value = s.spellcheck_languages || "";
+  document.getElementById("web_cache_cap_mb").value = String(s.web_cache_cap_mb || 0);
   menuBarIconChecked = document.getElementById("menu_bar_icon").checked;
   syncMenuBarIconRow();
   downloadDir = s.download_dir || null;
@@ -292,6 +321,7 @@ async function save() {
   s.rendering = document.getElementById("rendering").value || "auto";
   s.language = document.getElementById("language").value;
   s.spellcheck_languages = document.getElementById("spellcheck_languages").value.trim();
+  s.web_cache_cap_mb = parseInt(document.getElementById("web_cache_cap_mb").value, 10) || 0;
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
@@ -542,6 +572,7 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("title_bar").addEventListener("change", save);
   document.getElementById("rendering").addEventListener("change", save);
   document.getElementById("quiet_hours").addEventListener("change", syncQuietRow);
+  document.getElementById("clear_web_cache").addEventListener("click", clearWebCache);
   document.getElementById("export_backup").addEventListener("click", exportBackup);
   document.getElementById("import_backup").addEventListener("click", importBackup);
   // The zoom shortcuts change it from the WhatsApp window; catch up on return.

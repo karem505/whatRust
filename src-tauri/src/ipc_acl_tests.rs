@@ -34,6 +34,7 @@ const PAGE_COMMANDS: &[&str] = &[
 const SETTINGS_COMMANDS: &[&str] = &[
     "get_settings",
     "set_settings",
+    "clear_web_cache",
     "pick_download_dir",
     "pick_notification_sound",
     "choose_app_icon",

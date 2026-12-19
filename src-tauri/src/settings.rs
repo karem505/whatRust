@@ -120,6 +120,11 @@ pub struct Settings {
     /// WebView2's browser arguments and WebKitGTK's WebContext; macOS keeps its
     /// native WKWebView context menu dictionaries.
     pub spellcheck_languages: String,
+    /// Optional cap, in megabytes, on the total size of the engines' transient
+    /// web caches (issue #226, item 6). `0` disables it. When a periodic check
+    /// finds the caches over the cap they are emptied; IndexedDB/localStorage
+    /// authentication keys are never touched.
+    pub web_cache_cap_mb: u32,
 }
 
 impl Default for Settings {
@@ -166,6 +171,7 @@ impl Default for Settings {
             quiet_end: "08:00".to_string(),
             custom_css: None,
             spellcheck_languages: String::new(),
+            web_cache_cap_mb: 0,
         }
     }
 }
@@ -343,6 +349,7 @@ impl Settings {
             .filter(|c| !c.trim().is_empty());
         self.spellcheck_languages = crate::spellcheck::sanitize(&self.spellcheck_languages);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
+        self.web_cache_cap_mb = self.web_cache_cap_mb.min(16 * 1024);
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();
         }

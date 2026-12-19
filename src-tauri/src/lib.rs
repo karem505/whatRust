@@ -44,6 +44,7 @@ mod ui_health;
 mod unread;
 mod update_service;
 mod updater;
+mod webcache;
 mod window;
 
 // Linux only: the capability files are the same on every OS, and a second
@@ -290,6 +291,7 @@ pub fn run() {
             commands::unlock_password,
             commands::unlock_biometric,
             commands::reset_app_lock,
+            webcache::clear_web_cache,
         ])
         .setup(move |app| {
             // Menu-bar-only on macOS: load settings early (the rest of setup needs them
@@ -433,6 +435,8 @@ pub fn run() {
             tray::setup(handle)?;
             update_service::start(handle);
             memory::start(handle);
+            // Optional periodic web-cache cap (issue #226, item 6).
+            webcache::start(handle);
             // Let setup return before accessing tray/window APIs again. This
             // avoids waiting on the Windows UI loop while it is being created.
             let startup_handle = handle.clone();

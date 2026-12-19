@@ -193,6 +193,22 @@
             </select>
           </label>
           <div class="row">
+            <span class="row-text"><span class="row-title">Limpar cache da web (mantém o login)</span>
+              <span class="row-subtitle">Remove imagens, CacheStorage e service workers antigos de todas as contas. Seu login não é afetado.</span></span>
+            <button type="button" id="clear_web_cache" class="secondary">Limpar agora</button>
+          </div>
+          <label class="row">
+            <span class="row-text"><span class="row-title">Limite de tamanho do cache</span>
+              <span class="row-subtitle">Quando o cache das contas passa desse tamanho, ele é limpo automaticamente. O login permanece.</span></span>
+            <select id="web_cache_cap_mb">
+              <option value="0">Desativado</option>
+              <option value="500">500 MB</option>
+              <option value="1024">1 GB</option>
+              <option value="2048">2 GB</option>
+              <option value="4096">4 GB</option>
+            </select>
+          </label>
+          <div class="row">
             <span class="row-text"><span class="row-title">Backup das configurações</span>
               <span class="row-subtitle">Salva as preferências e a lista de contas. Não inclui logins, conversas nem a senha de bloqueio.</span></span>
             <div class="hotkey-row">

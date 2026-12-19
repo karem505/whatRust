@@ -38,6 +38,7 @@ fn main() {
             // settings window
             "get_settings",
             "set_settings",
+            "clear_web_cache",
             "restart_app",
             "export_backup",
             "import_backup",

@@ -6,6 +6,7 @@
     "core:default",
     "allow-get-settings",
     "allow-set-settings",
+    "allow-clear-web-cache",
     "allow-pick-download-dir",
     "allow-pick-notification-sound",
     "allow-choose-app-icon",
