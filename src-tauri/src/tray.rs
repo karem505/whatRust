@@ -72,6 +72,23 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Apply a per-account snooze (or unmute when `mode` is None) from the tray,
+/// then refresh open pages, the menu and account views to match.
+fn apply_snooze_action(app: &AppHandle, acct_id: &str, mode: Option<accounts::SnoozeMode>) {
+    let applied = {
+        let _guard = accounts::lock_mutations();
+        accounts::apply_snooze(app, acct_id, mode)
+    };
+    if applied.is_ok() {
+        crate::window::apply_notification_sound(
+            app,
+            crate::settings::load(app).notification_sound,
+        );
+        rebuild_menu(app);
+        crate::integration::broadcast(app);
+    }
+}
+
 /// Build the `main-tray` icon. `register_menu_listener` is false when the icon
 /// is re-created on Linux after a late StatusNotifierWatcher appearance: Tauri
 /// stores menu handlers globally, so registering the same closure again would
@@ -132,29 +149,23 @@ fn create_tray(app: &AppHandle, register_menu_listener: bool) -> tauri::Result<(
                 crate::window::show_account(app, &accounts::window_label(acct_id));
                 return;
             }
-            if let Some(acct_id) = id
+            let mute = id
                 .strip_prefix("acctmute1h:")
-                .or_else(|| id.strip_prefix("acctmute8h:"))
-                .or_else(|| id.strip_prefix("acctmutel:"))
-            {
-                let mode = if id.contains("1h") {
-                    accounts::SnoozeMode::OneHour
-                } else if id.contains("8h") {
-                    accounts::SnoozeMode::EightHours
-                } else {
-                    accounts::SnoozeMode::UntilUnmuted
-                };
-                let _guard = accounts::lock_mutations();
-                if accounts::apply_snooze(app, acct_id, Some(mode)).is_ok() {
-                    crate::tray::rebuild_menu(app);
-                }
+                .map(|acct_id| (acct_id, accounts::SnoozeMode::OneHour))
+                .or_else(|| {
+                    id.strip_prefix("acctmute8h:")
+                        .map(|acct_id| (acct_id, accounts::SnoozeMode::EightHours))
+                })
+                .or_else(|| {
+                    id.strip_prefix("acctmutel:")
+                        .map(|acct_id| (acct_id, accounts::SnoozeMode::UntilUnmuted))
+                });
+            if let Some((acct_id, mode)) = mute {
+                apply_snooze_action(app, acct_id, Some(mode));
                 return;
             }
             if let Some(acct_id) = id.strip_prefix("acctunmute:") {
-                let _guard = accounts::lock_mutations();
-                if accounts::apply_snooze(app, acct_id, None).is_ok() {
-                    crate::tray::rebuild_menu(app);
-                }
+                apply_snooze_action(app, acct_id, None);
                 return;
             }
             match id {
