@@ -78,6 +78,7 @@ label.row { cursor: pointer; }
 .startup-row { margin: 24px 0 16px; border-bottom: 1px solid var(--border); }
 .entry-row .row-title { flex: 0 0 90px; }
 .entry-row input { flex: 1; min-width: 0; }
+.spellcheck-row input { width: 190px; min-width: 0; }
 input[type=text], input[type=password], input[type=number], select { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: transparent; color: inherit; }
 input[type=number] { width: 80px; }
 select { min-width: 120px; appearance: none; -webkit-appearance: none; padding-inline-end: 36px; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 12px center; background-size: 16px 16px; line-height: 1.4; }

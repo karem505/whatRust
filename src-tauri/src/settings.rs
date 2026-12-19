@@ -115,6 +115,11 @@ pub struct Settings {
     /// dedicated `<style id="whatrust-custom-css">` node (issue #226, item 8).
     /// `None` (or empty after sanitization) disables it.
     pub custom_css: Option<String>,
+    /// Comma-separated spellcheck dictionary language codes (`en-US, pt-BR`,
+    /// issue #226, item 17). Empty follows the OS primary locale. Applied to
+    /// WebView2's browser arguments and WebKitGTK's WebContext; macOS keeps its
+    /// native WKWebView context menu dictionaries.
+    pub spellcheck_languages: String,
 }
 
 impl Default for Settings {
@@ -160,6 +165,7 @@ impl Default for Settings {
             quiet_start: "22:00".to_string(),
             quiet_end: "08:00".to_string(),
             custom_css: None,
+            spellcheck_languages: String::new(),
         }
     }
 }
@@ -335,6 +341,7 @@ impl Settings {
             .as_deref()
             .map(sanitize_custom_css)
             .filter(|c| !c.trim().is_empty());
+        self.spellcheck_languages = crate::spellcheck::sanitize(&self.spellcheck_languages);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();

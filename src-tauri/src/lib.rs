@@ -37,6 +37,7 @@ mod settings;
 #[cfg(all(windows, debug_assertions))]
 mod smoke;
 mod sound;
+mod spellcheck;
 mod theme;
 mod tray;
 mod ui_health;

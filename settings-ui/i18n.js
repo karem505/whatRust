@@ -212,6 +212,8 @@
     "Mantém a janela principal; o ícone da barra de menus passa a ser a forma de reabrir o whatRust": "Keeps the main window; the menu bar icon becomes the way to reopen whatRust",
     "Idioma": "Language",
     "Idioma da interface do whatRust.": "Language of the whatRust interface.",
+    "Idiomas da correção ortográfica": "Spellcheck languages",
+    "Códigos de idioma separados por vírgula, como en-US, pt-BR. Deixe vazio para usar o idioma do sistema. No Windows e no Linux, vale ao reiniciar o whatRust; no macOS, segue o idioma do sistema.": "Comma-separated language codes, such as en-US, pt-BR. Leave empty to use the system language. On Windows and Linux, takes effect after restarting whatRust; on macOS it follows the system language.",
     // shortcuts
     "Atalho para mostrar ou ocultar": "Shortcut to show or hide",
     "Uma combinação de teclas para mostrar ou ocultar o aplicativo": "A key combination to show or hide the app",

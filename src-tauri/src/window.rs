@@ -125,6 +125,13 @@ macro_rules! account_webview {
             Some(url) => $builder.proxy_url(url),
             None => $builder,
         })
+            // Spellcheck dictionaries (issue #226, item 17): WebView2 reads
+            // --spellcheck-languages from AdditionalBrowserArguments; WebKitGTK
+            // gets its WebContext dictionary list in enable_webview_media.
+            // Native context menus (with spelling suggestions) stay enabled.
+            .additional_browser_args(&crate::spellcheck::browser_args(
+                &crate::settings::load($app),
+            ))
             .user_agent(&user_agent())
             // Keep the page running while hidden or minimized: WebKit suspends an
             // inactive WKWebView, which drops WhatsApp's socket after a few
@@ -515,7 +522,7 @@ pub(crate) fn build_account_window(
     apply_zoom(&win, crate::settings::load(app).zoom);
     register_focus_listener(app, &win);
     register_drop_handler(&win);
-    enable_webview_media(win.as_ref());
+    enable_webview_media(win.as_ref(), app);
     Ok(win)
 }
 
@@ -566,7 +573,7 @@ pub(crate) fn build_account_view(
     }
     #[cfg(not(windows))]
     {
-        enable_webview_media(&view);
+        enable_webview_media(&view, app);
         #[cfg(target_os = "linux")]
         register_view_drop_handler(app, &view);
     }
@@ -1685,12 +1692,15 @@ pub fn ensure_isolation_supported() -> Result<(), String> {
 /// system webview no matter what we spoof; WhatsApp's "your browser doesn't
 /// support calling" is, on Linux, literally true. Calls can work on Windows
 /// (WebView2 is Chromium and ships WebRTC).
-fn enable_webview_media(win: &tauri::Webview) {
+fn enable_webview_media(win: &tauri::Webview, app: &AppHandle) {
     #[cfg(target_os = "linux")]
     {
         use webkit2gtk::glib::prelude::ObjectExt;
-        use webkit2gtk::WebViewExt;
-        let _ = win.with_webview(|webview| {
+        use webkit2gtk::{WebContextExt, WebViewExt};
+        let spell_languages = crate::spellcheck::webkit_languages(
+            &crate::settings::load(app).spellcheck_languages,
+        );
+        let _ = win.with_webview(move |webview| {
             let wv = webview.inner();
             if let Some(settings) = WebViewExt::settings(&wv) {
                 settings.set_property("enable-media-stream", true);
@@ -1711,6 +1721,16 @@ fn enable_webview_media(win: &tauri::Webview) {
                     settings.set_property("enable-developer-extras", true);
                 }
             }
+            // Spell checking (issue #226, item 17): enable it on this view's
+            // context and apply the configured dictionaries. The native
+            // WebKit context menu then offers spelling suggestions.
+            if let Some(context) = wv.context() {
+                context.set_spell_checking_enabled(true);
+                if !spell_languages.is_empty() {
+                    let refs: Vec<&str> = spell_languages.iter().map(String::as_str).collect();
+                    context.set_spell_checking_languages(&refs);
+                }
+            }
             // The initial navigation was issued before this callback ran, i.e.
             // with the quirked UA still active. Reload once so the session is
             // consistently Chrome from the very first request WhatsApp sees.
@@ -1722,7 +1742,7 @@ fn enable_webview_media(win: &tauri::Webview) {
     }
     #[cfg(target_os = "windows")]
     {
-        let (app, label) = (win.app_handle().clone(), win.label().to_string());
+        let (app, label) = (app.clone(), win.label().to_string());
         let _ = win.with_webview(move |webview| enable_media_windows(webview, app, label));
     }
     #[cfg(target_os = "macos")]
@@ -1730,7 +1750,9 @@ fn enable_webview_media(win: &tauri::Webview) {
         // wry's WKUIDelegate asks the app-level handler (crate::media::on_request)
         // before granting requestMediaCapturePermission; mic/camera are also gated
         // by the Info.plist usage-description keys (see src-tauri/Info.plist).
-        let _ = win;
+        // WKWebView's native context menu keeps its spelling suggestions; the
+        // system dictionaries follow the macOS preferred languages.
+        let _ = (win, app);
     }
 }
 

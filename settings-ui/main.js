@@ -225,6 +225,7 @@ async function load() {
   const lang = LANGS.includes(s.language) ? s.language : "en";
   document.getElementById("language").value = lang;
   if (I18n.lang() !== lang) I18n.setLang(lang);
+  document.getElementById("spellcheck_languages").value = s.spellcheck_languages || "";
   menuBarIconChecked = document.getElementById("menu_bar_icon").checked;
   syncMenuBarIconRow();
   downloadDir = s.download_dir || null;
@@ -290,6 +291,7 @@ async function save() {
   s.title_bar = document.getElementById("title_bar").value || "auto";
   s.rendering = document.getElementById("rendering").value || "auto";
   s.language = document.getElementById("language").value;
+  s.spellcheck_languages = document.getElementById("spellcheck_languages").value.trim();
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
