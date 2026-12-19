@@ -200,9 +200,16 @@ macro_rules! account_webview {
             // on X11 the GTK drop is accepted — the "+" cursor shows — but it still never
             // reaches WhatsApp Web), so relying on in-page HTML5 drop simply does not work
             // there. The handler is what hands us the dropped paths via `WindowEvent::DragDrop`.
-            // Belt-and-braces: cancel any `file://` navigation so a stray drop can never
-            // navigate the window away and tear down the live WhatsApp session.
-            .on_navigation(|url| url.scheme() != "file")
+            // Issue #226, item 18: the strict scheme allowlist runs for
+            // top-level navigations too, not only new-window requests. `mailto:`
+            // and `tel:` go to the OS opener (which re-checks the allowlist);
+            // `file:`, `javascript:`, custom app schemes, and anything else are
+            // refused so a link in a chat can never replace the live session or
+            // reach an unvalidated OS handler.
+            .on_navigation({
+                let app = $app.clone();
+                move |url| account_navigation(&app, url)
+            })
             // Deep links that arrived while the page was still loading (cold
             // start or App Lock unlock): once WhatsApp Web has loaded, hand the
             // queued route to the navigation bridge.
@@ -707,6 +714,49 @@ fn new_window_route(url: &tauri::Url) -> NewWindowRoute {
         NewWindowRoute::External(url.clone())
     } else {
         NewWindowRoute::Ignore
+    }
+}
+
+/// What a top-level navigation inside an account webview is allowed to do.
+#[derive(Debug, PartialEq, Eq)]
+enum AccountNavigation {
+    /// Stay in WhatsApp Web.
+    Allow,
+    /// Hand an allowed external scheme to the OS opener.
+    External(tauri::Url),
+    /// Refuse the navigation without touching the OS.
+    Deny,
+}
+
+/// Top-level navigations reuse the opener's scheme allowlist (issue #226, item
+/// 18): web pages stay in the webview, `mailto:`/`tel:` leave the app, and
+/// `file:`, `javascript:`, `data:`, custom app schemes, and unknown schemes are
+/// blocked before any OS handler can see them.
+fn account_navigation_route(url: &tauri::Url) -> AccountNavigation {
+    match url.scheme() {
+        "http" | "https" => AccountNavigation::Allow,
+        "about" if url.as_str() == "about:blank" => AccountNavigation::Allow,
+        _ if crate::opener::is_openable_external(url) => {
+            AccountNavigation::External(url.clone())
+        }
+        _ => AccountNavigation::Deny,
+    }
+}
+
+fn account_navigation(app: &AppHandle, url: &tauri::Url) -> bool {
+    match account_navigation_route(url) {
+        AccountNavigation::Allow => true,
+        AccountNavigation::External(url) => {
+            crate::opener::open_url(app, url);
+            false
+        }
+        AccountNavigation::Deny => {
+            crate::dlog::log(&format!(
+                "links: blocked navigation scheme {}",
+                url.scheme()
+            ));
+            false
+        }
     }
 }
 
@@ -2680,6 +2730,38 @@ mod tests {
         assert!(!popup("javascript:alert(1)", true));
         assert_eq!(route("file:///etc/passwd"), NewWindowRoute::Ignore);
         assert_eq!(route("javascript:alert(1)"), NewWindowRoute::Ignore);
+        // Issue #226, item 18: top-level navigation uses the same allowlist.
+        let nav_route = |u: &str| super::account_navigation_route(&u.parse().unwrap());
+        assert_eq!(
+            nav_route("https://web.whatsapp.com/send?phone=1"),
+            super::AccountNavigation::Allow
+        );
+        assert_eq!(
+            nav_route("about:blank"),
+            super::AccountNavigation::Allow
+        );
+        assert_eq!(
+            nav_route("tel:+123456"),
+            super::AccountNavigation::External("tel:+123456".parse().unwrap())
+        );
+        assert_eq!(
+            nav_route("mailto:a@b.c"),
+            super::AccountNavigation::External("mailto:a@b.c".parse().unwrap())
+        );
+        for blocked in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "blob:https://web.whatsapp.com/1",
+            "custom-app://open",
+            "about:srcdoc",
+        ] {
+            assert_eq!(
+                nav_route(blocked),
+                super::AccountNavigation::Deny,
+                "{blocked}"
+            );
+        }
     }
 
     #[test]
