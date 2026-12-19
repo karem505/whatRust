@@ -17,7 +17,7 @@ use crate::accounts::{self, UnreadMap};
 use crate::i18n::{tr, trf};
 use tauri::{
     image::Image,
-    menu::{MenuBuilder, MenuItemBuilder},
+    menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager,
 };
@@ -127,6 +127,36 @@ fn create_tray(app: &AppHandle, register_menu_listener: bool) -> tauri::Result<(
                 crate::window::show_account(app, &accounts::window_label(acct_id));
                 return;
             }
+            if let Some(acct_id) = id.strip_prefix("acctopen:") {
+                // The per-account submenu's "Abrir conta" action.
+                crate::window::show_account(app, &accounts::window_label(acct_id));
+                return;
+            }
+            if let Some(acct_id) = id
+                .strip_prefix("acctmute1h:")
+                .or_else(|| id.strip_prefix("acctmute8h:"))
+                .or_else(|| id.strip_prefix("acctmutel:"))
+            {
+                let mode = if id.contains("1h") {
+                    accounts::SnoozeMode::OneHour
+                } else if id.contains("8h") {
+                    accounts::SnoozeMode::EightHours
+                } else {
+                    accounts::SnoozeMode::UntilUnmuted
+                };
+                let _guard = accounts::lock_mutations();
+                if accounts::apply_snooze(app, acct_id, Some(mode)).is_ok() {
+                    crate::tray::rebuild_menu(app);
+                }
+                return;
+            }
+            if let Some(acct_id) = id.strip_prefix("acctunmute:") {
+                let _guard = accounts::lock_mutations();
+                if accounts::apply_snooze(app, acct_id, None).is_ok() {
+                    crate::tray::rebuild_menu(app);
+                }
+                return;
+            }
             match id {
                 "accounts" | "settings" => crate::window::open_settings_window(app),
                 "update" => crate::update_service::open_updates(app),
@@ -176,6 +206,7 @@ pub fn rebuild_menu(app: &AppHandle) {
     accts.sort_by_key(|a| a.order);
 
     let mut builder = MenuBuilder::new(app);
+    let now = accounts::unix_now();
     for a in &accts {
         let unread = crate::unread::visible(counts.get(&a.id).copied().unwrap_or(0));
         let label = if unread > 0 {
@@ -183,11 +214,65 @@ pub fn rebuild_menu(app: &AppHandle) {
         } else {
             a.name.clone()
         };
-        let item = match MenuItemBuilder::with_id(format!("acct:{}", a.id), label).build(app) {
+        // Per-account submenu (issue #226, item 16): the account's actions,
+        // including the Mute Account (1h / 8h / Until Unmuted) choices.
+        let snoozed = accounts::snooze_active_at(&f, &a.id, now);
+        let open = match MenuItemBuilder::with_id(format!("acctopen:{}", a.id), tr("Abrir conta"))
+            .build(app)
+        {
             Ok(i) => i,
             Err(_) => return,
         };
-        builder = builder.item(&item);
+        let mut sub_builder = SubmenuBuilder::new(app, label);
+        sub_builder = sub_builder.item(&open);
+        if snoozed {
+            let unmute = match MenuItemBuilder::with_id(
+                format!("acctunmute:{}", a.id),
+                tr("Ativar novamente"),
+            )
+            .build(app)
+            {
+                Ok(i) => i,
+                Err(_) => return,
+            };
+            sub_builder = sub_builder.item(&unmute);
+        } else {
+            let mute_1h = match MenuItemBuilder::with_id(
+                format!("acctmute1h:{}", a.id),
+                tr("Silenciar por 1h"),
+            )
+            .build(app)
+            {
+                Ok(i) => i,
+                Err(_) => return,
+            };
+            let mute_8h = match MenuItemBuilder::with_id(
+                format!("acctmute8h:{}", a.id),
+                tr("Silenciar por 8h"),
+            )
+            .build(app)
+            {
+                Ok(i) => i,
+                Err(_) => return,
+            };
+            let mute_until = match MenuItemBuilder::with_id(
+                format!("acctmutel:{}", a.id),
+                tr("Silenciar até desativar"),
+            )
+            .build(app)
+            {
+                Ok(i) => i,
+                Err(_) => return,
+            };
+            sub_builder = sub_builder.item(&mute_1h);
+            sub_builder = sub_builder.item(&mute_8h);
+            sub_builder = sub_builder.item(&mute_until);
+        }
+        let sub = match sub_builder.build() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        builder = builder.item(&sub);
     }
 
     let Ok(accounts_item) = MenuItemBuilder::with_id("accounts", tr("Contas…")).build(app) else {

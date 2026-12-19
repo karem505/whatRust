@@ -49,6 +49,8 @@ const SETTINGS_COMMANDS: &[&str] = &[
     "remove_account",
     "rename_account",
     "set_account_notifications",
+    "set_account_snooze",
+    "unmute_account",
     "open_account",
     "set_default_account",
     "get_lock_status",

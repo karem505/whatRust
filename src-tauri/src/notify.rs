@@ -336,7 +336,16 @@ pub fn from_event(
     let account_off = (source != Source::Test
         && !crate::accounts::notifications_on(&crate::accounts::load(app), label))
     .then_some("account_notifications_disabled");
-    if let Some(reason) = account_off.or_else(|| {
+    // Per-account snooze (issue #226, item 16). A snoozed account is
+    // silenced until the snooze ends or the account is unmuted.
+    let snoozed = (source != Source::Test
+        && crate::accounts::snooze_active_at(
+            &crate::accounts::load(app),
+            label,
+            crate::accounts::unix_now(),
+        ))
+    .then_some("account_snoozed");
+    if let Some(reason) = account_off.or(snoozed).or_else(|| {
         suppression(
             &s,
             crate::lock::is_unlocked(app),

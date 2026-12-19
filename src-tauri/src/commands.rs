@@ -756,6 +756,8 @@ pub struct AccountView {
     pub photo: Option<String>,
     /// Whether this account may raise OS notifications and play alert tones.
     pub notifications: bool,
+    /// Whether this account's notification snooze is active right now.
+    pub snooze: bool,
 }
 
 fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
@@ -778,6 +780,7 @@ fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
             is_default: accounts::startup_account(&f).is_some_and(|startup| startup.id == a.id),
             photo: crate::accountphoto::data_url(app, &a.id),
             notifications: a.notifications,
+            snooze: accounts::snooze_active_at(&f, &a.id, accounts::unix_now()),
         })
         .collect();
     views.sort_by_key(|v| v.order);
@@ -944,6 +947,7 @@ pub async fn add_account(
         detached: false,
         photo: None,
         notifications: true,
+        snooze: false,
     })
 }
 
@@ -1030,6 +1034,48 @@ pub async fn set_account_notifications(
     accounts::set_notifications(&mut f, &id, on)?;
     accounts::save(&app, &f).map_err(|e| e.to_string())?;
     crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::integration::broadcast(&app);
+    Ok(())
+}
+
+/// Start (or replace) one account's notification snooze (issue #226, item 16).
+/// `mode` is "1h", "8h" or "until". Starting a new snooze replaces any
+/// previous one for the account.
+#[tauri::command]
+pub async fn set_account_snooze(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    id: String,
+    mode: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let _guard = accounts::lock_mutations();
+    let mode = accounts::SnoozeMode::parse(&mode).ok_or_else(|| tr("Modo de snooze inválido."))?;
+    accounts::apply_snooze(&app, &id, Some(mode))?;
+    crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::tray::rebuild_menu(&app);
+    crate::integration::broadcast(&app);
+    Ok(())
+}
+
+/// Clear one account's notification snooze (unmute). Errors if the id is unknown.
+#[tauri::command]
+pub async fn unmute_account(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let _guard = accounts::lock_mutations();
+    accounts::apply_snooze(&app, &id, None)?;
+    crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::tray::rebuild_menu(&app);
     crate::integration::broadcast(&app);
     Ok(())
 }

@@ -863,8 +863,11 @@ fn media_account_name(app: &AppHandle, label: &str) -> String {
 /// Whether WhatsApp's alert tones may play in this account's page: the global
 /// Notification sound setting and the account's own Notifications switch.
 fn sound_on(app: &AppHandle, label: &str) -> bool {
+    let f = accounts::load(app);
+    let id = accounts::id_from_label(label).unwrap_or(label);
     crate::settings::load(app).notification_sound
-        && accounts::notifications_on(&accounts::load(app), label)
+        && accounts::notifications_on(&f, label)
+        && !accounts::snooze_active_at(&f, id, accounts::unix_now())
 }
 
 /// Apply the notification-sound setting to every open account page, so the
@@ -872,8 +875,10 @@ fn sound_on(app: &AppHandle, label: &str) -> bool {
 /// not open read the same value from their initialization script. An account
 /// with notifications off stays silent whatever the global value is.
 pub fn apply_notification_sound(app: &AppHandle, global: bool) {
-    for a in accounts::load(app).accounts {
-        let on = global && a.notifications;
+    let f = accounts::load(app);
+    let now = accounts::unix_now();
+    for a in f.accounts.iter() {
+        let on = global && a.notifications && !accounts::snooze_active_at(&f, &a.id, now);
         if let Some(v) = app.get_webview(&accounts::window_label(&a.id)) {
             let _ = v.eval(format!(
                 "window.__whatrustSetNotificationSound&&window.__whatrustSetNotificationSound({on});"
