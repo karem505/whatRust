@@ -182,6 +182,10 @@ pub fn run() {
                     )
                     .build(),
             )
+            // Issue #226, item 21: registered after window-state so the
+            // restored position is checked against the current monitors and
+            // centered on the primary display if it is now off-screen.
+            .plugin(window::geometry_plugin())
             .plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(|app, shortcut, event| {

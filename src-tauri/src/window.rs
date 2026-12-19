@@ -73,6 +73,121 @@ const MEDIA_JS: &str = if cfg!(target_os = "linux") {
     ""
 };
 
+/// A rectangle in physical pixels used to check restored window geometry
+/// against the monitor layout (issue #226, item 21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ScreenRect {
+    fn right(&self) -> i64 {
+        self.x as i64 + self.width as i64
+    }
+
+    fn bottom(&self) -> i64 {
+        self.y as i64 + self.height as i64
+    }
+
+    pub(crate) fn intersects(&self, other: &Self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && other.width > 0
+            && other.height > 0
+            && (self.x as i64) < other.right()
+            && (other.x as i64) < self.right()
+            && (self.y as i64) < other.bottom()
+            && (other.y as i64) < self.bottom()
+    }
+}
+
+/// Where a restored window should be placed when its saved position no longer
+/// touches any active monitor work area (e.g. the external display was
+/// unplugged). `None` means the saved position is still visible and should be
+/// kept; `Some((x, y))` centers it on the primary work area instead.
+pub(crate) fn recovered_position(
+    window: ScreenRect,
+    work_areas: &[ScreenRect],
+    primary: Option<ScreenRect>,
+) -> Option<(i32, i32)> {
+    if work_areas.iter().any(|area| window.intersects(area)) {
+        return None;
+    }
+    let area = primary
+        .filter(|area| area.width > 0 && area.height > 0)
+        .or_else(|| {
+            work_areas
+                .iter()
+                .copied()
+                .find(|area| area.width > 0 && area.height > 0)
+        })?;
+    let offset_x = ((area.width as i64 - window.width as i64).div_euclid(2))
+        .clamp(0, area.width.saturating_sub(1) as i64);
+    let offset_y = ((area.height as i64 - window.height as i64).div_euclid(2))
+        .clamp(0, area.height.saturating_sub(1) as i64);
+    Some((
+        area.x.saturating_add(offset_x as i32),
+        area.y.saturating_add(offset_y as i32),
+    ))
+}
+
+fn monitor_work_area(monitor: &tauri::Monitor) -> ScreenRect {
+    let area = monitor.work_area();
+    ScreenRect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width,
+        height: area.size.height,
+    }
+}
+
+/// After the window-state plugin restores saved geometry, move the window to
+/// the center of the primary display if its position falls outside every
+/// currently connected monitor's work area.
+pub fn validate_window_position<R: tauri::Runtime>(window: &tauri::Window<R>) {
+    let Ok(position) = window.outer_position() else {
+        return;
+    };
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let Ok(monitors) = window.available_monitors() else {
+        return;
+    };
+    let work_areas: Vec<ScreenRect> = monitors.iter().map(monitor_work_area).collect();
+    let primary = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor_work_area(&monitor));
+    let current = ScreenRect {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    };
+    if let Some((x, y)) = recovered_position(current, &work_areas, primary) {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        crate::dlog::log(&format!(
+            "window: recovered off-screen geometry to ({x}, {y})"
+        ));
+    }
+}
+
+/// Runs after the window-state plugin's `on_window_ready` hook so saved
+/// geometry is validated against the monitors that exist on this launch.
+pub fn geometry_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("whatrust-window-geometry")
+        .on_window_ready(|window| validate_window_position(&window))
+        .build()
+}
+
 /// Platform routing keeps the existing non-Windows account-window flow.
 pub fn open_account_window(app: &AppHandle, account: &Account, hidden: bool) -> tauri::Result<()> {
     #[cfg(windows)]
@@ -2762,6 +2877,83 @@ mod tests {
                 "{blocked}"
             );
         }
+    }
+
+    #[test]
+    fn off_screen_restored_geometry_centers_on_the_primary_work_area() {
+        let primary = super::ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        let external = super::ScreenRect {
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1400,
+        };
+        let window = super::ScreenRect {
+            x: 2500,
+            y: 200,
+            width: 1100,
+            height: 800,
+        };
+        // Still on the connected external display: keep the saved position.
+        assert_eq!(
+            super::recovered_position(window, &[primary, external], Some(primary)),
+            None
+        );
+        // External display unplugged: saved coordinates are off-screen.
+        assert_eq!(
+            super::recovered_position(window, &[primary], Some(primary)),
+            Some((410, 120))
+        );
+        // Coordinates left of every monitor are also recovered.
+        let negative = super::ScreenRect {
+            x: -3000,
+            y: -900,
+            width: 1100,
+            height: 800,
+        };
+        assert_eq!(
+            super::recovered_position(negative, &[primary], Some(primary)),
+            Some((410, 120))
+        );
+    }
+
+    #[test]
+    fn window_recovery_handles_missing_primary_and_oversized_windows() {
+        let area = super::ScreenRect {
+            x: 100,
+            y: 50,
+            width: 800,
+            height: 600,
+        };
+        let offscreen = super::ScreenRect {
+            x: 9000,
+            y: 9000,
+            width: 400,
+            height: 300,
+        };
+        // No primary reported: fall back to the first usable work area.
+        assert_eq!(
+            super::recovered_position(offscreen, &[area], None),
+            Some((300, 200))
+        );
+        // Oversized window anchors at the work area's top-left.
+        let oversized = super::ScreenRect {
+            x: 9000,
+            y: 9000,
+            width: 1200,
+            height: 900,
+        };
+        assert_eq!(
+            super::recovered_position(oversized, &[area], Some(area)),
+            Some((100, 50))
+        );
+        // No monitor information: never move the window blindly.
+        assert_eq!(super::recovered_position(offscreen, &[], None), None);
     }
 
     #[test]
