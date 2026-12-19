@@ -158,6 +158,14 @@ macro_rules! account_webview {
                 "window.__whatrustSound={};",
                 sound_on($app, &$label)
             ))
+            // Account name for the desktop media controls (issue #226, item 15):
+            // injected rather than fetched over IPC so media.js has it before
+            // the first voice note or video can set MediaSession metadata.
+            .initialization_script(format!(
+                "window.__whatrustMediaAccount={};",
+                serde_json::to_string(&media_account_name($app, &$label))
+                    .unwrap_or_else(|_| "\"WhatsApp\"".to_string())
+            ))
             .initialization_script(format!(
                 "window.__WHATRUST_REDACT_NOTIFICATIONS_ON_BLUR={};",
                 crate::settings::load($app).redact_notifications_on_blur
@@ -835,6 +843,21 @@ pub fn apply_zoom_all(app: &AppHandle, zoom: f64) {
             let _ = w.set_zoom(crate::settings::sanitize_zoom(zoom));
         }
     }
+}
+
+/// Name shown for this webview in the desktop's media controls (issue #226,
+/// item 15). GNOME/KDE show whichever account a media player belongs to, so two
+/// whatRust windows stay distinguishable while a voice note or video plays.
+fn media_account_name(app: &AppHandle, label: &str) -> String {
+    accounts::id_from_label(label)
+        .and_then(|id| {
+            accounts::load(app)
+                .accounts
+                .into_iter()
+                .find(|a| a.id == id)
+        })
+        .map(|a| a.name)
+        .unwrap_or_else(|| "WhatsApp".to_string())
 }
 
 /// Whether WhatsApp's alert tones may play in this account's page: the global

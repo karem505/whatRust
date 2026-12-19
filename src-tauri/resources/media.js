@@ -1,6 +1,7 @@
 // Linux only (WebKitGTK): make attaching a video work, keep WhatsApp's sounds
-// to one audio stream (sections 5 and 6), and keep its alert sounds from
-// leaving a media player in the desktop's media controls (section 7).
+// to one audio stream (sections 5 and 6), keep its alert sounds from leaving a
+// media player in the desktop's media controls (section 7), and label that
+// player with the active account (section 8).
 //
 // whatRust presents itself to WhatsApp Web as Chrome on Linux, so WhatsApp runs
 // its Chromium code paths on WebKitGTK, where three engine behaviours differ.
@@ -624,5 +625,121 @@
     }
   } catch (e) {
     note("alert sounds not installed: " + e);
+  }
+
+  // -- 8. desktop media controls carry the active account (#226, item 15) ---
+  // WebKitGTK's built-in MPRIS publisher copies navigator.mediaSession to
+  // GNOME/KDE verbatim. WhatsApp leaves it empty for long voice notes and
+  // forwarded videos, so the widget fell back to the web-process name and two
+  // whatRust windows were indistinguishable. Keep the page's own title/artist,
+  // but always fold the account into the metadata, and do not let a stale
+  // "playing" state outlive the last playing element. Alerts (section 7) play
+  // in throwaway iframes, so only trusted top-page media is tracked here and
+  // the phantom-player fix from #120 is not undone.
+  try {
+    var nav = window.navigator;
+    var ms = nav && nav.mediaSession;
+    var MediaMetadataCtor = window.MediaMetadata;
+    var msProto = ms && Object.getPrototypeOf(ms);
+    var metadataDesc = msProto && Object.getOwnPropertyDescriptor(msProto, "metadata");
+    var playbackDesc = msProto && Object.getOwnPropertyDescriptor(msProto, "playbackState");
+    if (!ms || typeof MediaMetadataCtor !== "function" || !metadataDesc || !metadataDesc.set ||
+        typeof document.addEventListener !== "function") {
+      note("media session: not installed here");
+    } else {
+      var account = "";
+      try { account = String(window.__whatrustMediaAccount || "").replace(/\s+/g, " ").trim(); } catch (e) {}
+      if (!account) account = "WhatsApp";
+      // Process/engine/empty titles are exactly what must never reach MPRIS.
+      var GENERIC = /^(|web\s*kit.*|webkitwebprocess|web\s*process|whatsapp(\s*web)?|web\.whatsapp\.com|unknown|media|video|audio|voice\s*message)$/i;
+      var clean = function (v) { return typeof v === "string" ? v.replace(/\s+/g, " ").trim() : ""; };
+      var generic = function (v) { return GENERIC.test(clean(v)); };
+      var pageMetadata = null, pageState = "none", hasPlaying = false, writing = false;
+      var playing = new Set();
+      var nativeSetMeta = metadataDesc.set;
+      var nativeGetMeta = metadataDesc.get;
+      var nativeSetState = playbackDesc && playbackDesc.set ? playbackDesc.set : null;
+      var nativeGetState = playbackDesc && playbackDesc.get ? playbackDesc.get : null;
+      var make = function (init) {
+        try { return new MediaMetadataCtor(init); }
+        catch (e) {
+          try { return new MediaMetadataCtor({ title: init.title, artist: init.artist, album: init.album }); }
+          catch (e2) { return null; }
+        }
+      };
+      var normalize = function (raw) {
+        if (!raw) return null;
+        var title = clean(raw.title), artist = clean(raw.artist), album = clean(raw.album);
+        if (generic(title)) title = account;
+        if (generic(artist)) artist = account;
+        else if (artist.toLowerCase().indexOf(account.toLowerCase()) < 0) artist = account + " — " + artist;
+        if (generic(album)) album = "whatRust";
+        var init = { title: title, artist: artist, album: album };
+        if (raw.artwork) init.artwork = raw.artwork;
+        return make(init);
+      };
+      var write = function (md) {
+        writing = true;
+        try { nativeSetMeta.call(ms, md); } finally { writing = false; }
+      };
+      var publish = function () {
+        var md = normalize(pageMetadata);
+        if (!md && hasPlaying) md = normalize({ title: account, artist: account, album: "whatRust" });
+        write(md);
+      };
+      var refresh = function () {
+        hasPlaying = playing.size > 0;
+        publish();
+        if (!nativeSetState) return;
+        if (hasPlaying && pageState === "none") {
+          pageState = "playing";
+          nativeSetState.call(ms, "playing");
+        } else if (!hasPlaying && pageState === "playing") {
+          pageState = "paused";
+          nativeSetState.call(ms, "paused");
+        }
+      };
+      var isMedia = function (el) {
+        return !!el && (el instanceof HTMLMediaElement) && !el.srcObject &&
+          (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement);
+      };
+      var onPlay = function (e) {
+        if (!e.isTrusted || !isMedia(e.target)) return;
+        playing.add(e.target);
+        refresh();
+      };
+      var onStop = function (e) {
+        if (!e.isTrusted || !isMedia(e.target)) return;
+        if (playing.delete(e.target)) refresh();
+      };
+      // Define on the instance, not the prototype: only this webview's session
+      // is normalized and the engine's own accessor still records the value.
+      Object.defineProperty(ms, "metadata", {
+        configurable: true, enumerable: metadataDesc.enumerable,
+        get: function () { return nativeGetMeta ? nativeGetMeta.call(ms) : null; },
+        set: function (v) {
+          if (writing) return nativeSetMeta.call(ms, v);
+          pageMetadata = v || null;
+          publish();
+        },
+      });
+      if (nativeSetState) {
+        Object.defineProperty(ms, "playbackState", {
+          configurable: true, enumerable: playbackDesc.enumerable,
+          get: function () { return nativeGetState ? nativeGetState.call(ms) : pageState; },
+          set: function (v) {
+            var s = String(v);
+            if (s !== "none" && s !== "paused" && s !== "playing") s = "none";
+            pageState = s;
+            nativeSetState.call(ms, s);
+          },
+        });
+      }
+      ["play", "playing"].forEach(function (t) { document.addEventListener(t, onPlay, true); });
+      ["pause", "ended", "emptied", "error"].forEach(function (t) { document.addEventListener(t, onStop, true); });
+      note("media session metadata bound to account " + account);
+    }
+  } catch (e) {
+    note("media session not installed: " + e);
   }
 })();
