@@ -39,6 +39,44 @@ fn parse<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(bytes).ok()
 }
 
+fn is_valid_json(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    serde_json::from_slice::<serde::de::IgnoredAny>(bytes).is_ok()
+}
+
+/// Flush a directory entry so a rename survives power loss. On Windows a
+/// directory cannot be opened as a file; NTFS journals the rename itself.
+fn sync_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        let dir = parent.unwrap_or_else(|| Path::new("."));
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
+/// Keep the previous valid contents as `.bak` without truncating the existing
+/// backup in place: a crash mid-backup must not destroy the last good copy.
+fn write_backup(path: &Path, old: &[u8]) {
+    let bak = backup_path(path);
+    let tmp = sibling(path, ".bak.tmp");
+    if write_synced(&tmp, old).is_ok() && std::fs::rename(&tmp, &bak).is_ok() {
+        sync_dir(&bak);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 pub fn read<T: DeserializeOwned>(path: &Path) -> Loaded<T> {
     let bak = backup_path(path);
     // A missing main file is deliberate (first run, or a factory reset), so the
@@ -62,6 +100,7 @@ pub fn sidecar_paths(path: &Path) -> Vec<PathBuf> {
         backup_path(path),
         sibling(path, ".corrupt"),
         sibling(path, ".tmp"),
+        sibling(path, ".bak.tmp"),
     ]
 }
 
@@ -70,18 +109,17 @@ pub fn sidecar_paths(path: &Path) -> Vec<PathBuf> {
 pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let tmp = sibling(path, ".tmp");
     let result = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(contents)?;
-        f.sync_all()?;
-        drop(f);
+        write_synced(&tmp, contents)?;
         // Only a file that still parses may replace the backup, so a corrupt
         // main file never overwrites the last good copy.
         if let Ok(old) = std::fs::read(path) {
-            if serde_json::from_slice::<serde::de::IgnoredAny>(&old).is_ok() {
-                let _ = std::fs::write(backup_path(path), old);
+            if is_valid_json(&old) {
+                write_backup(path, &old);
             }
         }
-        std::fs::rename(&tmp, path)
+        std::fs::rename(&tmp, path)?;
+        sync_dir(path);
+        Ok(())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -162,6 +200,23 @@ mod tests {
         save(&p, &V { n: 3 }).unwrap();
         assert_eq!(read::<V>(&p), Loaded::Ok(V { n: 3 }));
         assert_eq!(parse::<V>(&backup_path(&p)), Some(V { n: 1 }));
+    }
+
+    #[test]
+    fn bom_main_is_preserved_as_backup() {
+        let p = scratch("bombak");
+        std::fs::write(&p, b"\xEF\xBB\xBF{\"n\": 7}").unwrap();
+        save(&p, &V { n: 8 }).unwrap();
+        assert_eq!(read::<V>(&p), Loaded::Ok(V { n: 8 }));
+        assert_eq!(parse::<V>(&backup_path(&p)), Some(V { n: 7 }));
+    }
+
+    #[test]
+    fn save_leaves_no_backup_tmp() {
+        let p = scratch("baktmp");
+        save(&p, &V { n: 1 }).unwrap();
+        save(&p, &V { n: 2 }).unwrap();
+        assert!(!sibling(&p, ".bak.tmp").exists());
     }
 
     #[test]
