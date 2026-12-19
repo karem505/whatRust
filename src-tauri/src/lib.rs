@@ -50,6 +50,13 @@ mod window;
 #[cfg(all(test, target_os = "linux"))]
 mod ipc_acl_tests;
 
+// Fixture-based upgrade tests for the v0.6.x -> v0.7.x config/backup formats
+// (issue #227). They read the anonymized JSON under `tests/fixtures/` and run
+// on every `cargo test`, so a schema change that breaks an existing install
+// fails CI.
+#[cfg(test)]
+mod migration_fixtures;
+
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

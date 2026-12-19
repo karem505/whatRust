@@ -1,0 +1,27 @@
+{
+  "accounts": [
+    {
+      "id": "default",
+      "name": "WhatsApp",
+      "order": 0,
+      "store_uuid": null,
+      "notifications": true
+    },
+    {
+      "id": "acct-1",
+      "name": "Work",
+      "order": 1,
+      "store_uuid": [17, 34, 51, 68, 85, 102, 71, 136, 153, 170, 187, 204, 221, 238, 255, 16],
+      "notifications": false
+    },
+    {
+      "id": "acct-2",
+      "name": "Personal",
+      "order": 2,
+      "store_uuid": [1, 2, 3, 4, 5, 6, 71, 8, 137, 10, 11, 12, 13, 14, 15, 16],
+      "notifications": true
+    }
+  ],
+  "next_seq": 3,
+  "startup_account": "acct-1"
+}

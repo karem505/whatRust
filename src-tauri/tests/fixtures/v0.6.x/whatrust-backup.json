@@ -1,0 +1,34 @@
+{
+  "app": "whatRust",
+  "format": 1,
+  "settings": {
+    "close_to_tray": false,
+    "start_minimized": true,
+    "autostart": true,
+    "hotkey_enabled": true,
+    "hotkey": "CmdOrCtrl+Shift+W",
+    "notifications": false,
+    "notify_when_focused": false,
+    "notify_active_chat": false,
+    "respect_muted": true,
+    "zoom": 0.85,
+    "language": "pt-BR",
+    "download_dir": "/home/ana/Downloads",
+    "proxy_mode": "off",
+    "proxy_host": "",
+    "proxy_port": 0
+  },
+  "accounts": [
+    {
+      "id": "default",
+      "name": "WhatsApp",
+      "order": 0
+    },
+    {
+      "id": "acct-1",
+      "name": "Trabalho",
+      "order": 1
+    }
+  ],
+  "startup_account": "acct-1"
+}
