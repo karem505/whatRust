@@ -153,6 +153,70 @@
     invoke("zoom_step", { action: action });
   }, { capture: true, passive: false });
 
+  // Audio device hot-plug (issue #226, item 13): native webviews do not always
+  // surface OS PipeWire/PulseAudio/CoreAudio endpoint changes as a
+  // `devicechange` event, so WhatsApp keeps capturing from / playing to the
+  // previous microphone, headphones or speaker until a restart. Poll the
+  // stream-free device list and re-dispatch `devicechange` on
+  // `navigator.mediaDevices` when the set of audio endpoints changes.
+  try {
+    var md = navigator.mediaDevices;
+    if (md && typeof md.enumerateDevices === "function" && md.dispatchEvent) {
+      var audioSig = null;
+      var audioSignature = function (list) {
+        return list.filter(function (d) {
+          return d && (d.kind === "audioinput" || d.kind === "audiooutput");
+        }).map(function (d) {
+          return (d.kind || "") + ":" + (d.deviceId || "") + ":" + (d.groupId || "");
+        }).sort().join("|");
+      };
+      var wakeDevices = function () {
+        try {
+          md.dispatchEvent(new Event("devicechange"));
+        } catch (e) {
+          try {
+            var ev = document.createEvent("Event");
+            ev.initEvent("devicechange", false, false);
+            md.dispatchEvent(ev);
+          } catch (e2) {}
+        }
+      };
+      var pollDevices = function () {
+        try {
+          var p = md.enumerateDevices();
+          if (!p || typeof p.then !== "function") return;
+          p.then(function (list) {
+            var sig = audioSignature(list || []);
+            if (audioSig === null) audioSig = sig;
+            else if (sig !== audioSig) {
+              audioSig = sig;
+              wakeDevices();
+            }
+          }).catch(function () {});
+        } catch (e) {}
+      };
+      pollDevices();
+      setInterval(pollDevices, 2500);
+      // Re-check promptly when the window regains focus or becomes visible.
+      window.addEventListener("focus", pollDevices);
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) pollDevices();
+      });
+    }
+  } catch (e) {}
+
+  // Reload the webview without clearing the persistent profile (issue #226,
+  // item 13): Ctrl+Shift+R (Cmd+Shift+R on macOS) refreshes audio routing and
+  // permissions while keeping the WhatsApp login.
+  window.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey) return;
+    if (!(IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || !e.shiftKey) return;
+    if (e.key !== "R" && e.key !== "r" && e.code !== "KeyR") return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { window.location.reload(); } catch (err) {}
+  }, true);
+
   // A small, keyboard-accessible account switcher owned by whatRust. It exposes
   // only account names/unread counts and a request to focus an existing account.
   function mountAccountSwitcher() {

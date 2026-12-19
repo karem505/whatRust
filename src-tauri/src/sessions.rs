@@ -368,7 +368,9 @@ fn install_menu(app: &AppHandle, w: &Window) -> tauri::Result<()> {
     // Issue #80: a visible way to the privacy blur panel besides Ctrl+Shift+P.
     let privacy =
         MenuItemBuilder::with_id("app.privacy", tr("Desfoque de privacidade…")).build(app)?;
-    let reload = MenuItemBuilder::with_id("app.reload", tr("Recarregar conta")).build(app)?;
+    let reload = MenuItemBuilder::with_id("app.reload", tr("Recarregar conta"))
+        .accelerator("CmdOrCtrl+Shift+R")
+        .build(app)?;
     let lock = MenuItemBuilder::with_id("app.lock", tr("Bloquear")).build(app)?;
     let quit = MenuItemBuilder::with_id("app.quit", tr("Sair do whatRust")).build(app)?;
     let submenu = SubmenuBuilder::new(app, "whatRust")

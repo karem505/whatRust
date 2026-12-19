@@ -1804,10 +1804,10 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
                 args.VirtualKey(&mut vk)?;
                 let held = |k: u16| GetKeyState(k as i32) < 0;
                 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                    && vk == u32::from(b'P')
                     && held(VK_CONTROL.0)
                     && held(VK_SHIFT.0)
                     && !held(VK_MENU.0)
+                    && (vk == u32::from(b'P') || vk == u32::from(b'R'))
                 {
                     args.SetHandled(true)?;
                     let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
@@ -1815,7 +1815,12 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
                     // A held key repeats; toggle once per press.
                     if !status.WasKeyDown.as_bool() {
                         if let Some(v) = keys_app.get_webview(&keys_label) {
-                            let _ = v.eval(PRIVACY_PANEL_JS);
+                            if vk == u32::from(b'P') {
+                                let _ = v.eval(PRIVACY_PANEL_JS);
+                            } else {
+                                // Issue #226, item 13: Reload Webview (Keep Session).
+                                let _ = v.reload();
+                            }
                         }
                     }
                 }
