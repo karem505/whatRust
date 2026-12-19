@@ -1,8 +1,13 @@
-//! A custom app icon (issue #54): one PNG for the whole app, chosen in Settings.
+//! A custom app icon (issue #54; normalized formats and tray sync in issue #226,
+//! item 11): one PNG, ICO or ICNS for the whole app, chosen in Settings.
 //!
-//! The chosen file is validated and *copied* into the config dir, so the user's
-//! original can move or vanish. The icon is applied at startup, when a window is
-//! built, and at once when the setting changes:
+//! The chosen file is decoded and validated, then a normalized square RGBA PNG
+//! is *copied* into the config dir, so the user's original can move or vanish.
+//! From the normalized image we generate standard RGBA pixel buffers for every
+//! window and tray handle, which avoids distorting non-square art and satisfies
+//! Windows' (`CreateIcon` 32bpp BGRA) and Linux's (RGBA) buffer requirements.
+//! The icon is applied at startup, when a window is built, and at once when the
+//! setting changes:
 //! - macOS: the Dock icon (`NSApplication.applicationIconImage`). The Dock
 //!   unread badge (`badge.rs`) is the dock *tile's* badge label, drawn over
 //!   whatever icon is shown, so both keep working together.
@@ -11,8 +16,11 @@
 //! - Linux: the window icon. Wayland compositors ignore it and show the
 //!   `.desktop` file's icon instead, so there only X11 sessions change.
 //!
-//! The tray / menu-bar icon is not touched. Per-account icons are out of scope.
+//! The system tray / menu-bar icon follows the same custom image (normalized
+//! to [`TRAY_ICON_SIZE`]) and falls back to the embedded default on reset or
+//! on any decode error. Per-account icons are out of scope.
 
+use image::{ExtendedColorType, ImageEncoder, ImageFormat, RgbaImage};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::image::Image;
@@ -20,9 +28,20 @@ use tauri::{AppHandle, Manager};
 
 const DEFAULT_ICON: &[u8] = include_bytes!("../icons/128x128.png");
 const FILE_NAME: &str = "app-icon.png";
+const PNG_SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+const ICO_SIG: &[u8] = b"\x00\x00\x01\x00";
+const ICNS_SIG: &[u8] = b"icns";
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_PIXELS: u32 = 1024;
 pub const MIN_PIXELS: u32 = 32;
+
+/// Sizes generated for the standardized multi-size RGBA icon set.
+#[allow(dead_code)]
+pub const ICON_SIZES: &[u32] = &[16, 24, 32, 48, 64, 128, 256, 512];
+pub const WINDOW_ICON_SIZE: u32 = 256;
+pub const TRAY_ICON_SIZE: u32 = 32;
+#[allow(dead_code)]
+pub const DOCK_ICON_SIZE: u32 = 512;
 
 /// What was last applied: `Some(custom)`. Lets settings saves that do not touch
 /// the icon (zoom, language…) skip re-decoding the PNG.
@@ -35,8 +54,7 @@ fn custom_path(app: &AppHandle) -> Option<PathBuf> {
 /// PNG width and height from the IHDR chunk, read before any decoding so a huge
 /// image is refused without being inflated.
 fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
-    if bytes.len() < 24 || &bytes[..8] != SIG || &bytes[12..16] != b"IHDR" {
+    if bytes.len() < 24 || &bytes[..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
         return None;
     }
     let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
@@ -44,15 +62,10 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-/// Accept only a PNG that decodes, is square, and is of sane size.
-pub fn validate(bytes: &[u8]) -> Result<(), String> {
+/// Check the decode size constraints before/after inflating pixels.
+fn check_dimensions(w: u32, h: u32) -> Result<(), String> {
     use crate::i18n::{tr, trf};
-    if bytes.len() > MAX_BYTES {
-        return Err(tr("A imagem tem mais de 5 MB.").into_owned());
-    }
-    let (w, h) =
-        png_size(bytes).ok_or_else(|| tr("O arquivo não é uma imagem PNG.").into_owned())?;
-    if w != h {
+    if w == 0 || h == 0 || w != h {
         return Err(tr("A imagem precisa ser quadrada.").into_owned());
     }
     if w > MAX_PIXELS {
@@ -67,39 +80,207 @@ pub fn validate(bytes: &[u8]) -> Result<(), String> {
             &[&MIN_PIXELS],
         ));
     }
-    Image::from_bytes(bytes).map_err(|_| tr("Não foi possível ler a imagem PNG.").into_owned())?;
     Ok(())
 }
 
-/// The stored custom PNG, if it is still there and valid.
-fn custom_bytes(app: &AppHandle) -> Option<Vec<u8>> {
+/// Pull the largest embedded PNG from an ICNS container. Modern ICNS files
+/// store their icons as PNG chunks (`ic07`…`ic14`, `icp4`…`icp6`); decoding the
+/// largest one gives us a usable RGBA source without an extra crate.
+fn icns_png(bytes: &[u8]) -> Result<&[u8], String> {
+    use crate::i18n::tr;
+    if bytes.len() < 8 || &bytes[..4] != ICNS_SIG {
+        return Err(tr("O arquivo não é uma imagem PNG, ICO ou ICNS.").into_owned());
+    }
+    let declared = u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    if declared < 8 || declared > bytes.len() {
+        return Err(tr("A imagem ICNS não contém um PNG utilizável.").into_owned());
+    }
+    let mut best: Option<(u32, &[u8])> = None;
+    let mut i = 8usize;
+    while i < declared {
+        if i + 8 > declared {
+            return Err(tr("A imagem ICNS não contém um PNG utilizável.").into_owned());
+        }
+        let len = u32::from_be_bytes(bytes[i + 4..i + 8].try_into().unwrap()) as usize;
+        let Some(end) = i.checked_add(len) else {
+            return Err(tr("A imagem ICNS não contém um PNG utilizável.").into_owned());
+        };
+        if len < 8 || end > declared {
+            return Err(tr("A imagem ICNS não contém um PNG utilizável.").into_owned());
+        }
+        let data = &bytes[i + 8..end];
+        if data.starts_with(PNG_SIG) {
+            if let Some((w, h)) = png_size(data) {
+                let score = w.max(h);
+                if best.is_none_or(|(s, _)| score > s) {
+                    best = Some((score, data));
+                }
+            }
+        }
+        i = end;
+    }
+    best.map(|(_, data)| data)
+        .ok_or_else(|| tr("A imagem ICNS não contém um PNG utilizável.").into_owned())
+}
+
+/// Decode PNG, ICO or PNG-backed ICNS through the `image` crate.
+fn decode_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    use crate::i18n::tr;
+    if bytes.len() > MAX_BYTES {
+        return Err(tr("A imagem tem mais de 5 MB.").into_owned());
+    }
+    if bytes.is_empty() {
+        return Err(tr("O arquivo não é uma imagem PNG, ICO ou ICNS.").into_owned());
+    }
+    if bytes.starts_with(PNG_SIG) {
+        let (w, h) =
+            png_size(bytes).ok_or_else(|| tr("O arquivo não é uma imagem PNG.").into_owned())?;
+        check_dimensions(w, h)?;
+        image::load_from_memory_with_format(bytes, ImageFormat::Png)
+            .map_err(|_| tr("Não foi possível ler a imagem PNG.").into_owned())
+    } else if bytes.len() >= 6 && &bytes[..4] == ICO_SIG {
+        image::load_from_memory_with_format(bytes, ImageFormat::Ico)
+            .map_err(|_| tr("Não foi possível ler a imagem.").into_owned())
+    } else if bytes.starts_with(ICNS_SIG) {
+        let png = icns_png(bytes)?;
+        let (w, h) = png_size(png)
+            .ok_or_else(|| tr("A imagem ICNS não contém um PNG utilizável.").into_owned())?;
+        check_dimensions(w, h)?;
+        image::load_from_memory_with_format(png, ImageFormat::Png)
+            .map_err(|_| tr("Não foi possível ler a imagem.").into_owned())
+    } else {
+        Err(tr("O arquivo não é uma imagem PNG, ICO ou ICNS.").into_owned())
+    }
+}
+
+/// Fully decode and validate an app icon regardless of source format.
+fn decode_icon(bytes: &[u8]) -> Result<RgbaImage, String> {
+    let image = decode_image(bytes)?;
+    check_dimensions(image.width(), image.height())?;
+    Ok(image.into_rgba8())
+}
+
+/// Validate an app icon: PNG, ICO or PNG-backed ICNS, square, 32–1024 px and
+/// at most 5 MB, and actually decodable.
+#[allow(dead_code)]
+pub fn validate(bytes: &[u8]) -> Result<(), String> {
+    decode_icon(bytes).map(|_| ())
+}
+
+/// Validate a PNG specifically (per-account photos stay PNG-only).
+pub fn validate_png(bytes: &[u8]) -> Result<(), String> {
+    use crate::i18n::tr;
+    if bytes.len() > MAX_BYTES {
+        return Err(tr("A imagem tem mais de 5 MB.").into_owned());
+    }
+    if !bytes.starts_with(PNG_SIG) {
+        return Err(tr("O arquivo não é uma imagem PNG.").into_owned());
+    }
+    let (w, h) = png_size(bytes).ok_or_else(|| tr("O arquivo não é uma imagem PNG.").into_owned())?;
+    check_dimensions(w, h)?;
+    image::load_from_memory_with_format(bytes, ImageFormat::Png)
+        .map_err(|_| tr("Não foi possível ler a imagem PNG.").into_owned())?;
+    Ok(())
+}
+
+fn encode_png(icon: &RgbaImage) -> Result<Vec<u8>, String> {
+    use crate::i18n::tr;
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(
+            icon.as_raw(),
+            icon.width(),
+            icon.height(),
+            ExtendedColorType::Rgba8,
+        )
+        .map_err(|_| tr("Não foi possível ler a imagem.").into_owned())?;
+    Ok(out)
+}
+
+fn resize_rgba(icon: &RgbaImage, size: u32) -> Vec<u8> {
+    if icon.width() == size && icon.height() == size {
+        return icon.as_raw().clone();
+    }
+    image::imageops::resize(icon, size, size, image::imageops::FilterType::Lanczos3).into_raw()
+}
+
+/// A decoded icon rendered as an RGBA `Image` at exactly `size`×`size`.
+#[allow(dead_code)]
+pub fn image_for_size(bytes: &[u8], size: u32) -> Result<Image<'static>, String> {
+    let icon = decode_icon(bytes)?;
+    let size = size.clamp(1, MAX_PIXELS);
+    Ok(Image::new_owned(
+        resize_rgba(&icon, size),
+        size,
+        size,
+    ))
+}
+
+/// Standardized multi-size RGBA buffers (size, pixel bytes) for one icon.
+#[allow(dead_code)]
+pub fn icon_buffers(bytes: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, String> {
+    let icon = decode_icon(bytes)?;
+    Ok(ICON_SIZES
+        .iter()
+        .map(|&size| (size, resize_rgba(&icon, size)))
+        .collect())
+}
+
+/// Decode any supported icon file and re-encode it as a normalized square PNG.
+pub fn normalized_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let icon = decode_icon(bytes)?;
+    encode_png(&icon)
+}
+
+fn render_image(icon: &RgbaImage, size: u32) -> Image<'static> {
+    Image::new_owned(resize_rgba(icon, size), size, size)
+}
+
+fn default_icon() -> RgbaImage {
+    decode_icon(DEFAULT_ICON).expect("the bundled icon decodes")
+}
+
+fn default_image(size: u32) -> Image<'static> {
+    render_image(&default_icon(), size)
+}
+
+/// The stored custom icon decoded to RGBA, if it is still there and valid.
+fn custom_icon(app: &AppHandle) -> Option<RgbaImage> {
     let bytes = std::fs::read(custom_path(app)?).ok()?;
-    match validate(&bytes) {
-        Ok(()) => Some(bytes),
-        Err(_) => {
-            crate::dlog::log("app icon: stored custom icon is invalid, using the default");
+    match decode_icon(&bytes) {
+        Ok(icon) => Some(icon),
+        Err(e) => {
+            crate::dlog::log(&format!(
+                "app icon: stored custom icon is invalid ({e}), using the default"
+            ));
             None
         }
     }
 }
 
-/// Bytes of the icon the settings ask for; the default when there is no usable
-/// custom one.
-fn wanted_bytes(app: &AppHandle, custom: bool) -> Vec<u8> {
+fn wanted_icon(app: &AppHandle, custom: bool) -> RgbaImage {
     if custom {
-        if let Some(b) = custom_bytes(app) {
-            return b;
+        if let Some(icon) = custom_icon(app) {
+            return icon;
         }
     }
-    DEFAULT_ICON.to_vec()
+    default_icon()
 }
 
 /// The icon a newly built window should carry.
 pub fn current(app: &AppHandle) -> Image<'static> {
     let custom = crate::settings::load(app).custom_icon;
-    Image::from_bytes(&wanted_bytes(app, custom))
-        .or_else(|_| Image::from_bytes(DEFAULT_ICON))
-        .expect("the bundled icon decodes")
+    render_image(&wanted_icon(app, custom), WINDOW_ICON_SIZE)
+}
+
+/// The custom icon for the tray as a standardized RGBA buffer, or `None` to
+/// let the tray keep its embedded default/unread variants.
+pub fn custom_tray_icon(app: &AppHandle) -> Option<Image<'static>> {
+    if !crate::settings::load(app).custom_icon {
+        return None;
+    }
+    let icon = custom_icon(app)?;
+    Some(render_image(&icon, TRAY_ICON_SIZE))
 }
 
 /// The icon of one account's own window (issue #54): the account's profile
@@ -232,8 +413,8 @@ pub fn apply_account(app: &AppHandle, id: &str) {
     }
 }
 
-/// Put the wanted icon on every window (and the Dock on macOS). `force` redoes
-/// it even when the custom/default choice has not changed (a new PNG).
+/// Put the wanted icon on every window, the tray (and the Dock on macOS). `force`
+/// redoes it even when the custom/default choice has not changed (a new image).
 pub fn apply(app: &AppHandle, custom: bool, force: bool) {
     {
         let mut applied = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
@@ -242,10 +423,11 @@ pub fn apply(app: &AppHandle, custom: bool, force: bool) {
         }
         *applied = Some(custom);
     }
-    let bytes = wanted_bytes(app, custom);
-    let Ok(image) = Image::from_bytes(&bytes) else {
-        return;
-    };
+    let source = if custom { custom_icon(app) } else { None };
+    let image = source
+        .as_ref()
+        .map(|icon| render_image(icon, WINDOW_ICON_SIZE))
+        .unwrap_or_else(|| default_image(WINDOW_ICON_SIZE));
     for window in app.windows().into_values() {
         set_window_icon(&window, &image);
     }
@@ -254,7 +436,26 @@ pub fn apply(app: &AppHandle, custom: bool, force: bool) {
         apply_account(app, &account.id);
     }
     #[cfg(target_os = "macos")]
-    set_dock_icon(app, custom.then_some(bytes));
+    {
+        let dock_png = if custom {
+            Some(
+                source
+                    .as_ref()
+                    .map(|icon| resize_rgba(icon, DOCK_ICON_SIZE))
+                    .and_then(|rgba| {
+                        RgbaImage::from_raw(DOCK_ICON_SIZE, DOCK_ICON_SIZE, rgba)
+                            .ok_or_else(|| "bad icon buffer".to_string())
+                    })
+                    .and_then(|icon| encode_png(&icon))
+                    .or_else(|| Some(DEFAULT_ICON.to_vec()))
+                    .unwrap_or_default(),
+            )
+        } else {
+            None
+        };
+        set_dock_icon(app, dock_png);
+    }
+    crate::tray::sync_icon(app);
 }
 
 /// Dock icon from PNG bytes; `None` restores the bundle's own icon.
@@ -267,7 +468,7 @@ fn set_dock_icon(app: &AppHandle, png: Option<Vec<u8>>) {
             sharedApplication
         ];
         let image: *mut AnyObject = match &png {
-            Some(bytes) => {
+            Some(bytes) if !bytes.is_empty() => {
                 let data: *mut AnyObject = objc2::msg_send![
                     AnyClass::get(c"NSData").expect("NSData class"),
                     dataWithBytes: bytes.as_ptr().cast::<std::ffi::c_void>(),
@@ -277,7 +478,7 @@ fn set_dock_icon(app: &AppHandle, png: Option<Vec<u8>>) {
                     objc2::msg_send![AnyClass::get(c"NSImage").expect("NSImage class"), alloc];
                 objc2::msg_send![alloc, initWithData: data]
             }
-            None => std::ptr::null_mut(),
+            _ => std::ptr::null_mut(),
         };
         let _: () = objc2::msg_send![ns_app, setApplicationIconImage: image];
         if !image.is_null() {
@@ -287,15 +488,15 @@ fn set_dock_icon(app: &AppHandle, png: Option<Vec<u8>>) {
     });
 }
 
-/// Store a validated PNG as the app icon and apply it.
+/// Store a validated PNG/ICO/ICNS as a normalized PNG app icon and apply it.
 pub fn set_custom(app: &AppHandle, bytes: &[u8]) -> Result<(), String> {
-    validate(bytes)?;
+    let png = normalized_png(bytes)?;
     let path = custom_path(app).ok_or("no config dir")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("png.tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, &png).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -311,6 +512,9 @@ pub fn clear_custom(app: &AppHandle) {
 mod tests {
     use super::*;
 
+    const ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
+    const ICON_ICNS: &[u8] = include_bytes!("../icons/icon.icns");
+
     fn header(w: u32, h: u32) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
         b.extend(w.to_be_bytes());
@@ -321,6 +525,8 @@ mod tests {
     #[test]
     fn the_bundled_icon_is_valid() {
         assert_eq!(validate(DEFAULT_ICON), Ok(()));
+        assert_eq!(validate(ICON_ICO), Ok(()));
+        assert_eq!(validate(ICON_ICNS), Ok(()));
     }
 
     #[test]
@@ -359,8 +565,30 @@ mod tests {
     }
 
     #[test]
+    fn corrupted_ico_and_icns_are_rejected() {
+        assert!(validate(b"\x00\x00\x01\x00\x01\x00").is_err());
+        assert!(validate(b"icns\x00\x00\x00\x08").is_err());
+        assert!(validate(b"icns\x00\x00\x00\x10nope").is_err());
+    }
+
+    #[test]
     fn reads_the_size_from_the_header() {
         assert_eq!(png_size(&header(300, 200)), Some((300, 200)));
         assert_eq!(png_size(DEFAULT_ICON), Some((128, 128)));
+    }
+
+    #[test]
+    fn buffers_are_standardized_square_rgba_for_every_format() {
+        for bytes in [DEFAULT_ICON, ICON_ICO, ICON_ICNS] {
+            let frames = icon_buffers(bytes).unwrap();
+            assert_eq!(frames.len(), ICON_SIZES.len());
+            for ((size, rgba), expected) in frames.iter().zip(ICON_SIZES) {
+                assert_eq!(size, expected);
+                assert_eq!(rgba.len(), (*size as usize) * (*size as usize) * 4);
+            }
+            let png = normalized_png(bytes).unwrap();
+            assert!(png.starts_with(PNG_SIG));
+            assert!(validate(&png).is_ok());
+        }
     }
 }

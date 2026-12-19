@@ -612,8 +612,8 @@ pub async fn pick_notification_sound(
     Ok(Some(path))
 }
 
-/// Pick a PNG, validate it, keep a copy and use it as the app icon.
-/// `false` means the picker was cancelled.
+/// Pick an image (PNG, ICO or ICNS), validate/normalize it, keep a PNG copy and
+/// use it as the app and tray icon. `false` means the picker was cancelled.
 #[tauri::command]
 pub async fn choose_app_icon(
     window: tauri::Webview,
@@ -628,7 +628,7 @@ pub async fn choose_app_icon(
         .dialog()
         .file()
         .set_title(tr("Ícone do aplicativo"))
-        .add_filter("PNG", &["png"])
+        .add_filter("PNG, ICO, ICNS", &["png", "ico", "icns"])
         .set_parent(&window.window())
         .blocking_pick_file()
     else {

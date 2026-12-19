@@ -223,6 +223,31 @@ pub fn apply_visibility(app: &AppHandle, visible: bool) {
     }
 }
 
+/// Put the right icon on the tray: the user's normalized custom icon when one
+/// is active and valid, otherwise the embedded default (or unread) icon.
+fn apply_icon(tray: &tauri::tray::TrayIcon, app: &AppHandle, unread: bool) {
+    if let Some(icon) = crate::appicon::custom_tray_icon(app) {
+        // A user-supplied colour icon must not be tinted as a macOS template.
+        let _ = tray.set_icon_with_as_template(Some(icon), false);
+        return;
+    }
+    let bytes = if unread { ICON_UNREAD } else { ICON_NORMAL };
+    if let Ok(icon) = Image::from_bytes(bytes) {
+        // Set image + template flag atomically: on macOS a set_icon followed
+        // by set_icon_as_template renders the icon twice and visibly flickers.
+        let _ = tray.set_icon_with_as_template(Some(icon), ICON_IS_TEMPLATE);
+    }
+}
+
+/// Re-sync the tray icon after the custom app icon changed or was reset.
+pub fn sync_icon(app: &AppHandle) {
+    let total = app
+        .try_state::<crate::accounts::UnreadMap>()
+        .map(|m| crate::accounts::aggregate_unread(&crate::lock::guard(&m)))
+        .unwrap_or(0);
+    update_badge(app, total);
+}
+
 /// Update the tray to reflect the current (aggregate) unread count.
 pub fn update_badge(app: &AppHandle, count: u32) {
     let count = crate::unread::visible(count);
@@ -234,18 +259,12 @@ pub fn update_badge(app: &AppHandle, count: u32) {
         BadgeState::Clear => {
             let _ = tray.set_title(None::<String>);
             let _ = tray.set_tooltip(Some("WhatsApp"));
-            if let Ok(icon) = Image::from_bytes(ICON_NORMAL) {
-                // Set image + template flag atomically: on macOS a set_icon followed
-                // by set_icon_as_template renders the icon twice and visibly flickers.
-                let _ = tray.set_icon_with_as_template(Some(icon), ICON_IS_TEMPLATE);
-            }
+            apply_icon(&tray, app, false);
         }
         BadgeState::Count(c) => {
             let _ = tray.set_title(Some(c.to_string()));
             let _ = tray.set_tooltip(Some(trf("{0} conversas não lidas — WhatsApp", &[&c])));
-            if let Ok(icon) = Image::from_bytes(ICON_UNREAD) {
-                let _ = tray.set_icon_with_as_template(Some(icon), ICON_IS_TEMPLATE);
-            }
+            apply_icon(&tray, app, true);
         }
     }
 }
