@@ -118,6 +118,8 @@
     // notifications
     "Receber notificações": "Receive notifications",
     "Ativa os avisos de mensagens do whatRust.": "Turns on whatRust message alerts.",
+    "Ocultar dados das notificações com o desfoque de privacidade ativo": "Redact notifications while Privacy Blur is active",
+    "Substitui o texto das notificações do sistema por \"Nova mensagem (Desfoque de privacidade ativo)\" enquanto o desfoque de privacidade estiver ativo.": "Replaces desktop notification text with \"New message (Privacy Blur active)\" while Privacy Blur is on.",
     "Som de notificação": "Notification sound",
     "Silenciar som interno do WhatsApp Web": "Mute WhatsApp Web notification chime",
     "Silencia o som interno das notificações do WhatsApp Web sem alterar os sons nativos de notificação do sistema. Requer reiniciar o whatRust.": "Suppresses WhatsApp Web's notification chime without changing native system notification sounds. Requires restarting whatRust.",
@@ -205,6 +207,7 @@
     "Sem ícone no Dock nem janela principal — todas as contas continuam conectadas para notificações e cada uma abre como painel pela bandeja": "No Dock icon or main window — every account stays connected for notifications, and each opens as its own panel from the tray",
     "O ícone da bandeja é o único ponto de entrada no modo somente barra de menus, por isso permanece visível": "The tray icon is the only entry point in menu-bar-only mode, so it stays visible",
     "Requer macOS 14 (Sonoma) ou superior — este Mac não consegue manter um painel oculto conectado": "Requires macOS 14 (Sonoma) or later — this Mac cannot keep a hidden panel connected",
+    "Requer macOS 14 (Sonoma) ou superior. No macOS 12 e 13 o whatRust usa uma janela por conta.": "Requires macOS 14 (Sonoma) or later. On macOS 12 and 13 whatRust uses one window per account.",
     "Ocultar ícone do Dock": "Hide Dock icon",
     "Mantém a janela principal; o ícone da barra de menus passa a ser a forma de reabrir o whatRust": "Keeps the main window; the menu bar icon becomes the way to reopen whatRust",
     "Idioma": "Language",

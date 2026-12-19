@@ -158,6 +158,10 @@ macro_rules! account_webview {
                 "window.__whatrustSound={};",
                 sound_on($app, &$label)
             ))
+            .initialization_script(format!(
+                "window.__WHATRUST_REDACT_NOTIFICATIONS_ON_BLUR={};",
+                crate::settings::load($app).redact_notifications_on_blur
+            ))
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
             // Opt-in: block only automatic page chimes, not native OS notifications.
@@ -2169,6 +2173,20 @@ pub fn toggle_privacy_blur(app: &AppHandle) {
     for (label, view) in app.webviews() {
         if crate::accounts::id_from_label(&label).is_some() {
             let _ = view.eval("window.__whatrustPrivacy&&window.__whatrustPrivacy.toggle()");
+        }
+    }
+}
+
+/// Push the "Redact notifications while Privacy Blur is active" setting to
+/// open account pages so their page-side notification shim uses the same rule
+/// as Rust's native redaction.
+pub fn apply_notification_redaction(app: &AppHandle, on: bool) {
+    let flag = if on { "true" } else { "false" };
+    for (label, view) in app.webviews() {
+        if crate::accounts::id_from_label(&label).is_some() {
+            let _ = view.eval(format!(
+                "window.__WHATRUST_REDACT_NOTIFICATIONS_ON_BLUR={flag};"
+            ));
         }
     }
 }

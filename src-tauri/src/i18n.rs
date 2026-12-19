@@ -298,6 +298,7 @@ static EN_TABLE: &[(&str, &str)] = &[
     ("Não anexados: {0}.", "Not attached: {0}."),
     // notifications
     ("Nova mensagem", "New message"),
+    ("Nova mensagem (Desfoque de privacidade ativo)", "New message (Privacy Blur active)"),
     ("Você tem uma nova mensagem.", "You have a new message."),
     ("Você tem novas mensagens em {0} conversas.", "You have new messages in {0} chats."),
     ("Você recebeu uma mensagem no WhatsApp.", "You received a message on WhatsApp."),
@@ -954,6 +955,7 @@ mod tests {
             include_str!("lock.rs"),
             include_str!("notify.rs"),
             include_str!("opener.rs"),
+            include_str!("privacy.rs"),
             include_str!("sessions.rs"),
             include_str!("settings.rs"),
             include_str!("tray.rs"),

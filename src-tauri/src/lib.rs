@@ -28,6 +28,7 @@ mod native_icon;
 mod notif_icon;
 mod notify;
 mod opener;
+mod privacy;
 mod proxy;
 mod scrollbars;
 mod sessions;
@@ -212,6 +213,7 @@ pub fn run() {
         .manage(accounts::UnreadMap::default())
         .manage(downloads::Downloads::default())
         .manage(notify::Recent::default())
+        .manage(privacy::PrivacyBlur::default())
         .manage(native_icon::Broker::default())
         .manage(integration::Integration::default())
         .manage(accounts::ActiveAccount::new("wa-default".into()))
@@ -232,6 +234,7 @@ pub fn run() {
             commands::notify,
             commands::notification_icon,
             commands::set_unread,
+            commands::set_privacy_blur,
             commands::dlog,
             commands::open_download,
             commands::reveal_download,

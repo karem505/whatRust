@@ -18,12 +18,17 @@ pub struct Settings {
     /// Play WhatsApp's own message alert tones and give the native toasts a
     /// sound. Off silences both; calls still ring. On by default.
     pub notification_sound: bool,
-    /// Windows: a sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
+    /// Windows: a notification sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
     /// own toast sound. `None` keeps Windows' sound. Toasts of an unpackaged
     /// app cannot point at a file, so the toast goes silent and whatRust plays
     /// the file itself (see `sound`). A file that has gone away falls back to
     /// Windows' sound.
     pub notification_sound_file: Option<String>,
+    /// While Privacy Blur is active in an account, replace its desktop
+    /// notification title/body/icon with a generic message so OS toasts on a
+    /// shared screen never reveal the sender or the message (issue #226, item 9).
+    /// On by default; the blur itself is still off until the user enables it.
+    pub redact_notifications_on_blur: bool,
     pub notify_when_focused: bool,
     pub notify_active_chat: bool,
     pub respect_muted: bool,
@@ -125,6 +130,7 @@ impl Default for Settings {
             notifications: true,
             notification_sound: true,
             notification_sound_file: None,
+            redact_notifications_on_blur: true,
             notify_when_focused: true,
             notify_active_chat: true,
             respect_muted: true,
@@ -460,6 +466,7 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
         refresh_unread_display(app);
     }
     crate::window::apply_notification_sound(app, s.notification_sound);
+    crate::window::apply_notification_redaction(app, s.redact_notifications_on_blur);
     crate::appicon::apply(app, s.custom_icon, false);
     crate::decorations::apply_all(app, &s.title_bar);
     crate::theme::apply(app, &s.theme);
@@ -666,6 +673,7 @@ mod tests {
         assert!(s.close_to_tray);
         assert!(s.notifications);
         assert!(s.notification_sound);
+        assert!(s.redact_notifications_on_blur);
         // The menu-bar mode is opt-in.
         assert!(!s.menubar_only);
         assert_eq!(s.hotkey, "CmdOrCtrl+Shift+W");

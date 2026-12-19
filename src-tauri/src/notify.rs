@@ -360,7 +360,17 @@ pub fn from_event(
     r.record(label, &id, source, "pending", None);
     let title: String = title.chars().take(256).collect();
     let body: String = body.chars().take(4096).collect();
-    let title = attributed_title(app, label, &title);
+    let mut title = attributed_title(app, label, &title);
+    let mut body = body;
+    let blur_active = app
+        .try_state::<crate::privacy::PrivacyBlur>()
+        .is_some_and(|p| p.is_active(label));
+    let mut icon = icon;
+    if crate::privacy::should_redact(s.redact_notifications_on_blur, blur_active, source) {
+        title = crate::privacy::REDACTED_TITLE.to_string();
+        body = crate::privacy::redacted_body();
+        icon = None;
+    }
     let icon = icon.and_then(|b64| crate::notif_icon::store(app, b64));
     #[cfg(windows)]
     windows_toast(

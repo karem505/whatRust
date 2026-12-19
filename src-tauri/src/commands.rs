@@ -141,6 +141,18 @@ pub fn reveal_download(app: tauri::AppHandle, id: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Privacy Blur state reported by each account page (privacy.js). Remote
+/// WhatsApp origin only; it carries no message content, just the on/off bit
+/// used to redact that account's OS notifications.
+#[tauri::command(async)]
+pub fn set_privacy_blur(window: tauri::Webview, app: tauri::AppHandle, active: bool) {
+    if crate::integration::remote(&window).is_err() {
+        return;
+    }
+    app.state::<crate::privacy::PrivacyBlur>()
+        .set(window.label(), active);
+}
+
 #[tauri::command(async)]
 pub fn set_unread(
     window: tauri::Webview,
