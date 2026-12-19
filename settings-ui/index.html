@@ -240,6 +240,18 @@
             <input type="text" id="proxy_port" inputmode="numeric" autocomplete="off" placeholder="1080" />
           </label>
         </div>
+        <div class="boxed-list">
+          <label class="row">
+            <span class="row-text"><span class="row-title">Recarregar contas desconectadas</span>
+              <span class="row-subtitle">Se uma conta continuar desconectada depois de acordar o sistema ou trocar a rede, recarrega a página do WhatsApp passado esse tempo. Desativado por padrão.</span></span>
+            <select id="auto_reload_disconnected_secs">
+              <option value="0">Desativado</option>
+              <option value="30">30 segundos</option>
+              <option value="60">1 minuto</option>
+              <option value="300">5 minutos</option>
+            </select>
+          </label>
+        </div>
         <p class="group-note">Proxy com usuário e senha não é suportado: os navegadores embutidos não aceitam credenciais por esse caminho. A alteração vale após reiniciar o whatRust.</p>
         <p id="proxy_restart" class="hotkey-hint" hidden><span>Reinicie o whatRust para aplicar o proxy.</span> <button type="button" id="proxy_restart_btn" class="secondary">Reiniciar agora</button></p>
       </section>

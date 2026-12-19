@@ -21,6 +21,7 @@ const PAGE_COMMANDS: &[&str] = &[
     "notify",
     "notification_icon",
     "set_unread",
+    "set_connection",
     "set_privacy_blur",
     "dlog",
     "open_download",

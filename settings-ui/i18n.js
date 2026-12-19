@@ -145,6 +145,12 @@
     "Cache limpo: {0} liberados.": "Cache cleared: {0} freed.",
     "Limite de tamanho do cache": "Cache size cap",
     "Quando o cache das contas passa desse tamanho, ele é limpo automaticamente. O login permanece.": "When the accounts' cache grows past this size it is cleared automatically. Your login stays.",
+    // reconnect watchdog (issue #226, item 7)
+    "Recarregar contas desconectadas": "Reload disconnected accounts",
+    "Se uma conta continuar desconectada depois de acordar o sistema ou trocar a rede, recarrega a página do WhatsApp passado esse tempo. Desativado por padrão.": "If an account stays disconnected after the system wakes or the network changes, reload its WhatsApp page after this time. Off by default.",
+    "30 segundos": "30 seconds",
+    "1 minuto": "1 minute",
+    "5 minutos": "5 minutes",
     "500 MB": "500 MB",
     "1 GB": "1 GB",
     "2 GB": "2 GB",

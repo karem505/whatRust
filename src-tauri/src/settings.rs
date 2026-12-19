@@ -125,6 +125,10 @@ pub struct Settings {
     /// finds the caches over the cap they are emptied; IndexedDB/localStorage
     /// authentication keys are never touched.
     pub web_cache_cap_mb: u32,
+    /// Optional auto-reload watchdog for a WhatsApp page that stays
+    /// disconnected after a resume, network change or offline report
+    /// (issue #226, item 7). Seconds; `0` disables it.
+    pub auto_reload_disconnected_secs: u32,
 }
 
 impl Default for Settings {
@@ -172,6 +176,7 @@ impl Default for Settings {
             custom_css: None,
             spellcheck_languages: String::new(),
             web_cache_cap_mb: 0,
+            auto_reload_disconnected_secs: 0,
         }
     }
 }
@@ -350,6 +355,7 @@ impl Settings {
         self.spellcheck_languages = crate::spellcheck::sanitize(&self.spellcheck_languages);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
         self.web_cache_cap_mb = self.web_cache_cap_mb.min(16 * 1024);
+        self.auto_reload_disconnected_secs = self.auto_reload_disconnected_secs.min(3600);
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();
         }

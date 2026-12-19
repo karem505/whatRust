@@ -31,6 +31,7 @@ mod notify;
 mod opener;
 mod privacy;
 mod proxy;
+mod reconnect;
 mod scrollbars;
 mod sessions;
 mod settings;
@@ -223,6 +224,7 @@ pub fn run() {
 
     builder
         .manage(accounts::UnreadMap::default())
+        .manage(reconnect::Connections::default())
         .manage(downloads::Downloads::default())
         .manage(notify::Recent::default())
         .manage(privacy::PrivacyBlur::default())
@@ -246,6 +248,7 @@ pub fn run() {
             commands::notify,
             commands::notification_icon,
             commands::set_unread,
+            reconnect::set_connection,
             commands::set_privacy_blur,
             commands::dlog,
             commands::open_download,
@@ -437,6 +440,9 @@ pub fn run() {
             memory::start(handle);
             // Optional periodic web-cache cap (issue #226, item 6).
             webcache::start(handle);
+            // OS sleep/wake, network-change and disconnected-page recovery
+            // (issue #226, item 7).
+            reconnect::start(handle);
             // Let setup return before accessing tray/window APIs again. This
             // avoids waiting on the Windows UI loop while it is being created.
             let startup_handle = handle.clone();

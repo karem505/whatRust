@@ -706,6 +706,54 @@
     apply(soundOn);
   })();
 
+  // 2b) Connection state — system sleep/wake and network changes can leave
+  // WhatsApp's socket stalled while navigator.onLine still says true. Rust asks
+  // for a soft check after resume/network-change; the offline/online events
+  // report ordinary network drops. A disconnect clears the stale unread badge
+  // in Rust, and `__whatrustReportUnread(true)` resyncs it once back online.
+  var lastReportedOnline = null;
+  var checkSeq = 0;
+  function reportConnection(online, force) {
+    online = !!online;
+    if (!force && lastReportedOnline === online) return;
+    lastReportedOnline = online;
+    invoke("set_connection", { online: online });
+  }
+  function checkNetwork(force) {
+    var online = navigator.onLine !== false;
+    if (!online) {
+      reportConnection(false, force);
+      return;
+    }
+    var seq = ++checkSeq;
+    if (typeof fetch === "function") {
+      try {
+        fetch(location.origin + "/favicon.ico?whatrust_net=" + Date.now(), {
+          method: "HEAD",
+          cache: "no-store",
+          credentials: "omit",
+        }).then(function () {
+          if (seq !== checkSeq) return;
+          reportConnection(true, true);
+          try { window.__whatrustReportUnread && window.__whatrustReportUnread(true); } catch (e) {}
+        }).catch(function () {
+          if (seq !== checkSeq) return;
+          reportConnection(false, true);
+        });
+      } catch (e) {
+        reportConnection(online, force);
+      }
+    } else {
+      reportConnection(online, force);
+    }
+  }
+  window.__whatrustCheckNetwork = checkNetwork;
+  try {
+    window.addEventListener("online", function () { checkNetwork(true); });
+    window.addEventListener("offline", function () { reportConnection(false, true); });
+    reportConnection(navigator.onLine !== false, true);
+  } catch (e) {}
+
   // 3) Unread count — forward the raw <title> string on change; Rust parses it.
   // `settled`: the page has been up long enough that a rising count means new
   // messages, not WhatsApp syncing after a launch or reload (Rust only raises
@@ -713,8 +761,8 @@
   var lastTitle = "";
   var pageStart = Date.now();
   var SETTLE_MS = 30000;
-  function report() {
-    if (document.title === lastTitle) return;
+  function report(force) {
+    if (!force && document.title === lastTitle) return;
     lastTitle = document.title;
     invoke("set_unread", { title: document.title, settled: Date.now() - pageStart > SETTLE_MS });
   }
@@ -735,7 +783,7 @@
       report();
     }, UNREAD_DEBOUNCE_MS);
   }
-  window.__whatrustReportUnread = report;
+  window.__whatrustReportUnread = function (force) { report(!!force); };
   function start() {
     try {
       var opts = { childList: true, characterData: true, subtree: true };

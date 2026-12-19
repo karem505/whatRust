@@ -255,6 +255,7 @@ async function load() {
   if (I18n.lang() !== lang) I18n.setLang(lang);
   document.getElementById("spellcheck_languages").value = s.spellcheck_languages || "";
   document.getElementById("web_cache_cap_mb").value = String(s.web_cache_cap_mb || 0);
+  document.getElementById("auto_reload_disconnected_secs").value = String(s.auto_reload_disconnected_secs || 0);
   menuBarIconChecked = document.getElementById("menu_bar_icon").checked;
   syncMenuBarIconRow();
   downloadDir = s.download_dir || null;
@@ -322,6 +323,7 @@ async function save() {
   s.language = document.getElementById("language").value;
   s.spellcheck_languages = document.getElementById("spellcheck_languages").value.trim();
   s.web_cache_cap_mb = parseInt(document.getElementById("web_cache_cap_mb").value, 10) || 0;
+  s.auto_reload_disconnected_secs = parseInt(document.getElementById("auto_reload_disconnected_secs").value, 10) || 0;
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
