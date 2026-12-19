@@ -703,7 +703,7 @@ fn new_window_route(url: &tauri::Url) -> NewWindowRoute {
 fn is_call_popup(url: &tauri::Url, has_window_features: bool) -> bool {
     match url.scheme() {
         "about" => url.as_str() == "about:blank",
-        "https" => has_window_features && is_whatsapp_origin(url.as_str()),
+        "https" => has_window_features && crate::media::is_whatsapp_origin(url.as_str()),
         _ => false,
     }
 }
@@ -723,7 +723,7 @@ enum PopupNav {
 
 #[cfg(any(windows, test))]
 fn popup_navigation(url: &tauri::Url) -> PopupNav {
-    if url.as_str() == "about:blank" || is_whatsapp_origin(url.as_str()) {
+    if url.as_str() == "about:blank" || crate::media::is_whatsapp_origin(url.as_str()) {
         PopupNav::Allow
     } else if crate::opener::is_openable_external(url) {
         PopupNav::External
@@ -796,54 +796,8 @@ fn open_call_popup(
             }
         });
     }
-    let handle = app.clone();
-    win.as_ref()
-        .with_webview(move |platform| enable_popup_media_windows(platform, handle))?;
     crate::dlog::log("call popup: window created");
     Ok(win)
-}
-
-/// Windows: microphone/camera/notification permissions for the call pop-out, same
-/// policy as [`enable_media_windows`] (WhatsApp origin only), without the
-/// account-specific notification/keyboard hooks.
-#[cfg(windows)]
-fn enable_popup_media_windows(webview: tauri::webview::PlatformWebview, _app: AppHandle) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2PermissionRequestedEventArgs, COREWEBVIEW2_PERMISSION_KIND,
-        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
-    };
-    use webview2_com::PermissionRequestedEventHandler;
-    // SAFETY: with_webview runs on the UI thread where the WebView2 controller lives.
-    unsafe {
-        let Ok(core) = webview.controller().CoreWebView2() else {
-            return;
-        };
-        let handler = PermissionRequestedEventHandler::create(Box::new(
-            move |_wv: Option<ICoreWebView2>,
-                  args: Option<ICoreWebView2PermissionRequestedEventArgs>|
-                  -> windows_core::Result<()> {
-                if let Some(args) = args {
-                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-                    args.PermissionKind(&mut kind)?;
-                    let mut uri = windows_core::PWSTR::null();
-                    args.Uri(&mut uri)?;
-                    let uri = webview2_com::take_pwstr(uri);
-                    let allow = is_whatsapp_origin(&uri)
-                        && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA);
-                    args.SetState(if allow {
-                        COREWEBVIEW2_PERMISSION_STATE_ALLOW
-                    } else {
-                        COREWEBVIEW2_PERMISSION_STATE_DENY
-                    })?;
-                }
-                Ok(())
-            },
-        ));
-        let mut token: i64 = 0;
-        let _ = core.add_PermissionRequested(&handler, &mut token);
-    }
 }
 
 fn route_new_window(app: &AppHandle, label: &str, url: tauri::Url) {
@@ -1690,11 +1644,11 @@ pub fn ensure_isolation_supported() -> Result<(), String> {
     }
 }
 
-/// Grant microphone/camera + media settings to WhatsApp Web, and make sure the
+/// Grant microphone/camera media settings to WhatsApp Web, and make sure the
 /// site actually sees our Chrome UA. The system webview denies getUserMedia by
 /// default, which blocks voice messages (the "Allow microphone" prompt). We
-/// enable the media settings and auto-approve the webview's permission requests
-/// for the WhatsApp window.
+/// enable the media settings here; the permission request itself is answered
+/// centrally by [`crate::media::on_request`] (issue #226, item 12).
 ///
 /// Reality check (verified against webkit2gtk 2.52.3 on this distro): the
 /// library is built WITHOUT a WebRTC backend — `RTCPeerConnection` stays
@@ -1707,7 +1661,7 @@ fn enable_webview_media(win: &tauri::Webview) {
     #[cfg(target_os = "linux")]
     {
         use webkit2gtk::glib::prelude::ObjectExt;
-        use webkit2gtk::{PermissionRequestExt, WebViewExt};
+        use webkit2gtk::WebViewExt;
         let _ = win.with_webview(|webview| {
             let wv = webview.inner();
             if let Some(settings) = WebViewExt::settings(&wv) {
@@ -1729,19 +1683,6 @@ fn enable_webview_media(win: &tauri::Webview) {
                     settings.set_property("enable-developer-extras", true);
                 }
             }
-            wv.connect_permission_request(|wv, req| {
-                // Grant only to WhatsApp itself; any other page that ends up in
-                // this webview gets nothing.
-                let from_whatsapp = wv
-                    .uri()
-                    .is_some_and(|u| u.starts_with("https://web.whatsapp.com/"));
-                if from_whatsapp {
-                    req.allow();
-                } else {
-                    req.deny();
-                }
-                true
-            });
             // The initial navigation was issued before this callback ran, i.e.
             // with the quirked UA still active. Reload once so the session is
             // consistently Chrome from the very first request WhatsApp sees.
@@ -1758,8 +1699,9 @@ fn enable_webview_media(win: &tauri::Webview) {
     }
     #[cfg(target_os = "macos")]
     {
-        // wry already installs a WKUIDelegate that auto-grants requestMediaCapturePermission;
-        // mic/camera are gated only by the Info.plist usage-description keys (see src-tauri/Info.plist).
+        // wry's WKUIDelegate asks the app-level handler (crate::media::on_request)
+        // before granting requestMediaCapturePermission; mic/camera are also gated
+        // by the Info.plist usage-description keys (see src-tauri/Info.plist).
         let _ = win;
     }
 }
@@ -1814,36 +1756,26 @@ pub fn native_report(app: &AppHandle, id: &str, action: &str) {
     });
 }
 
-/// Windows (WebView2): auto-allow microphone/camera permission requests so WhatsApp
-/// voice messages and calls work without a prompt (and can't be wedged by a prior "Block").
+/// Windows (WebView2): install the account-specific notification and keyboard
+/// hooks. Microphone/camera/notification permissions are answered centrally by
+/// [`crate::media::on_request`] for every webview (issue #226, item 12).
 ///
-/// Notifications (issue #3): also allow the notification permission, and take
-/// over every notification WebView2 receives from the page. bridge.js only sees
-/// notifications raised in the page itself; one raised from a worker never
-/// reached it, so a v0.6.4 tester got a toast for WhatsApp's test notification
-/// but none for real messages. WebView2's `NotificationReceived` sees those too:
-/// it is turned into a whatRust toast (lock-aware, de-duplicated) instead of
-/// WebView2's own popup.
-/// Whether a permission request comes from WhatsApp's own origin.
-#[cfg(any(target_os = "windows", test))]
-fn is_whatsapp_origin(uri: &str) -> bool {
-    uri == "https://web.whatsapp.com" || uri.starts_with("https://web.whatsapp.com/")
-}
-
+/// Notifications (issue #3): take over every notification WebView2 receives
+/// from the page. bridge.js only sees notifications raised in the page itself;
+/// one raised from a worker never reached it, so a v0.6.4 tester got a toast for
+/// WhatsApp's test notification but none for real messages. WebView2's
+/// `NotificationReceived` sees those too: it is turned into a whatRust toast
+/// (lock-aware, de-duplicated) instead of WebView2's own popup.
 #[cfg(target_os = "windows")]
 fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle, label: String) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2NotificationReceivedEventArgs,
-        ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2_24, COREWEBVIEW2_PERMISSION_KIND,
-        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-        COREWEBVIEW2_PERMISSION_STATE_DENY,
+        ICoreWebView2, ICoreWebView2NotificationReceivedEventArgs, ICoreWebView2_24,
     };
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_PHYSICAL_KEY_STATUS,
     };
-    use webview2_com::{NotificationReceivedEventHandler, PermissionRequestedEventHandler};
+    use webview2_com::NotificationReceivedEventHandler;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
     use windows_core::Interface;
 
@@ -1855,31 +1787,6 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
             Ok(c) => c,
             Err(_) => return,
         };
-        let handler = PermissionRequestedEventHandler::create(Box::new(
-            move |_wv: Option<ICoreWebView2>,
-                  args: Option<ICoreWebView2PermissionRequestedEventArgs>|
-                  -> windows_core::Result<()> {
-                if let Some(args) = args {
-                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-                    args.PermissionKind(&mut kind)?;
-                    let mut uri = windows_core::PWSTR::null();
-                    args.Uri(&mut uri)?;
-                    let uri = webview2_com::take_pwstr(uri);
-                    if is_whatsapp_origin(&uri)
-                        && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS)
-                    {
-                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
-                    } else {
-                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-                    }
-                }
-                Ok(())
-            },
-        ));
-        let mut token: i64 = 0;
-        let _ = core.add_PermissionRequested(&handler, &mut token);
 
         // Issue #80: Ctrl+Shift+P is a WebView2 browser accelerator ("print with
         // the system dialog"). WebView2 handles it before the page, so the
@@ -2306,7 +2213,7 @@ fn open_settings_legacy(app: &AppHandle) {
 mod tests {
     use super::{
         base64_encode, drop_ack_failed, drop_msg_begin, drop_msg_chunk_prefix_parts,
-        drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin, mime_for,
+        drop_msg_commit, drop_msg_end, ensure_download_destination, mime_for,
         notification_target_label, plan_drop, run_drop_queue, safari_ua, stream_chunks,
         summarize_skips, toggle_decision, DropSkips, StreamAbort, ToggleAct, CHUNKS_PER_EVAL,
         DROP_CHUNK_BYTES, DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
@@ -2737,11 +2644,17 @@ mod tests {
 
     #[test]
     fn permissions_are_granted_to_whatsapp_origin_only() {
-        assert!(is_whatsapp_origin("https://web.whatsapp.com/"));
-        assert!(is_whatsapp_origin("https://web.whatsapp.com"));
-        assert!(!is_whatsapp_origin("https://web.whatsapp.com.evil.test/"));
-        assert!(!is_whatsapp_origin("http://web.whatsapp.com/"));
-        assert!(!is_whatsapp_origin(
+        assert!(crate::media::is_whatsapp_origin(
+            "https://web.whatsapp.com/"
+        ));
+        assert!(crate::media::is_whatsapp_origin("https://web.whatsapp.com"));
+        assert!(!crate::media::is_whatsapp_origin(
+            "https://web.whatsapp.com.evil.test/"
+        ));
+        assert!(!crate::media::is_whatsapp_origin(
+            "http://web.whatsapp.com/"
+        ));
+        assert!(!crate::media::is_whatsapp_origin(
             "https://evil.test/https://web.whatsapp.com/"
         ));
     }

@@ -21,6 +21,7 @@ mod jsonfile;
 mod keys;
 mod links;
 mod lock;
+mod media;
 mod memory;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod menubar;
@@ -207,7 +208,12 @@ pub fn run() {
             ));
     }
 
-    let builder = builder.manage(sessions::Sessions::default());
+    let builder = builder
+        .manage(sessions::Sessions::default())
+        .manage(media::MediaPermissions::default())
+        // Central media permission policy for every webview (issue #226, item 12):
+        // mic/camera grants are recorded per account and shared with the others.
+        .on_permission_request(media::on_request);
 
     builder
         .manage(accounts::UnreadMap::default())
