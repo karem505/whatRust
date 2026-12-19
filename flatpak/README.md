@@ -31,12 +31,22 @@ flatpak run --command=flathub-build org.flatpak.Builder --install \
 flatpak run io.github.karem505.whatRust
 ```
 
-Validate metadata and the exported repository:
+Validate the manifest, metadata, and the exported repository:
 
 ```bash
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest \
+  io.github.karem505.whatRust.yml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream \
   flatpak/io.github.karem505.whatRust.metainfo.xml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
+```
+
+CI runs the manifest and AppStream checks on every pull request, together with
+an offline vendoring check that compares `flatpak/cargo-sources.json` against
+`src-tauri/Cargo.lock`:
+
+```bash
+python3 scripts/check-flatpak-cargo-sources.py
 ```
 
 ## Permission rationale

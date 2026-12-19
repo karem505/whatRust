@@ -240,6 +240,37 @@ pub enum AssetKind {
     MacDmg,
 }
 
+/// The Windows installer flavor a copy was installed with. Updates must never
+/// cross flavors: swapping NSIS for MSI (or the reverse) leaves a second entry
+/// in Windows' Installed Apps list and two uninstallers for one app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavor {
+    Nsis,
+    Msi,
+}
+
+impl AssetKind {
+    pub fn windows_flavor(&self) -> Option<Flavor> {
+        match self {
+            AssetKind::Nsis => Some(Flavor::Nsis),
+            AssetKind::Msi => Some(Flavor::Msi),
+            _ => None,
+        }
+    }
+}
+
+/// The package flavor an asset file name represents, if it is a Windows installer.
+fn windows_flavor_of_path(name: &str) -> Option<Flavor> {
+    let n = name.to_ascii_lowercase();
+    if n.ends_with("-setup.exe") {
+        Some(Flavor::Nsis)
+    } else if n.ends_with(".msi") {
+        Some(Flavor::Msi)
+    } else {
+        None
+    }
+}
+
 impl Method {
     pub fn id(&self) -> &'static str {
         match self {
@@ -279,6 +310,15 @@ impl Method {
             Method::MacApp(_) if writable_bundle => Some(AssetKind::MacTar),
             Method::MacApp(_) => Some(AssetKind::MacDmg),
             Method::Source | Method::Other => None,
+        }
+    }
+
+    /// The Windows installer flavor this copy was installed with, if any.
+    pub fn windows_flavor(&self) -> Option<Flavor> {
+        match self {
+            Method::WindowsNsis => Some(Flavor::Nsis),
+            Method::WindowsMsi => Some(Flavor::Msi),
+            _ => None,
         }
     }
 
@@ -388,6 +428,24 @@ pub fn find_asset(release: &Release, kind: AssetKind, arch: Arch) -> Option<&Ass
         Arch::Arm64 => Some(arm),
         Arch::Other => None,
     };
+    let named = |suffix: &str, arch_token: &str| {
+        release.assets.iter().find(|a| {
+            let n = a.name.to_ascii_lowercase();
+            n.starts_with("whatrust") && n.ends_with(suffix) && n.contains(arch_token)
+        })
+    };
+    // A universal macOS build runs on both Intel and Apple Silicon, so prefer it
+    // over an architecture-specific asset when the release carries one.
+    if let AssetKind::MacTar | AssetKind::MacDmg = kind {
+        let suffix = if kind == AssetKind::MacTar {
+            ".app.tar.gz"
+        } else {
+            ".dmg"
+        };
+        if let Some(a) = named(suffix, "_universal") {
+            return Some(a);
+        }
+    }
     let (suffix, arch_token): (&str, &str) = match kind {
         AssetKind::AppImage => (".appimage", token("_amd64", "_aarch64")?),
         AssetKind::Deb => (".deb", token("_amd64", "_arm64")?),
@@ -397,10 +455,7 @@ pub fn find_asset(release: &Release, kind: AssetKind, arch: Arch) -> Option<&Ass
         AssetKind::MacTar => (".app.tar.gz", token("_x64", "_aarch64")?),
         AssetKind::MacDmg => (".dmg", token("_x64", "_aarch64")?),
     };
-    release.assets.iter().find(|a| {
-        let n = a.name.to_ascii_lowercase();
-        n.starts_with("whatrust") && n.ends_with(suffix) && n.contains(arch_token)
-    })
+    named(suffix, arch_token)
 }
 
 /// The expected SHA-256 of `name` in a `sha256sum` listing (file names only,
@@ -645,6 +700,19 @@ pub fn plan(method: &Method, release: &Release, arch: Arch, downloads: &Path) ->
             ),
         )
     })?;
+    // Lock the package flavor: an NSIS install only accepts the NSIS setup and
+    // an MSI install only the MSI. Mixing them across updates is what leaves
+    // duplicate entries in Windows' Installed Apps.
+    if let Some(installed) = method.windows_flavor() {
+        if kind.windows_flavor() != Some(installed)
+            || windows_flavor_of_path(&asset.name) != Some(installed)
+        {
+            return Err(err(
+                Kind::Unsupported,
+                tr("Esta instalação não pode ser atualizada pelo whatRust. Baixe a nova versão na página de lançamentos ou use o gerenciador de pacotes."),
+            ));
+        }
+    }
     let dest = match (method, kind) {
         (Method::AppImage(t), _) => Dest::Beside(
             t.parent()
@@ -1082,6 +1150,17 @@ fn apply_deb(staged: &Staged, ctx: &ApplyCtx) -> Res<Outcome> {
 /// Apply a verified download. On an `Err` the installed copy is untouched
 /// (or, for a macOS swap that failed half way, restored).
 pub fn apply(method: &Method, staged: &Staged, ctx: &ApplyCtx) -> Res<Outcome> {
+    // A Windows installer must be the same flavor as the installation it is
+    // meant to update, whatever its asset name claimed.
+    if let Some(installed) = method.windows_flavor() {
+        if windows_flavor_of_path(&staged.name) != Some(installed) {
+            staged.discard();
+            return Err(err(
+                Kind::Unsupported,
+                tr("Esta instalação não pode ser atualizada pelo whatRust. Baixe a nova versão na página de lançamentos ou use o gerenciador de pacotes."),
+            ));
+        }
+    }
     match (method, staged.kind) {
         (Method::AppImage(target), AssetKind::AppImage) => {
             replace_file(&staged.path, target).inspect_err(|_| staged.discard())?;
@@ -1333,6 +1412,35 @@ mod tests {
     }
 
     #[test]
+    fn universal_macos_assets_are_used_for_both_architectures() {
+        let mut assets = real_assets("1.2.3");
+        assets.retain(|(n, _)| !n.ends_with(".dmg") && !n.ends_with(".app.tar.gz"));
+        assets.push((
+            "whatRust_1.2.3_universal.dmg".to_string(),
+            "u-dmg".to_string(),
+        ));
+        assets.push((
+            "whatRust_universal.app.tar.gz".to_string(),
+            "u-tar".to_string(),
+        ));
+        let pairs: Vec<(&str, &str)> = assets
+            .iter()
+            .map(|(n, u)| (n.as_str(), u.as_str()))
+            .collect();
+        let r = parse_release(&release_json("v1.2.3", &pairs)).unwrap();
+        for arch in [Arch::X64, Arch::Arm64] {
+            assert_eq!(
+                find_asset(&r, AssetKind::MacDmg, arch).map(|a| a.name.as_str()),
+                Some("whatRust_1.2.3_universal.dmg")
+            );
+            assert_eq!(
+                find_asset(&r, AssetKind::MacTar, arch).map(|a| a.name.as_str()),
+                Some("whatRust_universal.app.tar.gz")
+            );
+        }
+    }
+
+    #[test]
     fn asset_choice_ignores_order_and_unrelated_files() {
         let mut r = real_release("1.2.3");
         r.assets.reverse();
@@ -1464,6 +1572,60 @@ mod tests {
             )),
             Method::Source
         );
+    }
+
+    #[test]
+    fn windows_updates_are_locked_to_the_installed_package_flavor() {
+        let r = real_release("1.2.3");
+        let dl = Path::new("/dl");
+        let nsis = plan(&Method::WindowsNsis, &r, Arch::X64, dl).unwrap();
+        assert_eq!(nsis.asset.name, "whatRust_1.2.3_x64-setup.exe");
+        assert_eq!(windows_flavor_of_path(&nsis.asset.name), Some(Flavor::Nsis));
+        let msi = plan(&Method::WindowsMsi, &r, Arch::X64, dl).unwrap();
+        assert_eq!(msi.asset.name, "whatRust_1.2.3_x64_en-US.msi");
+        assert_eq!(windows_flavor_of_path(&msi.asset.name), Some(Flavor::Msi));
+
+        // A release that only carries the other flavor is refused, never
+        // substituted (which would leave duplicate Installed Apps entries).
+        for (method, keep) in [
+            (Method::WindowsNsis, "whatRust_1.2.3_x64_en-US.msi"),
+            (Method::WindowsMsi, "whatRust_1.2.3_x64-setup.exe"),
+        ] {
+            let mut only_other = r.clone();
+            only_other
+                .assets
+                .retain(|a| a.name == keep || a.name == "SHA256SUMS");
+            assert_eq!(
+                plan(&method, &only_other, Arch::X64, dl).unwrap_err().kind,
+                Kind::NoAsset
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_windows_installer_cannot_be_applied_as_the_other_flavor() {
+        let (d, staged) = staged_installer(
+            "flavor-mismatch",
+            "whatRust_9.0.0_x64-setup.exe",
+            AssetKind::Nsis,
+            "echo should-not-run",
+        );
+        let e = apply(&Method::WindowsMsi, &staged, &ctx(&d)).unwrap_err();
+        assert_eq!(e.kind, Kind::Unsupported);
+        assert!(!staged.path.exists(), "the refused installer is discarded");
+
+        // Even when the AssetKind matches, a file named for the other flavor
+        // (NSIS method + .msi name) is refused before it can run.
+        let (d, staged) = staged_installer(
+            "flavor-mislabeled",
+            "whatRust_9.0.0_x64_en-US.msi",
+            AssetKind::Nsis,
+            "echo should-not-run",
+        );
+        let e = apply(&Method::WindowsNsis, &staged, &ctx(&d)).unwrap_err();
+        assert_eq!(e.kind, Kind::Unsupported);
+        assert!(!staged.path.exists());
     }
 
     #[test]

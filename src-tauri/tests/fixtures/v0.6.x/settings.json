@@ -1,0 +1,17 @@
+{
+  "close_to_tray": false,
+  "start_minimized": true,
+  "autostart": true,
+  "hotkey_enabled": true,
+  "hotkey": "CmdOrCtrl+Shift+W",
+  "notifications": false,
+  "notify_when_focused": false,
+  "notify_active_chat": false,
+  "respect_muted": true,
+  "zoom": 1.25,
+  "language": "pt-BR",
+  "download_dir": "/home/ana/Downloads",
+  "proxy_mode": "off",
+  "proxy_host": "",
+  "proxy_port": 0
+}

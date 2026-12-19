@@ -43,6 +43,48 @@ if ($expected) {
   Write-Warning "GitHub published no digest for this asset; SHA-256 is $actual. Compare it with the release notes before trusting the installer."
 }
 
+function Get-WebView2Version {
+  $guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+  $keys = @(
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$guid",
+    "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid",
+    "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid"
+  )
+  foreach ($key in $keys) {
+    try {
+      $version = (Get-ItemProperty -Path $key -Name 'pv' -ErrorAction Stop).pv
+      if ($version -and $version -ne '0.0.0.0') { return $version }
+    } catch {
+      # Try the next registry location.
+    }
+  }
+  return $null
+}
+
+# The app cannot start without the WebView2 Evergreen Runtime. Check the
+# registry up front and bootstrap it when missing so locked-down machines get
+# an actionable message instead of a silent launch failure.
+$webview2 = Get-WebView2Version
+if (-not $webview2) {
+  Write-Warning "Microsoft Edge WebView2 Runtime was not found; $app requires it to launch."
+  $bootstrapper = Join-Path $env:TEMP 'MicrosoftEdgeWebview2Setup.exe'
+  try {
+    Write-Host "Downloading Microsoft Edge WebView2 Evergreen Bootstrapper..."
+    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper -UseBasicParsing
+    Write-Host "Installing Microsoft Edge WebView2 Runtime..."
+    $proc = Start-Process -FilePath $bootstrapper -ArgumentList '/silent', '/install' -Wait -PassThru
+    $webview2 = Get-WebView2Version
+    if (-not $webview2) {
+      throw "Bootstrapper exited with code $($proc.ExitCode) but the runtime still reports as missing."
+    }
+    Write-Host "WebView2 Runtime installed: $webview2"
+  } catch {
+    throw "Microsoft Edge WebView2 Runtime is required to run $app, but it could not be installed automatically ($($_.Exception.Message)). On an offline or locked-down machine, install the Evergreen Runtime from https://developer.microsoft.com/microsoft-edge/webview2/ (or the Evergreen Standalone Installer) and re-run this script."
+  }
+} else {
+  Write-Host "WebView2 Runtime detected: $webview2"
+}
+
 Write-Host "Launching installer..."
 if ($asset.name -match '\.msi$') {
   Start-Process msiexec.exe -ArgumentList "/i `"$out`"" -Wait

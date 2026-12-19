@@ -21,6 +21,13 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Issue #227: the version strings in Cargo.toml, tauri.conf.json
+      # and the Flatpak/AppStream metadata must agree before any artifact
+      # build, so a version bump cannot leave stale metadata behind.
+      - name: Version consistency check (Cargo.toml, tauri.conf.json, AppStream/Flatpak)
+        run: python3 scripts/check-version-consistency.py
+
       - name: Resolve the release tag
         id: tag
         env:
@@ -50,6 +57,9 @@ jobs:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     permissions:
       contents: write
+      # id-token: write is required by actions/attest-build-provenance to
+      # mint the OIDC token for the SLSA provenance attestation.
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -63,10 +73,14 @@ jobs:
           - platform: windows-latest
             target: aarch64-pc-windows-msvc
             args: --target aarch64-pc-windows-msvc --bundles nsis
+          # One universal DMG for both Apple Silicon and Intel, so Gatekeeper and
+          # Homebrew Cask see a single signed, notarized artifact. Both Rust
+          # targets are installed because universal-apple-darwin is a lipo of
+          # the two, not a target of its own.
           - platform: macos-latest
-          - platform: macos-latest
-            target: x86_64-apple-darwin
-            args: --target x86_64-apple-darwin
+            target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
     name: build (${{ matrix.platform }}${{ matrix.target && format(', {0}', matrix.target) || '' }})
     runs-on: ${{ matrix.platform }}
     steps:
@@ -78,11 +92,15 @@ jobs:
           sudo apt update
           sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf \
-            desktop-file-utils
+            desktop-file-utils appstream
+
+      - name: Validate AppStream metadata
+        if: startsWith(matrix.platform, 'ubuntu-')
+        run: appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust_targets || matrix.target }}
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -97,6 +115,62 @@ jobs:
         run: |
           echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
           "/c/Program Files/LLVM/bin/clang" --version | head -1
+
+      # Authenticode signing through Azure Trusted Signing. Without credentials
+      # the Windows installers stay unsigned (and the verification step only
+      # warns), matching the macOS Apple credential fallback above.
+      - name: Install Azure Trusted Signing CLI
+        if: startsWith(matrix.platform, 'windows-')
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          if [ -z "$AZURE_CLIENT_ID" ]; then
+            echo "Windows code-signing credentials are not configured; skipping Trusted Signing CLI."
+            exit 0
+          fi
+          cargo install trusted-signing-cli --locked
+
+      - name: Configure Windows Authenticode signing
+        if: startsWith(matrix.platform, 'windows-')
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CODE_SIGNING_ENDPOINT: ${{ secrets.AZURE_CODE_SIGNING_ENDPOINT }}
+          AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+          AZURE_CODE_SIGNING_PROFILE: ${{ secrets.AZURE_CODE_SIGNING_PROFILE }}
+        run: |
+          if [ -z "$AZURE_CLIENT_ID" ] || [ -z "$AZURE_CODE_SIGNING_ENDPOINT" ]; then
+            echo "Windows code-signing credentials are not configured; building unsigned installers."
+            exit 0
+          fi
+          cfg="$RUNNER_TEMP/tauri-windows-sign.json"
+          cat > "$cfg" <<EOF
+          {
+            "bundle": {
+              "windows": {
+                "digestAlgorithm": "sha256",
+                "timestampUrl": "http://timestamp.digicert.com",
+                "tsp": true,
+                "signCommand": {
+                  "cmd": "trusted-signing-cli",
+                  "args": ["-e", "$AZURE_CODE_SIGNING_ENDPOINT", "-a", "$AZURE_CODE_SIGNING_ACCOUNT", "-c", "$AZURE_CODE_SIGNING_PROFILE", "-d", "whatRust", "%1"]
+                }
+              }
+            }
+          }
+          EOF
+          echo "TAURI_SIGN_ARGS=--config $(cygpath -w "$cfg")" >> "$GITHUB_ENV"
+
+      # Issue #227: audit-ready builds. cargo-auditable embeds the exact
+      # dependency tree into the built binaries (scannable later with
+      # `cargo audit bin`); cargo-cyclonedx emits a CycloneDX SBOM from the
+      # workspace manifests.
+      - name: Install audit tools (cargo-auditable, cargo-cyclonedx)
+        shell: bash
+        run: |
+          cargo install cargo-auditable --locked
+          cargo install cargo-cyclonedx --locked
 
       # Release notes live in the repo (docs/release-notes/<tag>.md) and become
       # the release body, so a release never goes out with an empty page.
@@ -114,6 +188,21 @@ jobs:
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Empty secrets leave the macOS build unsigned (with deterministic
+          # SHA256SUMS); when set, Tauri signs with the Developer ID
+          # certificate, uses hardened runtime from tauri.conf.json, and
+          # notarizes the .app/.dmg with Apple's notary service.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Azure Trusted Signing credentials (used by trusted-signing-cli when
+          # the Windows signing secrets above are configured).
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         with:
           # Only create a release for a version tag (pushed, or given to a manual
           # run); otherwise tagName is empty so it just builds (no release
@@ -123,7 +212,67 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: ${{ env.RELEASE_TAG != '' }}
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ env.TAURI_SIGN_ARGS }}
+
+      # Issue #227: report the release binary size against the budget so a
+      # lost strip/LTO setting is visible in the build log.
+      - name: Release binary size budget
+        shell: bash
+        run: |
+          bin=$(find src-tauri/target -type f \( -name whatrust -o -name whatrust.exe \) | head -n1)
+          if [ -z "$bin" ]; then
+            echo "::warning::no release binary found; skipping the size budget check"
+            exit 0
+          fi
+          python3 scripts/check-binary-budget.py "$bin"
+
+      # Confirm the Windows binaries and installers carry a valid Authenticode
+      # signature when signing credentials are configured. Unsigned builds only
+      # warn; users verify those against SHA256SUMS.
+      - name: Verify Windows Authenticode signatures
+        if: startsWith(matrix.platform, 'windows-')
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          $files = @(Get-ChildItem src-tauri/target -Recurse -File `
+            -Include whatrust.exe,*-setup.exe,*.msi -ErrorAction SilentlyContinue)
+          if ($files.Count -eq 0) { throw "no Windows installer or executable was built" }
+          if (-not $env:AZURE_CLIENT_ID) {
+            Write-Warning "Windows signing credentials are not configured; installers are unsigned."
+            exit 0
+          }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            Write-Host "$($f.FullName): $($sig.Status)"
+            if ($sig.Status -ne 'Valid') {
+              throw "invalid Authenticode signature on $($f.FullName): $($sig.Status)"
+            }
+          }
+
+      # Verify the universal app really carries both slices and, when Apple
+      # credentials are configured, that its signature and notarization ticket
+      # satisfy Gatekeeper. Without them the build stays unsigned and users
+      # verify the download against SHA256SUMS.
+      - name: Verify macOS universal bundle
+        if: matrix.target == 'universal-apple-darwin'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          app=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos \
+            -maxdepth 1 -name '*.app' -print -quit)
+          [ -n "$app" ] || { echo "::error::no .app bundle was built"; exit 1; }
+          archs=$(lipo -archs "$app"/Contents/MacOS/*)
+          echo "architectures: $archs"
+          case "$archs" in *x86_64*) ;; *) echo "::error::missing x86_64 slice"; exit 1 ;; esac
+          case "$archs" in *arm64*) ;; *) echo "::error::missing arm64 slice"; exit 1 ;; esac
+          if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            codesign --verify --deep --strict --verbose=2 "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+          else
+            echo "::warning::APPLE_SIGNING_IDENTITY is not set; macOS build is unsigned"
+          fi
 
       # Build-only runs (no tag) publish nothing, so keep the Windows installers
       # as run artifacts for testing a branch before it is released.
@@ -160,6 +309,29 @@ jobs:
               gh release upload "$RELEASE_TAG" "$img" --clobber
             fi
           done
+
+      # Issue #227: CycloneDX SBOM for the workspace, published as a release
+      # asset next to the binaries it describes.
+      - name: Generate CycloneDX SBOM
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd src-tauri
+          cargo cyclonedx --format json --override-filename whatRust.cyclonedx.json
+          if [ -n "$RELEASE_TAG" ]; then
+            gh release upload "$RELEASE_TAG" whatRust.cyclonedx.json --clobber
+          fi
+
+      # Issue #227: GitHub Artifact Attestations. attest-build-provenance
+      # generates SLSA provenance (slsa-provenance) attestations for every
+      # built binary and bundle.
+      - name: Attest build artifacts (slsa-provenance)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            src-tauri/target/**/release/whatrust*
+            src-tauri/target/**/release/bundle/**
 
   flatpak:
     name: Flatpak (${{ matrix.variant.arch }})
@@ -239,10 +411,11 @@ jobs:
           # A release must carry the bundles the updater looks for; fail rather than
           # publish one it cannot use.
           for pattern in '*_x64-setup.exe' '*_x64_en-US.msi' '*_arm64-setup.exe' \
-                         '*_aarch64.dmg' '*_x64.dmg' '*_aarch64.app.tar.gz' '*_x64.app.tar.gz' \
+                         '*_universal.dmg' '*_universal.app.tar.gz' \
                          '*_amd64.deb' '*_amd64.AppImage' '*_arm64.deb' '*_aarch64.AppImage' \
                          '*.x86_64.rpm' '*.aarch64.rpm' \
-                         'whatRust_x86_64.flatpak' 'whatRust_aarch64.flatpak'; do
+                         'whatRust_x86_64.flatpak' 'whatRust_aarch64.flatpak' \
+                         'whatRust.cyclonedx.json'; do
             compgen -G "release-assets/$pattern" >/dev/null \
               || { echo "::error::release $RELEASE_TAG has no asset matching $pattern"; exit 1; }
           done

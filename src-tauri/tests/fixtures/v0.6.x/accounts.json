@@ -1,0 +1,20 @@
+{
+  "accounts": [
+    {
+      "id": "default",
+      "name": "WhatsApp",
+      "order": 0
+    },
+    {
+      "id": "acct-1",
+      "name": "Work",
+      "order": 1
+    },
+    {
+      "id": "acct-2",
+      "name": "Personal",
+      "order": 2
+    }
+  ],
+  "next_seq": 3
+}

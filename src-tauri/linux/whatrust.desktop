@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name={{name}}
+Comment=Lightweight unofficial WhatsApp Web client
+Icon={{icon}}
+Exec={{exec}} %u
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=WhatsApp;WhatsApp Web;chat;messaging;multi-account;
+MimeType=x-scheme-handler/whatsapp;
+StartupWMClass=io.github.karem505.whatRust
+X-GNOME-UsesNotifications=true

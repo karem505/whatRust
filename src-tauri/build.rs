@@ -1,4 +1,55 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn uninitialized_submodules(repo_root: &Path) -> Vec<PathBuf> {
+    let gitmodules = repo_root.join(".gitmodules");
+    let Ok(contents) = fs::read_to_string(&gitmodules) else {
+        return Vec::new();
+    };
+    println!("cargo:rerun-if-changed={}", gitmodules.display());
+
+    let mut uninitialized = Vec::new();
+    for line in contents.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "path" {
+            continue;
+        }
+        let submodule = value.trim().trim_matches('"');
+        if submodule.is_empty() {
+            continue;
+        }
+        let dir = repo_root.join(submodule);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let initialized = fs::read_dir(&dir)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false);
+        if !initialized {
+            uninitialized.push(PathBuf::from(submodule));
+        }
+    }
+    uninitialized
+}
+
+fn check_submodules() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let Some(repo_root) = manifest_dir.parent() else {
+        return;
+    };
+    for submodule in uninitialized_submodules(repo_root) {
+        println!(
+            "cargo:warning=Git submodule `{}` is uninitialized or missing. \
+             GitHub auto-generated source archives omit submodules; run \
+             `git submodule update --init --recursive` from the repository root \
+             (or use the full-source archive attached to GitHub Releases).",
+            submodule.display()
+        );
+    }
+}
+
 fn main() {
+    check_submodules();
     // An app permission manifest: every whatRust command gets `allow-<command>` /
     // `deny-<command>` permissions, and the files in `capabilities/` grant each
     // window exactly the commands it uses. Without it no capability could grant

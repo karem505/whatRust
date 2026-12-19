@@ -42,7 +42,21 @@
     </p>
   </description>
 
+  <!-- The Flatpak app ID and the native Tauri product name produce different
+       desktop file names. List each so GNOME Software and KDE Discover can
+       associate this metadata with every Linux bundle. -->
   <launchable type="desktop-id">io.github.karem505.whatRust.desktop</launchable>
+  <launchable type="desktop-id">whatRust.desktop</launchable>
+  <launchable type="desktop-id">whatrust.desktop</launchable>
+
+  <provides>
+    <binary>whatrust</binary>
+  </provides>
+
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+  </categories>
 
   <requires>
     <internet>always</internet>
@@ -56,7 +70,7 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://github.com/karem505/whatRust/releases/download/v0.6.2/settings.png</image>
+      <image type="source" width="1280" height="720">https://raw.githubusercontent.com/karem505/whatRust/master/flatpak/screenshots/settings.png</image>
       <caption>Manage accounts, desktop preferences, shortcuts, and app lock</caption>
     </screenshot>
   </screenshots>

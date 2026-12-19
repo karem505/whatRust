@@ -25,6 +25,13 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "karem505",
+    "copyright": "Copyright © 2026 karem505",
+    "category": "SocialNetworking",
+    "shortDescription": "Multiple WhatsApp accounts in one app",
+    "longDescription": "whatRust runs multiple WhatsApp accounts side by side in isolated native windows, with calls, notifications, an app lock and automatic updates.",
+    "homepage": "https://github.com/karem505/whatRust",
+    "license": "MIT",
     "targets": [
       "deb",
       "rpm",
@@ -35,17 +42,28 @@
       "msi"
     ],
     "macOS": {
-      "minimumSystemVersion": "12.1"
+      "minimumSystemVersion": "12.1",
+      "hardenedRuntime": true,
+      "entitlements": "Entitlements.plist"
     },
     "linux": {
-      "deb": {
+      "appimage": {
         "files": {
-          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy"
+          "/usr/share/metainfo/io.github.karem505.whatRust.metainfo.xml": "../flatpak/io.github.karem505.whatRust.metainfo.xml"
+        }
+      },
+      "deb": {
+        "desktopTemplate": "linux/whatrust.desktop",
+        "files": {
+          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy",
+          "/usr/share/metainfo/io.github.karem505.whatRust.metainfo.xml": "../flatpak/io.github.karem505.whatRust.metainfo.xml"
         }
       },
       "rpm": {
+        "desktopTemplate": "linux/whatrust.desktop",
         "files": {
-          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy"
+          "/usr/share/polkit-1/actions/com.karem.whatrust.policy": "resources/com.karem.whatrust.policy",
+          "/usr/share/metainfo/io.github.karem505.whatRust.metainfo.xml": "../flatpak/io.github.karem505.whatRust.metainfo.xml"
         }
       }
     },
@@ -57,6 +75,13 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "tsp": true,
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
       "nsis": {
         "languages": [
           "English",
@@ -65,6 +90,9 @@
         "installMode": "currentUser",
         "startMenuFolder": "whatRust",
         "template": "windows/installer.nsi"
+      },
+      "wix": {
+        "upgradeCode": "7b22733e-790b-5c77-9cbc-e1e8b700a7bd"
       }
     }
   }

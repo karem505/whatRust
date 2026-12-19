@@ -20,12 +20,32 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # Issue #227: the version strings in Cargo.toml, tauri.conf.json
+      # and the Flatpak/AppStream metadata must agree before any artifact
+      # build, so a version bump cannot leave stale metadata behind.
+      - name: Version consistency check (Cargo.toml, tauri.conf.json, AppStream/Flatpak)
+        run: python3 scripts/check-version-consistency.py
+
+      # Issue #227: the release profile must keep strip = true and
+      # lto = "thin"; a lost setting silently inflates the binary.
+      - name: Release profile check (strip / lto = "thin")
+        run: python3 scripts/check-release-profile.py
+
       - name: Install Linux deps
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt update
           sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf
+            libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf \
+            appstream gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+
+      # Issue #227: the AppImage AppRun hook must keep host GStreamer codecs
+      # working. Encode and decode Ogg/Opus (voice notes) and MP4/H.264
+      # (video previews) with the same plugins WebKitGTK uses.
+      - name: Verify GStreamer voice/video codecs
+        if: matrix.platform == 'ubuntu-22.04'
+        run: scripts/check-gstreamer-codecs.sh
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
@@ -97,6 +117,41 @@ jobs:
 
       - name: notification-chime suppression tests
         run: node --test tests/suppress-web-notification-sounds.test.js
+
+      # The .deb/.rpm/AppImage/Flatpak desktop entries must agree on the
+      # whatsapp scheme handler and the app-ID window class (issue #227).
+      - name: Linux desktop entry consistency tests
+        run: node --test tests/desktop-entry.test.js
+
+      # AppStream metadata drives GNOME Software and KDE Discover. The tests
+      # check every Linux bundle installs the same file; appstreamcli validates
+      # it with the strict pedantic profile.
+      - name: AppStream metadata tests
+        run: node --test tests/appstream-metainfo.test.js
+
+      # Cross-manifest version consistency: Cargo.toml, tauri.conf.json and
+      # the Flatpak/AppStream metadata must all carry the same version.
+      - name: version-consistency tests
+        run: node --test tests/version-consistency.test.js
+
+      # The AppImage AppRun hook probes host CA certificate bundles and
+      # GStreamer plugin paths across Debian, Fedora, Arch and openSUSE.
+      - name: AppImage runtime environment tests
+        run: node --test tests/appimage-runtime.test.js
+
+      # One universal, signed/notarized macOS DMG with explicit microphone and
+      # camera entitlements instead of two architecture-specific bundles.
+      - name: macOS packaging tests
+        run: node --test tests/macos-packaging.test.js
+
+      # Complete PE VERSIONINFO, pinned WiX upgrade code, Authenticode signing
+      # in release CI and strict NSIS/MSI flavor matching in the updater.
+      - name: Windows packaging tests
+        run: node --test tests/windows-packaging.test.js
+
+      - name: appstreamcli validate (pedantic)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
 
       - name: Profile picker helper tests
         run: node settings-ui/profiles.test.mjs

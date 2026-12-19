@@ -22,7 +22,7 @@ const MAX_LINE_CHARS: usize = 500;
 /// Serializes writes across the per-account notification threads.
 static LOCK: Mutex<()> = Mutex::new(());
 
-fn log_path() -> Option<PathBuf> {
+pub(crate) fn log_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     } // Unit fixtures must never pollute the installed app's log.

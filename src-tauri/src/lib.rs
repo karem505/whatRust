@@ -11,6 +11,7 @@ mod clipboard;
 mod commands;
 mod decorations;
 mod dlog;
+mod doctor;
 mod downloads;
 #[cfg(target_os = "linux")]
 mod gpu;
@@ -49,10 +50,26 @@ mod window;
 #[cfg(all(test, target_os = "linux"))]
 mod ipc_acl_tests;
 
+// Fixture-based upgrade tests for the v0.6.x -> v0.7.x config/backup formats
+// (issue #227). They read the anonymized JSON under `tests/fixtures/` and run
+// on every `cargo test`, so a schema change that breaks an existing install
+// fails CI.
+#[cfg(test)]
+mod migration_fixtures;
+
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `whatrust --doctor` (issue #227): print a PII-free environment dump and
+    // exit before Tauri touches any webview, window, or single-instance socket.
+    // Runs first so it also works while another copy is already open.
+    let argv: Vec<String> = std::env::args().collect();
+    if doctor::requested(&argv) {
+        doctor::print();
+        return;
+    }
+
     let _ = integration::STARTED.set(std::time::Instant::now());
     // macOS: force overlay scrollers BEFORE any window/webview is created —
     // AppKit caches NSScroller.preferredScrollerStyle on first use, and

@@ -263,21 +263,21 @@ pub fn set_settings(
 
 /// A whatRust settings backup: preferences and the account list (names and
 /// order). Never logins, chats or the app-lock password.
-#[derive(Serialize, serde::Deserialize)]
-struct Backup {
-    app: String,
-    format: u32,
-    settings: Settings,
-    accounts: Vec<BackupAccount>,
-    startup_account: Option<String>,
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub(crate) struct Backup {
+    pub(crate) app: String,
+    pub(crate) format: u32,
+    pub(crate) settings: Settings,
+    pub(crate) accounts: Vec<BackupAccount>,
+    pub(crate) startup_account: Option<String>,
 }
-#[derive(Serialize, serde::Deserialize)]
-struct BackupAccount {
-    id: String,
-    name: String,
-    order: u32,
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub(crate) struct BackupAccount {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) order: u32,
 }
-const BACKUP_APP: &str = "whatRust";
+pub(crate) const BACKUP_APP: &str = "whatRust";
 const BACKUP_MAX_BYTES: u64 = 1 << 20;
 const ACCOUNT_NAME_MAX: usize = 64;
 
@@ -325,7 +325,7 @@ pub async fn export_backup(window: tauri::Webview, app: tauri::AppHandle) -> Res
 /// Apply a backup to `stored` settings and `f`: returns the settings to save and
 /// how many accounts were added. Existing accounts (same id) are renamed and
 /// reordered; others are added with a fresh profile (they need a QR login).
-fn merge_backup(
+pub(crate) fn merge_backup(
     backup: Backup,
     stored: &Settings,
     f: &mut accounts::AccountsFile,

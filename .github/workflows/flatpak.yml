@@ -7,6 +7,39 @@ on:
   workflow_dispatch:
 
 jobs:
+  lint:
+    name: Flatpak lint & offline sources
+    runs-on: ubuntu-24.04
+    container:
+      # Current Flathub linter image, independent of the runtime used to build.
+      image: ghcr.io/flathub/flatpak-builder-lint:latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+
+      # Issue #227: the version strings in Cargo.toml, tauri.conf.json
+      # and the Flatpak/AppStream metadata must agree before any artifact
+      # build, so a version bump cannot leave stale metadata behind.
+      - name: Version consistency check (Cargo.toml, tauri.conf.json, AppStream/Flatpak)
+        run: python3 scripts/check-version-consistency.py
+
+      # Flathub's linter checks the manifest against submission rules
+      # (sandbox permissions, app ID, runtime, metadata). It is kept separate
+      # from the slower flatpak-builder job so a manifest regression fails fast.
+      - name: flatpak-builder-lint (manifest)
+        run: flatpak-builder-lint manifest io.github.karem505.whatRust.yml
+
+      # Wraps appstreamcli with Flathub's stricter metadata overrides.
+      - name: flatpak-builder-lint (AppStream)
+        run: flatpak-builder-lint appstream flatpak/io.github.karem505.whatRust.metainfo.xml
+
+      # The Flatpak build is offline (CARGO_NET_OFFLINE=true), so every
+      # registry crate in src-tauri/Cargo.lock must be vendored in
+      # flatpak/cargo-sources.json with the exact checksum.
+      - name: Verify offline Cargo sources
+        run: python3 scripts/check-flatpak-cargo-sources.py
+
   build-flatpak:
     name: Flatpak (x86_64)
     runs-on: ubuntu-24.04
@@ -17,6 +50,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+      - name: Validate AppStream metadata
+        run: |
+          if ! command -v appstreamcli >/dev/null 2>&1; then
+            apt-get update && apt-get install -y appstream
+          fi
+          appstreamcli validate --pedantic flatpak/io.github.karem505.whatRust.metainfo.xml
       - uses: flatpak/flatpak-github-actions/flatpak-builder@401fe28a8384095fc1531b9d320b292f0ee45adb # v6.7
         with:
           bundle: whatRust_x86_64.flatpak
