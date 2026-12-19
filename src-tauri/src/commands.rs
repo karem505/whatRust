@@ -82,10 +82,10 @@ pub fn dlog(msg: String) {
 #[cfg(not(windows))]
 fn download_path_allowed(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
     let settings = crate::settings::load(app);
+    // When a usable custom folder is configured, the file must live there; the
+    // default Downloads folder is only a fallback when the custom one is gone.
     if let Some(dir) = crate::downloads::configured_dir(settings.download_dir.as_deref()) {
-        if crate::downloads::is_inside_dir(path, &dir) {
-            return true;
-        }
+        return crate::downloads::is_inside_dir(path, &dir);
     }
     app.path()
         .download_dir()
@@ -105,13 +105,19 @@ fn checked_download_path(
     app: &tauri::AppHandle,
     id: u64,
 ) -> Result<std::path::PathBuf, String> {
-    let path = app
-        .state::<crate::downloads::Downloads>()
+    let downloads = app.state::<crate::downloads::Downloads>();
+    let recorded = downloads
         .path(id)
         .ok_or_else(|| tr("Download não encontrado").into_owned())?;
+    // Resolve the final on-disk name only now that the write has finished, so a
+    // toast action never races the engine's rename/de-dup or a delayed flush.
+    let path = crate::downloads::canonical_finished_path(&recorded);
     if !download_path_allowed(app, &path) {
         crate::dlog::log("download: refused a path outside the download folder");
         return Err(tr("Download não encontrado").into_owned());
+    }
+    if path != recorded {
+        downloads.set_path(id, path.clone());
     }
     Ok(path)
 }

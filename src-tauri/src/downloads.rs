@@ -85,11 +85,14 @@ impl Downloads {
 
     /// Record a finished download and return its id. `path` is what the engine
     /// reported; without it, the destination chosen at request time is used.
+    /// The path is resolved to its final on-disk spelling only after the write
+    /// completed, so the toast actions never act on a name the engine later
+    /// changes (Unicode normalization, `file (1).ext`, sniffed extension).
     pub fn finished(&self, url: &str, path: Option<PathBuf>) -> Option<(u64, PathBuf)> {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let requested = inner.requested.remove(url);
         let path = path.or(requested)?;
-        let path = add_sniffed_extension(path);
+        let path = canonical_finished_path(&add_sniffed_extension(path));
         inner.next_id += 1;
         let id = inner.next_id;
         if inner.finished.len() >= KEEP {
@@ -111,6 +114,34 @@ impl Downloads {
     pub fn path(&self, id: u64) -> Option<PathBuf> {
         let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         inner.finished.get(&id).cloned()
+    }
+
+    /// Replace the recorded path for `id` once its final canonical spelling has
+    /// been re-verified at toast-action time.
+    pub fn set_path(&self, id: u64, path: PathBuf) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = inner.finished.get_mut(&id) {
+            *slot = path;
+        }
+    }
+}
+
+/// Canonicalize a finished download's path so the toast Open / Show in folder
+/// actions target the file the OS actually wrote, not the pre-write idea of it.
+pub fn canonical_finished_path(path: &Path) -> PathBuf {
+    normalize_existing_or_parent(path)
+}
+
+/// Give a just-finished download a short, bounded chance to become visible and
+/// readable: Windows may hold a flush lock after the `Finished` callback.
+pub fn wait_until_ready(path: &Path) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if std::fs::File::open(path).is_ok() || Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

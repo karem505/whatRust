@@ -56,6 +56,8 @@ pub fn open_url(app: &tauri::AppHandle, url: tauri::Url) {
 pub fn open_file(app: &tauri::AppHandle, path: PathBuf) {
     let app = app.clone();
     std::thread::spawn(move || {
+        // A just-finished download can still be locked by the engine on Windows.
+        crate::downloads::wait_until_ready(&path);
         let mut attempts = attempts_file(&path);
         attempts.extend(attempts_reveal(&path));
         report(&app, "open", first_success(&attempts));
@@ -66,6 +68,7 @@ pub fn open_file(app: &tauri::AppHandle, path: PathBuf) {
 pub fn reveal_file(app: &tauri::AppHandle, path: PathBuf) {
     let app = app.clone();
     std::thread::spawn(move || {
+        crate::downloads::wait_until_ready(&path);
         report(&app, "reveal", first_success(&attempts_reveal(&path)));
     });
 }
