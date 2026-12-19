@@ -73,6 +73,9 @@ jobs:
       - name: settings-ui language tests (every UI string has an English entry)
         run: node settings-ui/i18n.test.mjs
 
+      - name: settings-ui offline asset and CSP audit
+        run: node settings-ui/offline-assets.test.mjs
+
       - name: settings-ui panel dirty-state tests
         run: node settings-ui/panel.test.mjs
 
