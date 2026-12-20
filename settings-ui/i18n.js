@@ -188,6 +188,7 @@
     "Desativar CSS personalizado": "Disable custom CSS",
     "Usa as opções nativas do sistema em vez de estilos injetados no WhatsApp. Também desativa os controles no cabeçalho. Vale ao reiniciar o whatRust.": "Uses the system's native options instead of styles injected into WhatsApp. Also disables the header controls. Applies after restarting whatRust.",
     "Desativado pelo modo sem CSS personalizado; os controles aparecem na barra da janela.": "Turned off by no-custom-CSS mode; the controls appear in the window bar instead.",
+    "Desativado pelo modo sem CSS personalizado.": "Turned off by no-custom-CSS mode.",
     "Ocultar anúncios do app do WhatsApp": "Hide WhatsApp app promotions",
     "Controles do whatRust no cabeçalho do WhatsApp": "whatRust controls in WhatsApp's header",
     "Mostra o seletor de contas e a engrenagem dentro do cabeçalho do WhatsApp (Windows e janela única). Desative para não alterar a página. Vale ao reiniciar o whatRust.": "Shows the account switcher and gear inside WhatsApp's header (Windows and single-window mode). Turn off to leave the page untouched. Applies after restarting whatRust.",

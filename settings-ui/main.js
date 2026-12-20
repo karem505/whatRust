@@ -4,16 +4,21 @@ const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications",
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 const OVERLAYS_SUBTITLE = "Mostra o seletor de contas e a engrenagem dentro do cabeçalho do WhatsApp (Windows e janela única). Desative para não alterar a página. Vale ao reiniciar o whatRust.";
+const BANNER_SUBTITLE = "Esconde os convites para baixar o WhatsApp para Windows ou Mac. Vale ao reiniciar o whatRust.";
 
-// The master no-CSS switch disables the in-page header controls, which are the
-// only other CSS/DOM injection option in this section. Their saved value is
-// left untouched, so turning the switch back off restores it.
+// The master no-CSS switch disables the in-page header controls and the app
+// banner patch, the other CSS/DOM injections in this section. Their saved
+// values are left untouched, so turning the switch back off restores them.
 function syncCssRows() {
   const off = document.getElementById("disable_css").checked;
   document.getElementById("page_overlays").disabled = off;
   document.getElementById("page_overlays_subtitle").textContent = off
     ? "Desativado pelo modo sem CSS personalizado; os controles aparecem na barra da janela."
     : OVERLAYS_SUBTITLE;
+  document.getElementById("hide_app_banner").disabled = off;
+  document.getElementById("hide_app_banner_subtitle").textContent = off
+    ? "Desativado pelo modo sem CSS personalizado."
+    : BANNER_SUBTITLE;
 }
 
 // The menu-bar rows are macOS-only. get_settings reports the OS this build targets

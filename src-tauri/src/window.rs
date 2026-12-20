@@ -176,7 +176,7 @@ macro_rules! account_webview {
             })
             .initialization_script(MEDIA_JS)
             .initialization_script(include_str!("../resources/privacy.js"))
-            .initialization_script(if crate::settings::load($app).hide_app_banner {
+            .initialization_script(if crate::settings::load($app).effective_hide_app_banner() {
                 UPSELL_JS
             } else {
                 ""

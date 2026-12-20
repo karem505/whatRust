@@ -54,14 +54,6 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = integration::STARTED.set(std::time::Instant::now());
-    // macOS: force overlay scrollers BEFORE any window/webview is created —
-    // AppKit caches NSScroller.preferredScrollerStyle on first use, and
-    // WKWebView's page scrollers are native, so web CSS cannot fix them.
-    // See scrollbars.rs. No-op on other platforms. The outcome is logged in
-    // setup, after dlog::init() (re)creates the log file.
-    let scrollers_forced = scrollbars::force_overlay_scrollers();
-    #[cfg(not(target_os = "macos"))]
-    let _ = scrollers_forced;
 
     // Linux: expose SharedArrayBuffer in the webview. WhatsApp Web's Chrome
     // codepath (which we present ourselves as — see window::CHROME_UA) runs its
@@ -101,6 +93,15 @@ pub fn run() {
     // webview exists.
     #[cfg(target_os = "linux")]
     gpu::apply_software_rendering(&context.config().identifier);
+    // macOS: force overlay scrollers BEFORE any window/webview is created —
+    // AppKit caches NSScroller.preferredScrollerStyle on first use, and
+    // WKWebView's page scrollers are native, so web CSS cannot fix them.
+    // See scrollbars.rs. No-op on other platforms. The outcome is logged in
+    // setup, after dlog::init() (re)creates the log file.
+    let no_css = settings::disable_css_setting(&context.config().identifier);
+    let scrollers_forced = scrollbars::force_overlay_scrollers(no_css);
+    #[cfg(not(target_os = "macos"))]
+    let _ = scrollers_forced;
     let mut builder = tauri::Builder::default();
 
     // single-instance MUST be registered first.
@@ -292,7 +293,9 @@ pub fn run() {
             // console. See dlog.rs.
             dlog::init();
             #[cfg(target_os = "macos")]
-            dlog::log(if scrollers_forced {
+            dlog::log(if no_css {
+                "scrollers: skipped (custom CSS disabled)"
+            } else if scrollers_forced {
                 "scrollers: forced overlay (AppleShowScrollBars=WhenScrolling in app domain)"
             } else {
                 "scrollers: overlay already selected"

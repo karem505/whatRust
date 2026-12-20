@@ -41,9 +41,12 @@ fn overlay_needed(current: Option<&str>) -> bool {
 /// runs before the diagnostic log is (re)created and any line written here
 /// would be truncated away.
 #[cfg(target_os = "macos")]
-pub fn force_overlay_scrollers() -> bool {
+pub fn force_overlay_scrollers(disable_css: bool) -> bool {
     use objc2_foundation::{NSString, NSUserDefaults};
 
+    if disable_css {
+        return false;
+    }
     let defaults = NSUserDefaults::standardUserDefaults();
     let key = NSString::from_str(SCROLL_BARS_KEY);
     let current = defaults.stringForKey(&key).map(|s| s.to_string());
@@ -59,7 +62,7 @@ pub fn force_overlay_scrollers() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 #[allow(dead_code)]
-pub fn force_overlay_scrollers() -> bool {
+pub fn force_overlay_scrollers(_disable_css: bool) -> bool {
     false
 }
 
