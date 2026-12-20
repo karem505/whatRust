@@ -89,6 +89,13 @@ pub struct Settings {
     /// Read when an account page is created, so a change applies after a
     /// restart. On by default.
     pub page_overlays: bool,
+    /// Master switch (issue #242): inject no custom CSS into WhatsApp Web and
+    /// use the system/native fallbacks instead. This suppresses the scrollbar
+    /// restyle and the in-page header controls without overwriting their saved
+    /// settings, so turning it back off restores the previous appearance.
+    /// Read when an account page is created, so a change applies after a restart.
+    #[serde(alias = "no_css", alias = "disable_custom_css", alias = "use_native_styles")]
+    pub disable_css: bool,
     /// Show unread counts: on the tray icon, the dock/taskbar badge, the window
     /// title and in the app's own account lists (issue #100). Notifications are
     /// unaffected. On by default.
@@ -143,6 +150,7 @@ impl Default for Settings {
             rendering: RENDERING_AUTO.to_string(),
             hide_app_banner: true,
             page_overlays: true,
+            disable_css: false,
             show_unread_counts: true,
             show_profile_picker: false,
             sleep_idle_hours: 0,
@@ -298,6 +306,14 @@ pub fn sanitize_zoom(zoom: f64) -> f64 {
 }
 
 impl Settings {
+    /// Whether the in-page header controls should be injected. The master
+    /// no-CSS switch wins over the saved `page_overlays` value without
+    /// overwriting it, so turning the switch back off restores the previous
+    /// choice.
+    pub fn effective_page_overlays(&self) -> bool {
+        self.page_overlays && !self.disable_css
+    }
+
     /// Repair values an older or hand-edited settings.json can carry.
     pub fn sanitized(mut self) -> Self {
         self.zoom = sanitize_zoom(self.zoom);
@@ -607,6 +623,38 @@ mod tests {
         let off: Settings = serde_json::from_str(r#"{"page_overlays":false}"#).unwrap();
         assert!(!off.page_overlays);
         assert!(!off.sanitized().page_overlays);
+    }
+
+    #[test]
+    fn disable_css_defaults_off_and_round_trips() {
+        let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
+        assert!(!s.disable_css);
+        let off: Settings = serde_json::from_str(r#"{"disable_css":true}"#).unwrap();
+        assert!(off.sanitized().disable_css);
+        // Older/alternate field names still read as the master switch.
+        let alias: Settings = serde_json::from_str(r#"{"no_css":true}"#).unwrap();
+        assert!(alias.disable_css);
+    }
+
+    #[test]
+    fn disable_css_overrides_overlays_without_erasing_them() {
+        let saved = Settings {
+            page_overlays: true,
+            disable_css: true,
+            ..Settings::default()
+        };
+        assert!(!saved.effective_page_overlays());
+        // Turning the master switch back off restores the saved choice.
+        let restored = Settings {
+            disable_css: false,
+            ..saved
+        };
+        assert!(restored.effective_page_overlays());
+        let off = Settings {
+            page_overlays: false,
+            ..Settings::default()
+        };
+        assert!(!off.effective_page_overlays());
     }
 
     #[test]

@@ -146,7 +146,15 @@ macro_rules! account_webview {
             } else {
                 String::new()
             })
-            .initialization_script(if crate::settings::load($app).page_overlays {
+            .initialization_script(if crate::settings::load($app).disable_css {
+                // Issue #242: no custom CSS at all. bridge.js leaves the
+                // native scrollbars alone and integration.js keeps the page's
+                // header untouched; the window bar carries the controls.
+                "window.__WHATRUST_NO_CSS=true;"
+            } else {
+                ""
+            })
+            .initialization_script(if crate::settings::load($app).effective_page_overlays() {
                 ""
             } else {
                 // Issue #95: keep the page's header untouched.

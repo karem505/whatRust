@@ -25,7 +25,8 @@
   //     process-wide instead (src/scrollbars.rs). Skipping the stylesheet
   //     there also avoids any chance of web styling forcing legacy scrollbars
   //     back. A Chrome UA is how Linux/Windows present themselves; the
-  //     Safari UA on macOS carries no Chrome token.
+  //     Safari UA on macOS carries no Chrome token. With the master no-CSS
+  //     switch on, no stylesheet is injected on any platform.
   try {
     var chromeUA = /Chrome\//.test(navigator.userAgent || "");
     var SCROLLBAR_CSS = [
@@ -52,7 +53,8 @@
     };
     // An initialization script runs before <head> exists, so in practice
     // this lands on DOMContentLoaded; if <head> is already there, go now.
-    if (chromeUA && !installScrollbars() && typeof document.addEventListener === "function") {
+    // The master no-CSS switch (issue #242) keeps the native scrollbar.
+    if (chromeUA && !window.__WHATRUST_NO_CSS && !installScrollbars() && typeof document.addEventListener === "function") {
       document.addEventListener("DOMContentLoaded", installScrollbars, { once: true });
     }
   } catch (e) {}

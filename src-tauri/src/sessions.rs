@@ -51,7 +51,7 @@ pub fn enabled() -> bool {
 /// mode (macOS) wins over single-window; macOS older than 14 cannot isolate
 /// accounts, so it keeps the one-account-per-window path.
 pub fn init_mode(s: &crate::settings::Settings) {
-    NO_OVERLAYS.store(!s.page_overlays, Ordering::Relaxed);
+    NO_OVERLAYS.store(!s.effective_page_overlays(), Ordering::Relaxed);
     if cfg!(windows) {
         return;
     }
