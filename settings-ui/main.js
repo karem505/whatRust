@@ -13,12 +13,12 @@ function syncCssRows() {
   const off = document.getElementById("disable_css").checked;
   document.getElementById("page_overlays").disabled = off;
   document.getElementById("page_overlays_subtitle").textContent = off
-    ? "Desativado pelo modo sem CSS personalizado; os controles aparecem na barra da janela."
-    : OVERLAYS_SUBTITLE;
+    ? t("Desativado pelo modo sem CSS personalizado; os controles aparecem na barra da janela.")
+    : t(OVERLAYS_SUBTITLE);
   document.getElementById("hide_app_banner").disabled = off;
   document.getElementById("hide_app_banner_subtitle").textContent = off
-    ? "Desativado pelo modo sem CSS personalizado."
-    : BANNER_SUBTITLE;
+    ? t("Desativado pelo modo sem CSS personalizado.")
+    : t(BANNER_SUBTITLE);
 }
 
 // The menu-bar rows are macOS-only. get_settings reports the OS this build targets
