@@ -117,11 +117,12 @@ pub fn open_deferred_accounts(app: &AppHandle) {
 
 // Keep navigation, injection and download hooks identical across platform builders.
 macro_rules! account_webview {
-    ($builder:expr, $app:ident, $label:ident) => {
+    ($builder:expr, $app:ident, $label:ident) => {{
+        let settings = crate::settings::load($app);
         // Proxy (issue #52): every account webview gets the same proxy, so no
         // account bypasses it and WebView2 sees identical browser arguments on
         // every webview that shares an environment.
-        (match crate::proxy::webview_url(&crate::settings::load($app)) {
+        (match crate::proxy::webview_url(&settings) {
             Some(url) => $builder.proxy_url(url),
             None => $builder,
         })
@@ -146,7 +147,7 @@ macro_rules! account_webview {
             } else {
                 String::new()
             })
-            .initialization_script(if crate::settings::load($app).disable_css {
+            .initialization_script(if settings.disable_css {
                 // Issue #242: no custom CSS at all. bridge.js leaves the
                 // native scrollbars alone and integration.js keeps the page's
                 // header untouched; the window bar carries the controls.
@@ -154,7 +155,7 @@ macro_rules! account_webview {
             } else {
                 ""
             })
-            .initialization_script(if crate::settings::load($app).effective_page_overlays() {
+            .initialization_script(if settings.effective_page_overlays() {
                 ""
             } else {
                 // Issue #95: keep the page's header untouched.
@@ -169,14 +170,14 @@ macro_rules! account_webview {
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
             // Opt-in: block only automatic page chimes, not native OS notifications.
-            .initialization_script(if crate::settings::load($app).suppress_web_notification_sounds {
+            .initialization_script(if settings.suppress_web_notification_sounds {
                 include_str!("../resources/suppress-web-notification-sounds.js")
             } else {
                 ""
             })
             .initialization_script(MEDIA_JS)
             .initialization_script(include_str!("../resources/privacy.js"))
-            .initialization_script(if crate::settings::load($app).effective_hide_app_banner() {
+            .initialization_script(if settings.effective_hide_app_banner() {
                 UPSELL_JS
             } else {
                 ""
@@ -330,7 +331,7 @@ macro_rules! account_webview {
                 }
                 true
             })
-    };
+    }};
 }
 
 /// Toast + system notification after a download ends. `quiet` (the user
