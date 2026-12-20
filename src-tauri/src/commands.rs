@@ -5,6 +5,8 @@ use crate::applock::{self, AppLockConfig};
 use crate::i18n::{tr, trf};
 use crate::lock;
 use crate::settings::Settings;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::Serialize;
 use tauri::Manager;
 
@@ -283,13 +285,123 @@ struct BackupAccount {
     name: String,
     order: u32,
 }
+/// Optional passphrase-protected backup envelope. The inner JSON is encrypted
+/// with AES-256-GCM using a key derived from the passphrase with Argon2id.
+#[derive(Serialize, serde::Deserialize)]
+struct EncryptedBackup {
+    app: String,
+    format: u32,
+    kdf: String,
+    cipher: String,
+    salt: String,
+    nonce: String,
+    data: String,
+}
 const BACKUP_APP: &str = "whatRust";
+const BACKUP_FORMAT: u32 = 1;
+const BACKUP_ENCRYPTED_FORMAT: u32 = 2;
+const BACKUP_KDF: &str = "argon2id";
+const BACKUP_CIPHER: &str = "AES-256-GCM";
+const BACKUP_AAD: &[u8] = b"whatRust-backup-v2";
+const BACKUP_SALT_LEN: usize = 16;
+const BACKUP_NONCE_LEN: usize = 12;
 const BACKUP_MAX_BYTES: u64 = 1 << 20;
 const ACCOUNT_NAME_MAX: usize = 64;
 
+fn backup_b64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    crate::window::base64_encode_into(&mut out, data);
+    out
+}
+
+fn backup_key(passphrase: &str, salt: &[u8]) -> Option<[u8; 32]> {
+    let mut key = [0u8; 32];
+    argon2::Argon2::default()
+        .hash_password_into(passphrase.as_bytes(), salt, &mut key)
+        .ok()?;
+    Some(key)
+}
+
+fn encrypt_backup(backup: &Backup, passphrase: &str) -> Result<Vec<u8>, String> {
+    let fail = || tr("Não foi possível criptografar o backup.").into_owned();
+    let plaintext = serde_json::to_vec(backup).map_err(|e| e.to_string())?;
+    let rng = SystemRandom::new();
+    let mut salt = [0u8; BACKUP_SALT_LEN];
+    let mut nonce = [0u8; BACKUP_NONCE_LEN];
+    rng.fill(&mut salt).map_err(|_| fail())?;
+    rng.fill(&mut nonce).map_err(|_| fail())?;
+    let key = backup_key(passphrase, &salt).ok_or_else(fail)?;
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).map_err(|_| fail())?);
+    let mut data = plaintext;
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::from(BACKUP_AAD),
+        &mut data,
+    )
+    .map_err(|_| fail())?;
+    let envelope = EncryptedBackup {
+        app: BACKUP_APP.into(),
+        format: BACKUP_ENCRYPTED_FORMAT,
+        kdf: BACKUP_KDF.into(),
+        cipher: BACKUP_CIPHER.into(),
+        salt: backup_b64_encode(&salt),
+        nonce: backup_b64_encode(&nonce),
+        data: backup_b64_encode(&data),
+    };
+    serde_json::to_vec_pretty(&envelope).map_err(|e| e.to_string())
+}
+
+fn decrypt_backup(envelope: &EncryptedBackup, passphrase: &str) -> Result<Backup, String> {
+    if envelope.app != BACKUP_APP
+        || envelope.format != BACKUP_ENCRYPTED_FORMAT
+        || envelope.kdf != BACKUP_KDF
+        || envelope.cipher != BACKUP_CIPHER
+    {
+        return Err(tr("Este arquivo não é um backup do whatRust.").into());
+    }
+    let fail = || tr("Não foi possível descriptografar o backup. Verifique a senha.").into_owned();
+    let salt = crate::notif_icon::base64_decode(&envelope.salt).ok_or_else(fail)?;
+    let nonce = crate::notif_icon::base64_decode(&envelope.nonce).ok_or_else(fail)?;
+    let mut data = crate::notif_icon::base64_decode(&envelope.data).ok_or_else(fail)?;
+    if salt.len() != BACKUP_SALT_LEN || nonce.len() != BACKUP_NONCE_LEN {
+        return Err(fail());
+    }
+    let nonce: [u8; BACKUP_NONCE_LEN] = nonce.try_into().map_err(|_| fail())?;
+    let key = backup_key(passphrase, &salt).ok_or_else(fail)?;
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).map_err(|_| fail())?);
+    let plaintext = key
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(BACKUP_AAD),
+            &mut data,
+        )
+        .map_err(|_| fail())?;
+    serde_json::from_slice(plaintext).map_err(|_| fail())
+}
+
+fn decode_backup(bytes: &[u8], passphrase: Option<&str>) -> Result<Backup, String> {
+    if let Ok(backup) = serde_json::from_slice::<Backup>(bytes) {
+        return Ok(backup);
+    }
+    let not_backup = || tr("Este arquivo não é um backup do whatRust.").into_owned();
+    let envelope: EncryptedBackup = serde_json::from_slice(bytes).map_err(|_| not_backup())?;
+    if envelope.app != BACKUP_APP || envelope.format != BACKUP_ENCRYPTED_FORMAT {
+        return Err(not_backup());
+    }
+    let passphrase = passphrase
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| tr("Este backup está protegido por senha.").into_owned())?;
+    decrypt_backup(&envelope, passphrase)
+}
+
 /// Save settings + account list to a JSON file the user picks. `false` = cancelled.
+/// With a passphrase the file is an encrypted envelope instead of plain JSON.
 #[tauri::command]
-pub async fn export_backup(window: tauri::Webview, app: tauri::AppHandle) -> Result<bool, String> {
+pub async fn export_backup(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    passphrase: Option<String>,
+) -> Result<bool, String> {
     if is_remote(&window) {
         return Err("forbidden".into());
     }
@@ -297,7 +409,7 @@ pub async fn export_backup(window: tauri::Webview, app: tauri::AppHandle) -> Res
     let f = accounts::load(&app);
     let backup = Backup {
         app: BACKUP_APP.into(),
-        format: 1,
+        format: BACKUP_FORMAT,
         settings: crate::settings::load(&app),
         accounts: f
             .accounts
@@ -323,8 +435,11 @@ pub async fn export_backup(window: tauri::Webview, app: tauri::AppHandle) -> Res
         return Ok(false);
     };
     let path = path.into_path().map_err(|e| e.to_string())?;
-    let json = serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())?;
+    let bytes = match passphrase.as_deref().filter(|p| !p.is_empty()) {
+        Some(passphrase) => encrypt_backup(&backup, passphrase)?,
+        None => serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?,
+    };
+    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -336,7 +451,7 @@ fn merge_backup(
     stored: &Settings,
     f: &mut accounts::AccountsFile,
 ) -> Result<(Settings, usize), String> {
-    if backup.app != BACKUP_APP || backup.format != 1 {
+    if backup.app != BACKUP_APP || backup.format != BACKUP_FORMAT {
         return Err(tr("Este arquivo não é um backup do whatRust.").into());
     }
     let mut settings = backup.settings.sanitized();
@@ -386,6 +501,7 @@ fn merge_backup(
 pub async fn import_backup(
     window: tauri::Webview,
     app: tauri::AppHandle,
+    passphrase: Option<String>,
 ) -> Result<Option<usize>, String> {
     if is_remote(&window) {
         return Err("forbidden".into());
@@ -408,7 +524,7 @@ pub async fn import_backup(
         return Err(not_backup());
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let backup: Backup = serde_json::from_slice(&bytes).map_err(|_| not_backup())?;
+    let backup = decode_backup(&bytes, passphrase.as_deref())?;
     let _guard = accounts::lock_mutations();
     let mut f = accounts::load(&app);
     let (mut settings, added) = merge_backup(backup, &crate::settings::load(&app), &mut f)?;
@@ -1381,7 +1497,10 @@ pub fn reset_app_lock(
 #[cfg(test)]
 mod tests {
     use super::is_remote_label;
-    use super::{merge_backup, Backup, BackupAccount, BACKUP_APP};
+    use super::{
+        decode_backup, encrypt_backup, merge_backup, Backup, BackupAccount, BACKUP_APP,
+        BACKUP_FORMAT,
+    };
     use crate::accounts;
     use crate::settings::Settings;
 
@@ -1441,6 +1560,65 @@ mod tests {
             startup_account: None,
         };
         assert!(merge_backup(backup, &Settings::default(), &mut f).is_err());
+    }
+
+    fn sample_backup() -> Backup {
+        Backup {
+            app: BACKUP_APP.into(),
+            format: BACKUP_FORMAT,
+            settings: Settings {
+                zoom: 1.25,
+                ..Settings::default()
+            },
+            accounts: vec![BackupAccount {
+                id: "acct-1".into(),
+                name: "Work".into(),
+                order: 0,
+            }],
+            startup_account: Some("acct-1".into()),
+        }
+    }
+
+    #[test]
+    fn encrypted_backup_round_trips_and_rejects_wrong_password() {
+        let backup = sample_backup();
+        let bytes = encrypt_backup(&backup, "correct horse").unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("Work"));
+        let restored = decode_backup(&bytes, Some("correct horse")).unwrap();
+        assert_eq!(restored.app, BACKUP_APP);
+        assert_eq!(restored.format, BACKUP_FORMAT);
+        assert_eq!(restored.settings.zoom, 1.25);
+        assert_eq!(restored.accounts.len(), 1);
+        assert_eq!(restored.accounts[0].name, "Work");
+        assert_eq!(restored.startup_account.as_deref(), Some("acct-1"));
+        assert!(decode_backup(&bytes, None).is_err());
+        assert!(decode_backup(&bytes, Some("")).is_err());
+        assert!(decode_backup(&bytes, Some("wrong")).is_err());
+    }
+
+    #[test]
+    fn plaintext_backup_still_imports_without_a_passphrase() {
+        let backup = sample_backup();
+        let bytes = serde_json::to_vec(&backup).unwrap();
+        let restored = decode_backup(&bytes, None).unwrap();
+        assert_eq!(restored.app, BACKUP_APP);
+        assert_eq!(restored.format, BACKUP_FORMAT);
+        assert_eq!(restored.accounts.len(), 1);
+        let restored = decode_backup(&bytes, Some("ignored")).unwrap();
+        assert_eq!(restored.accounts[0].name, "Work");
+    }
+
+    #[test]
+    fn tampered_encrypted_backup_is_rejected() {
+        let backup = sample_backup();
+        let bytes = encrypt_backup(&backup, "secret").unwrap();
+        let mut envelope: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let data = envelope["data"].as_str().unwrap().to_string();
+        let mut chars: Vec<char> = data.chars().collect();
+        chars[0] = if chars[0] == 'A' { 'B' } else { 'A' };
+        envelope["data"] = serde_json::Value::String(chars.into_iter().collect());
+        let tampered = serde_json::to_vec(&envelope).unwrap();
+        assert!(decode_backup(&tampered, Some("secret")).is_err());
     }
 
     #[test]

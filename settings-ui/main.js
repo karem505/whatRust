@@ -143,13 +143,28 @@ function syncQuietRow() {
 
 async function exportBackup() {
   try {
-    if (await invoke("export_backup")) flash("Backup salvo ✓", 2500);
+    const pass = await Dlg.prompt(
+      t("Proteja o backup com uma senha. Deixe em branco para salvar sem criptografia."),
+      { title: t("Salvar backup do whatRust"), password: true, okLabel: t("Salvar"), required: false }
+    );
+    if (pass === null) return;
+    if (pass) {
+      const confirm = await Dlg.prompt(t("Digite a senha do backup novamente."), { password: true });
+      if (confirm === null) return;
+      if (confirm !== pass) { flash(t("As senhas não coincidem."), 4000); return; }
+    }
+    if (await invoke("export_backup", { passphrase: pass || null })) flash("Backup salvo ✓", 2500);
   } catch (e) { flash(String(e), 6000); }
 }
 
 async function importBackup() {
   try {
-    const added = await invoke("import_backup");
+    const pass = await Dlg.prompt(
+      t("Digite a senha do backup. Deixe em branco se ele não estiver protegido."),
+      { title: t("Restaurar backup do whatRust"), password: true, required: false }
+    );
+    if (pass === null) return;
+    const added = await invoke("import_backup", { passphrase: pass || null });
     if (added === null || added === undefined) return;
     await load();
     if (added > 0 && await Dlg.confirm(t("Backup restaurado. {0} conta(s) nova(s) abrem após reiniciar e pedem o QR code.", [added]), { title: "Reiniciar agora?", okLabel: "Reiniciar" })) {
