@@ -1824,6 +1824,7 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
         ICoreWebView2, ICoreWebView2NotificationReceivedEventArgs,
         ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2_24, COREWEBVIEW2_PERMISSION_KIND,
         COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS,
         COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         COREWEBVIEW2_PERMISSION_STATE_DENY,
     };
@@ -1856,6 +1857,7 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
                     if is_whatsapp_origin(&uri)
                         && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
                             || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS
                             || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS)
                     {
                         args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
