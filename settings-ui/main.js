@@ -186,8 +186,9 @@ async function load() {
     const el = document.getElementById(f);
     if (el) el.checked = !!s[f];
   }
-  const sleep = document.getElementById("sleep_idle_hours");
-  sleep.value = String(s.sleep_idle_hours || 0);
+  const sleep = document.getElementById("sleep_idle_minutes");
+  const sleepMinutes = s.sleep_idle_minutes > 0 ? s.sleep_idle_minutes : (s.sleep_idle_hours || 0) * 60;
+  sleep.value = String(sleepMinutes);
   if (sleep.value === "") sleep.value = "0";
   document.getElementById("quiet_start").value = s.quiet_start || "22:00";
   document.getElementById("quiet_end").value = s.quiet_end || "08:00";
@@ -285,7 +286,8 @@ async function save() {
   s.language = document.getElementById("language").value;
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
-  s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
+  s.sleep_idle_minutes = parseInt(document.getElementById("sleep_idle_minutes").value, 10) || 0;
+  s.sleep_idle_hours = 0;
   s.quiet_start = document.getElementById("quiet_start").value || "22:00";
   s.quiet_end = document.getElementById("quiet_end").value || "08:00";
   if (proxySupported) {

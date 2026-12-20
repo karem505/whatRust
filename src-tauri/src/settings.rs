@@ -99,8 +99,12 @@ pub struct Settings {
     /// only; read at startup. Off by default, so an update does not change
     /// what opens first; turn it on in Settings.
     pub show_profile_picker: bool,
-    /// Unload an account page that has not been opened for this many hours
-    /// (0 = never). It reloads when switched to; asleep, it gets no messages.
+    /// Unload an account page that has not been opened for this many minutes
+    /// (0 = disabled). It reloads when opened again; while asleep it gets no
+    /// messages. Shown in Settings as "Suspend inactive accounts after X minutes".
+    pub sleep_idle_minutes: u32,
+    /// Legacy hour-based value from older settings files (0 = unset). Used when
+    /// `sleep_idle_minutes` is 0 so existing user choices keep working.
     pub sleep_idle_hours: u32,
     /// Do Not Disturb: no whatRust notifications between `quiet_start` and
     /// `quiet_end` (local time, "HH:MM"; the window may cross midnight).
@@ -146,6 +150,7 @@ impl Default for Settings {
             page_overlays: true,
             show_unread_counts: true,
             show_profile_picker: false,
+            sleep_idle_minutes: 0,
             sleep_idle_hours: 0,
             quiet_hours: false,
             quiet_start: "22:00".to_string(),
@@ -299,6 +304,16 @@ pub fn sanitize_zoom(zoom: f64) -> f64 {
 }
 
 impl Settings {
+    /// Effective idle-unload threshold in minutes, or 0 when disabled.
+    /// Explicit minutes win; otherwise fall back to the legacy hours field.
+    pub fn idle_sleep_minutes(&self) -> u32 {
+        if self.sleep_idle_minutes > 0 {
+            self.sleep_idle_minutes
+        } else {
+            self.sleep_idle_hours.saturating_mul(60)
+        }
+    }
+
     /// Repair values an older or hand-edited settings.json can carry.
     pub fn sanitized(mut self) -> Self {
         self.zoom = sanitize_zoom(self.zoom);
@@ -312,6 +327,7 @@ impl Settings {
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
+        self.sleep_idle_minutes = self.sleep_idle_minutes.min(24 * 60 * 7);
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();
         }
@@ -688,6 +704,25 @@ mod tests {
         assert!(!s.autostart);
         assert_eq!(s.zoom, 1.0);
         assert!(s.menu_bar_icon);
+        assert_eq!(s.sleep_idle_minutes, 0);
+    }
+
+    #[test]
+    fn idle_sleep_minutes_prefers_minutes_and_keeps_legacy_hours() {
+        let mut s = Settings::default();
+        assert_eq!(s.idle_sleep_minutes(), 0);
+        s.sleep_idle_hours = 2;
+        assert_eq!(s.idle_sleep_minutes(), 120);
+        s.sleep_idle_minutes = 15;
+        assert_eq!(s.idle_sleep_minutes(), 15);
+        let old: Settings = serde_json::from_str(r#"{"sleep_idle_hours":4}"#).unwrap();
+        assert_eq!(old.idle_sleep_minutes(), 240);
+        let clamped = Settings {
+            sleep_idle_minutes: u32::MAX,
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(clamped.sleep_idle_minutes, 24 * 60 * 7);
     }
 
     #[test]

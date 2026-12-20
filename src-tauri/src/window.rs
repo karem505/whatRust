@@ -497,6 +497,7 @@ pub(crate) fn build_account_window(
     });
 
     apply_zoom(&win, crate::settings::load(app).zoom);
+    crate::sessions::note_seen(app, &label);
     register_focus_listener(app, &win);
     register_drop_handler(&win);
     enable_webview_media(win.as_ref());
@@ -1582,6 +1583,7 @@ fn register_focus_listener(app: &AppHandle, win: &WebviewWindow) {
             if let Some(active) = app_handle.try_state::<ActiveAccount>() {
                 *crate::lock::guard(&active) = label.clone();
             }
+            crate::sessions::note_seen(&app_handle, &label);
             #[cfg(windows)]
             if let Some(w) = app_handle.get_webview_window(&label) {
                 focus_webview_windows(&w);
@@ -2037,7 +2039,8 @@ fn show_account_legacy(app: &AppHandle, label: &str) {
         return;
     }
     if app.get_webview_window(label).is_none() {
-        // Not built yet by the staggered startup: build it (hidden) now.
+        // Not built yet by the staggered startup, or unloaded after being idle:
+        // build it (hidden) now.
         let account = accounts::id_from_label(label).and_then(|id| {
             accounts::load(app)
                 .accounts
@@ -2056,6 +2059,7 @@ fn show_account_legacy(app: &AppHandle, label: &str) {
     #[cfg(target_os = "macos")]
     crate::menubar::restore_window(app, label);
     if let Some(w) = app.get_webview_window(label) {
+        crate::sessions::note_seen(app, label);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();

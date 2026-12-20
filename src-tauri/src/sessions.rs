@@ -81,6 +81,12 @@ fn state(app: &AppHandle) -> tauri::State<'_, Sessions> {
     app.state::<Sessions>()
 }
 
+/// Record that an account view was just built or shown, resetting its idle clock.
+pub fn note_seen(app: &AppHandle, label: &str) {
+    crate::lock::guard(&state(app).last_seen)
+        .insert(label.to_string(), std::time::Instant::now());
+}
+
 fn set_view_visible(app: &AppHandle, view: &tauri::Webview, visible: bool) {
     let changed = {
         let s = state(app);
@@ -410,7 +416,7 @@ pub fn open_account(app: &AppHandle, account: &Account, hidden: bool) -> tauri::
     if app.get_webview(&label).is_none() {
         let view = crate::window::build_account_view(app, &parent, account)?;
         set_view_visible(app, &view, false);
-        crate::lock::guard(&state(app).last_seen).insert(label.clone(), std::time::Instant::now());
+        note_seen(app, &label);
     }
     if picker {
         layout(app, "main");
@@ -756,6 +762,7 @@ pub fn detach(app: &AppHandle, id: &str) -> Result<(), String> {
         }
         tauri::WindowEvent::Focused(true) => {
             *a.state::<ActiveAccount>().lock().unwrap() = l.clone();
+            note_seen(&a, &l);
             schedule_layout(&a, &p);
         }
         tauri::WindowEvent::Focused(false) => schedule_layout(&a, &p),
@@ -909,45 +916,96 @@ pub fn remove_view(app: &AppHandle, id: &str) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Should an account last shown `idle` ago sleep, given the setting in hours?
-fn idle_too_long(idle: std::time::Duration, hours: u32) -> bool {
-    hours > 0 && idle >= std::time::Duration::from_secs(u64::from(hours) * 3600)
+/// Should an account last shown `idle` ago sleep, given the setting in minutes?
+fn idle_minutes_too_long(idle: std::time::Duration, minutes: u32) -> bool {
+    minutes > 0 && idle >= std::time::Duration::from_secs(u64::from(minutes) * 60)
 }
 
-/// Unload background accounts in the main window that have not been shown for
-/// `sleep_idle_hours`. Main thread. The shown account and detached windows are
-/// never touched; a sleeping account is rebuilt when switched to (activate).
+/// Legacy hour-based threshold helper (kept for the existing unit test).
+#[cfg(test)]
+fn idle_too_long(idle: std::time::Duration, hours: u32) -> bool {
+    idle_minutes_too_long(idle, hours.saturating_mul(60))
+}
+
+/// Unload background account webviews that have not been shown for
+/// `sleep_idle_minutes` (or the legacy `sleep_idle_hours` value). Main thread.
+/// Covers background views in the shared main window, hidden detached account
+/// windows, and hidden account windows in the per-window model. The active view
+/// in the main window and any visible account window are left alone; a sleeping
+/// account is rebuilt when opened again.
 pub fn sleep_idle(app: &AppHandle) {
-    let hours = crate::settings::load(app).sleep_idle_hours;
-    if hours == 0 {
+    let minutes = crate::settings::load(app).idle_sleep_minutes();
+    if minutes == 0 {
         return;
     }
     let shown = crate::lock::guard(&state(app).main_active).clone();
+    let active = app.state::<ActiveAccount>().lock().unwrap().clone();
     for (label, view) in app.webviews() {
-        if !label.starts_with("wa-")
-            || view.window().label() != "main"
-            || shown.as_deref() == Some(label.as_str())
+        if !label.starts_with("wa-") || shown.as_deref() == Some(label.as_str()) {
+            continue;
+        }
+        let owner = view.window();
+        let owner_label = owner.label().to_string();
+        let shared = owner_label == "main";
+        let detached = owner_label.starts_with("detached-");
+        // A visible account window (detached or legacy per-window mode) is not
+        // in the background, so keep it resident. Hidden/minimized ones qualify.
+        if !shared && owner.is_visible().unwrap_or(false) && !owner.is_minimized().unwrap_or(false)
         {
             continue;
         }
-        let idle = crate::lock::guard(&state(app).last_seen)
-            .get(&label)
-            .map(|t| t.elapsed());
-        if !idle.is_some_and(|idle| idle_too_long(idle, hours)) {
+        if !shared && !detached && owner_label != label {
+            // Unrecognized owner (panel/shell): never unload an account view
+            // embedded somewhere unexpected.
             continue;
         }
-        if view.close().is_ok() {
+        let idle = {
+            let sessions = state(app);
+            let mut seen = crate::lock::guard(&sessions.last_seen);
+            let since = seen
+                .entry(label.clone())
+                .or_insert_with(std::time::Instant::now);
+            since.elapsed()
+        };
+        if !idle_minutes_too_long(idle, minutes) {
+            continue;
+        }
+        let unloaded = if shared {
+            view.close().is_ok()
+        } else if detached {
+            let closed = view.close().is_ok();
+            let _ = app.get_window(&owner_label).map(|w| w.destroy());
+            closed
+        } else {
+            let _ = view.close();
+            let destroyed = match app.get_window(&owner_label) {
+                Some(w) => w.destroy().is_ok(),
+                None => true,
+            };
+            destroyed
+        };
+        if unloaded {
             crate::lock::guard(&state(app).view_visibility).remove(&label);
             crate::lock::guard(&state(app).last_seen).remove(&label);
             crate::lock::guard(&state(app).fallback).remove(&label);
             // A controls report still settling for this view is now moot.
             crate::lock::guard(&state(app).controls_seq).remove(&label);
+            if !shared {
+                crate::lock::guard(&state(app).menus_hidden).remove(&owner_label);
+                crate::lock::guard(&state(app).pending_layout).remove(&owner_label);
+                crate::lock::guard(&state(app).applied_bounds).remove(&label);
+                if active == label {
+                    *app.state::<ActiveAccount>().lock().unwrap() = shown.clone().unwrap_or_default();
+                }
+            }
             app.state::<crate::integration::Integration>()
                 .0
                 .lock()
                 .unwrap()
                 .remove(&label);
-            crate::dlog::log("sleep: idle account unloaded");
+            crate::dlog::log(&format!(
+                "sleep: idle account unloaded ({owner_label})"
+            ));
         }
     }
 }
@@ -1082,7 +1140,7 @@ pub fn account_focused(app: &AppHandle, label: &str) -> bool {
 
 #[cfg(test)]
 mod sleep_tests {
-    use super::idle_too_long;
+    use super::{idle_minutes_too_long, idle_too_long};
     use std::time::Duration;
 
     #[test]
@@ -1090,5 +1148,9 @@ mod sleep_tests {
         assert!(!idle_too_long(Duration::from_secs(10 * 3600), 0));
         assert!(!idle_too_long(Duration::from_secs(3599), 1));
         assert!(idle_too_long(Duration::from_secs(3600), 1));
+        assert!(!idle_minutes_too_long(Duration::from_secs(59), 1));
+        assert!(idle_minutes_too_long(Duration::from_secs(60), 1));
+        assert!(idle_minutes_too_long(Duration::from_secs(15 * 60), 15));
+        assert!(!idle_minutes_too_long(Duration::from_secs(15 * 60), 0));
     }
 }
