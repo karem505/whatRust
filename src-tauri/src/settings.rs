@@ -550,29 +550,18 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
             }
         }
 
-        use tauri_plugin_global_shortcut::GlobalShortcutExt;
-        let gs = app.global_shortcut();
-        let _ = gs.unregister_all();
-        if s.hotkey_enabled && !s.hotkey.trim().is_empty() {
-            if let Err(e) = gs.register(s.hotkey.as_str()) {
-                warnings.push(trf(
-                    "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
-                    &[&e],
-                ));
-            }
-        }
-        if s.blur_hotkey_enabled && !s.blur_hotkey.trim().is_empty() {
-            if same_shortcut(&s.blur_hotkey, &s.hotkey) {
-                warnings.push(trf(
-                    "O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}",
-                    &[&s.blur_hotkey],
-                ));
-            } else if let Err(e) = gs.register(s.blur_hotkey.as_str()) {
-                warnings.push(trf(
-                    "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
-                    &[&e],
-                ));
-            }
+        #[cfg(target_os = "linux")]
+        let wayland_shortcuts = crate::wayland_shortcuts::is_wayland();
+        #[cfg(not(target_os = "linux"))]
+        let wayland_shortcuts = false;
+
+        if wayland_shortcuts {
+            use tauri_plugin_global_shortcut::GlobalShortcutExt;
+            let _ = app.global_shortcut().unregister_all();
+            warnings.extend(validate_portal_shortcuts(s));
+            crate::wayland_shortcuts::apply(app, s);
+        } else {
+            warnings.extend(register_legacy_shortcuts(app, s));
         }
         if warnings.is_empty() {
             None
@@ -585,6 +574,70 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
         let _ = (app, s);
         None
     }
+}
+
+/// Register global shortcuts through tauri-plugin-global-shortcut (X11,
+/// Windows and macOS). On Linux Wayland the GlobalShortcuts portal is the
+/// primary path; this is also its logged fallback when the portal is missing.
+#[cfg(desktop)]
+pub(crate) fn register_legacy_shortcuts(app: &AppHandle, s: &Settings) -> Vec<String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let mut warnings = Vec::new();
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    if s.hotkey_enabled && !s.hotkey.trim().is_empty() {
+        if let Err(e) = gs.register(s.hotkey.as_str()) {
+            warnings.push(trf(
+                "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
+                &[&e],
+            ));
+        }
+    }
+    if s.blur_hotkey_enabled && !s.blur_hotkey.trim().is_empty() {
+        if same_shortcut(&s.blur_hotkey, &s.hotkey) {
+            warnings.push(trf(
+                "O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}",
+                &[&s.blur_hotkey],
+            ));
+        } else if let Err(e) = gs.register(s.blur_hotkey.as_str()) {
+            warnings.push(trf(
+                "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
+                &[&e],
+            ));
+        }
+    }
+    warnings
+}
+
+/// Validate the accelerator strings before handing them to the Wayland portal.
+/// The portal chooses the final bindings itself; malformed settings are still
+/// reported instead of silently producing an unbound shortcut.
+#[cfg(target_os = "linux")]
+fn validate_portal_shortcuts(s: &Settings) -> Vec<String> {
+    use tauri_plugin_global_shortcut::Shortcut;
+    let mut warnings = Vec::new();
+    if s.hotkey_enabled && !s.hotkey.trim().is_empty() {
+        if let Err(e) = s.hotkey.trim().parse::<Shortcut>() {
+            warnings.push(trf(
+                "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
+                &[&e],
+            ));
+        }
+    }
+    if s.blur_hotkey_enabled && !s.blur_hotkey.trim().is_empty() {
+        if same_shortcut(&s.blur_hotkey, &s.hotkey) {
+            warnings.push(trf(
+                "O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}",
+                &[&s.blur_hotkey],
+            ));
+        } else if let Err(e) = s.blur_hotkey.trim().parse::<Shortcut>() {
+            warnings.push(trf(
+                "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
+                &[&e],
+            ));
+        }
+    }
+    warnings
 }
 
 #[cfg(test)]

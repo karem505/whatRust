@@ -44,6 +44,8 @@ mod unread;
 mod update_service;
 mod updater;
 mod window;
+#[cfg(target_os = "linux")]
+mod wayland_shortcuts;
 
 // Linux only: the capability files are the same on every OS, and a second
 // `generate_context!` clashes with the embedded Info.plist on macOS, while the
@@ -185,7 +187,9 @@ pub fn run() {
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(|app, shortcut, event| {
                         // In-process global hotkey (X11 / Windows / macOS). On Wayland
-                        // this won't fire — use `whatrust --toggle` via an OS shortcut.
+                        // registration goes through the GlobalShortcuts portal instead
+                        // (wayland_shortcuts.rs); this is also the fallback when the
+                        // portal is unavailable.
                         if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                             let s = settings::load(app);
                             let is_blur = settings::is_blur_shortcut(&s, shortcut);
