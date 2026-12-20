@@ -172,11 +172,12 @@ function makeHarness(options = {}) {
   });
   const mediaItem = clickable("media item", () => (menu.mounted = true));
   const docItem = clickable("document item", () => (menu.mounted = true));
-  // Something outside the menu the loose aria-label selector also matches.
+  // Something outside the menu the structural media selector also matches.
   const profilePhoto = clickable("profile photo", () => {});
   const body = new FakeElement("body");
   body.isRoot = true;
   const head = new FakeElement("head");
+  const queries = [];
   const document = {
     body,
     ...(options.head === false ? {} : { head }),
@@ -189,13 +190,16 @@ function makeHarness(options = {}) {
     readyState: "complete",
     addEventListener() {},
     querySelectorAll(sel) {
+      queries.push(sel);
       if (sel === 'input[type="file"]') return menu.mounted ? [mediaInput, docInput] : [];
       if (!options.lazyInputs) return [];
-      if (sel === '[aria-label*="hoto"]') return menu.open ? [profilePhoto, mediaItem] : [profilePhoto];
+      if (sel === '[data-testid="attach-image"]') return menu.open ? [mediaItem] : [];
+      if (sel === '[data-icon="media-multiple"]') return [profilePhoto];
       if (sel === '[data-icon="document"]' && menu.open) return [docItem];
       return [];
     },
     querySelector(sel) {
+      queries.push(sel);
       if (sel === "title") return options.titleEl || null;
       if (sel === "#pane-side") return options.paneEl || null;
       if (options.lazyInputs) {
@@ -282,6 +286,7 @@ function makeHarness(options = {}) {
     logs,
     warns,
     invocations,
+    queries,
     navigator: sandboxGlobals.navigator,
     Uint8Array: sandboxGlobals.Uint8Array,
     MediaElement: FakeMediaElement,
@@ -1045,8 +1050,8 @@ async function testMenuEntryIsClickedAsSoonAsTheMenuRenders() {
 }
 
 async function testElementsOnThePageBeforeTheMenuAreNeverClicked() {
-  console.log("a loose selector match that predates the menu is never clicked");
-  // The menu renders slowly; meanwhile "Profile photo" already matches [aria-label*="hoto"].
+  console.log("a pre-existing structural selector match is never clicked");
+  // The menu renders slowly; meanwhile an avatar already matches the media icon selector.
   const h = makeHarness({ lazyInputs: true, menuDelayMs: 200 });
   feedFile(h.window, 51, 0, "photo.png", "image/png", "data");
   h.window.__whatrustDropFeed({ op: "commit", drop: 51, files: 1 });
@@ -1056,9 +1061,24 @@ async function testElementsOnThePageBeforeTheMenuAreNeverClicked() {
   assert(h.mediaInput.batches.length === 1, "the photo still attaches once the menu renders");
 }
 
+async function testAttachSelectorsDoNotDependOnTranslatedLabels() {
+  console.log("attach menu selectors are structural, never translated aria-label/title text");
+  const h = makeHarness({ lazyInputs: true, menuDelayMs: 30 });
+  feedFile(h.window, 52, 0, "photo.png", "image/png", "data");
+  h.window.__whatrustDropFeed({ op: "commit", drop: 52, files: 1 });
+  const t0 = Date.now();
+  while (!h.mediaInput.batches.length && Date.now() - t0 < 2500) await sleep(10);
+  assert(h.mediaInput.batches.length === 1, "the media input was reached structurally");
+  assert(
+    !h.queries.some((sel) => /aria-label|\[title\b|title\s*=/.test(sel)),
+    "no localized aria-label or title selector was queried"
+  );
+}
+
 const tests = [
   testMenuEntryIsClickedAsSoonAsTheMenuRenders,
   testElementsOnThePageBeforeTheMenuAreNeverClicked,
+  testAttachSelectorsDoNotDependOnTranslatedLabels,
   testEmptyPasteAttachesTheClipboardImage,
   testBrowserCopiedImageAlsoUsesTheNativeRead,
   testCopiedFilesAreReadNatively,

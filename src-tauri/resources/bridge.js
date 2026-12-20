@@ -949,25 +949,28 @@
       }
       return null;
     };
+    // Locale-agnostic: identify the attach control only by stable structural
+    // hooks (`data-icon` / `data-testid`), never by a translated title/aria-label.
     drop.openMenu = function () {
       var b = drop.qs([
         '[data-icon="plus"]',
         '[data-icon="attach-menu-plus"]',
+        '[data-icon="attach"]',
         '[data-icon="clip"]',
         '[data-testid="clip"]',
-        'button[title="Attach"]',
-        '[aria-label="Attach"]',
-        '[title="Attach"]',
+        '[data-testid="attach-menu"]',
+        '[data-testid="attach-button"]',
       ]);
       if (!b) return false;
       (b.closest('button,[role="button"],div[role="button"]') || b).click();
       return true;
     };
-    // The attach menu's "Photos & videos" / "Document" entry, most specific selector first.
+    // The attach menu's "Photos & videos" / "Document" entry, most specific
+    // structural selector first; localized `aria-label` text is never used.
     drop.menuItemSelectors = function (kind) {
       return kind === "media"
-        ? ['[data-testid="attach-image"]', '[data-icon="media-multiple"]', '[aria-label*="Photos"]', '[aria-label*="hoto"]']
-        : ['[data-testid="attach-document"]', '[data-icon="document"]', '[aria-label*="Document"]', '[aria-label*="ocument"]'];
+        ? ['[data-testid="attach-image"]', '[data-testid="attach-media"]', '[data-icon="media-multiple"]', '[data-icon="attach-image"]']
+        : ['[data-testid="attach-document"]', '[data-testid="attach-doc"]', '[data-icon="document"]', '[data-icon="attach-document"]'];
     };
     // Every element on the page that matches a menu-item selector.
     drop.menuItemMatches = function (kind) {
@@ -978,9 +981,10 @@
       }
       return out;
     };
-    // The first menu-item match that is not in `stale`. The loose aria-label selectors
-    // can also match things outside the menu (a "Profile photo" button, say); anything
-    // already on the page before the menu opened is one of those, never the menu item.
+    // The first menu-item match that is not in `stale`. A structural selector
+    // can also match something outside the menu (an image/avatar icon, say);
+    // anything already on the page before the menu opened is one of those,
+    // never the menu item.
     drop.findMenuItem = function (kind, stale) {
       var all = drop.menuItemMatches(kind);
       for (var i = 0; i < all.length; i++) {
