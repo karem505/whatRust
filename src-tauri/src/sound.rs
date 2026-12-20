@@ -47,8 +47,7 @@ mod imp {
             Playback::{MediaPlayer, MediaPlayerFailedEventArgs},
         },
         Win32::{
-            System::Diagnostics::Debug::MessageBeep,
-            UI::WindowsAndMessaging::MB_ICONASTERISK,
+            System::Diagnostics::Debug::MessageBeep, UI::WindowsAndMessaging::MB_ICONASTERISK,
         },
     };
 

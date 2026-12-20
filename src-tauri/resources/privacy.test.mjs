@@ -20,7 +20,7 @@ function node(tag) {
   };
 }
 
-function harness({ stored = null, documentElement = true } = {}) {
+function harness({ stored = null, documentElement = true, hotpatch = null } = {}) {
   const listeners = {}, docListeners = {};
   const store = new Map(stored ? [['whatrust.privacy', JSON.stringify(stored)]] : []);
   const html = node('html');
@@ -31,6 +31,7 @@ function harness({ stored = null, documentElement = true } = {}) {
     addEventListener(ev, fn) { docListeners[ev] = fn; },
   };
   const window = { addEventListener(ev, fn) { listeners[ev] = fn; }, __WR_LANG: 'en', location: { origin: 'https://web.whatsapp.com' } };
+  if (hotpatch) window.__whatrustHotpatch = hotpatch;
   runInNewContext(source, {
     window, document,
     localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v) },
@@ -60,4 +61,13 @@ test('init still runs when the script starts before <html> exists (WebView2)', (
   assert.equal(typeof docListeners.DOMContentLoaded, 'function');
   document.documentElement = html; document.body = node('body');
   assert.doesNotThrow(() => docListeners.DOMContentLoaded());
+});
+
+test('privacy blur uses selector overrides from the signed hotpatch manifest', () => {
+  const { window, document } = harness({
+    hotpatch: { selectors: { 'privacy.preview': ['[data-remote-preview]'] } },
+  });
+  window.__whatrustPrivacy.toggle();
+  const style = document.head.children.find(c => c.id === '__whatrust_privacy_style');
+  assert.match(style.textContent, /\[data-remote-preview\]/);
 });

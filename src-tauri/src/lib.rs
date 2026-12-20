@@ -15,6 +15,7 @@ mod dlog;
 mod downloads;
 #[cfg(target_os = "linux")]
 mod gpu;
+mod hotpatch;
 mod i18n;
 mod integration;
 mod jsonfile;
@@ -292,6 +293,9 @@ pub fn run() {
             // way to see notification failures on a Windows GUI build with no
             // console. See dlog.rs.
             dlog::init();
+            // Remote signed DOM selector / CSS manifest (issue #224): load the
+            // cached or embedded fallback now, refresh in the background.
+            hotpatch::start(handle);
             #[cfg(target_os = "macos")]
             dlog::log(if scrollers_forced {
                 "scrollers: forced overlay (AppleShowScrollBars=WhenScrolling in app domain)"

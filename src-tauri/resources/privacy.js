@@ -45,11 +45,17 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {} }
   function num(v, lo, hi) { v = +v; return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo; }
 
+  function groupSelectors(g) {
+    var extra = window.__whatrustHotpatch && window.__whatrustHotpatch.selectors &&
+      window.__whatrustHotpatch.selectors["privacy." + g.id];
+    if (!Array.isArray(extra) || !extra.length) return g.sel;
+    return extra.concat(g.sel);
+  }
   function css() {
     var R = "html[data-wr-privacy='on']", out = [], all = [];
     GROUPS.forEach(function (g) {
       var c = cfg.g[g.id]; if (!c.on) return;
-      var sel = g.sel.map(function (s) { return R + " " + s; });
+      var sel = groupSelectors(g).map(function (s) { return R + " " + s; });
       all = all.concat(sel);
       out.push(sel.join(",") + "{filter:blur(" + (g.amt ? num(c.amt, 1, 40) : 6) + "px)!important;" +
         (cfg.noTransition ? "" : "transition:filter .15s ease;") + "}");
@@ -165,6 +171,9 @@
       if (hideText || cfg.g.names.on || cfg.g.avatars.on) { delete o.icon; delete o.image; }
       return { title: title, options: o };
     }
+  };
+  window.__whatrustPrivacyRefresh = function () {
+    if (styleEl) styleEl.textContent = css();
   };
   window.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && panel && !panel.hidden) { panel.hidden = true; return; }

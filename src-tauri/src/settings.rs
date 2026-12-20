@@ -622,10 +622,8 @@ mod tests {
 
     #[test]
     fn stale_or_unsupported_notification_sound_is_dropped_on_load() {
-        let dir = std::env::temp_dir().join(format!(
-            "whatrust-sound-setting-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("whatrust-sound-setting-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let good = dir.join("alert.wav");
         std::fs::write(&good, b"").unwrap();

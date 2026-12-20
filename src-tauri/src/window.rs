@@ -72,6 +72,8 @@ const MEDIA_JS: &str = if cfg!(target_os = "linux") {
 } else {
     ""
 };
+/// Applies the signed remote selector/CSS hot-patch manifest (issue #224).
+const HOTPATCH_JS: &str = include_str!("../resources/hotpatch.js");
 
 /// Platform routing keeps the existing non-Windows account-window flow.
 pub fn open_account_window(app: &AppHandle, account: &Account, hidden: bool) -> tauri::Result<()> {
@@ -158,6 +160,8 @@ macro_rules! account_webview {
                 "window.__whatrustSound={};",
                 sound_on($app, &$label)
             ))
+            .initialization_script(crate::hotpatch::init_script())
+            .initialization_script(HOTPATCH_JS)
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
             // Opt-in: block only automatic page chimes, not native OS notifications.

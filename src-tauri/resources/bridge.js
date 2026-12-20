@@ -3,6 +3,13 @@
   if (window.location.origin !== "https://web.whatsapp.com") return;
   // Interface language, injected by Rust and re-set live on a language change.
   function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
+  // Remote selector hot-patch manifest (hotpatch.js), prepended to the local
+  // structural fallbacks so DOM fixes apply without a new binary release.
+  function hotSelector(key, fallback) {
+    var h = window.__whatrustHotpatch;
+    var extra = h && h.selectors && h.selectors[key];
+    return Array.isArray(extra) && extra.length ? extra.concat(fallback) : fallback;
+  }
 
   // 0a) Scrollbars (WebView2 / WebKitGTK only). WhatsApp Web's chat list and
   //     conversation panes have no scrollbar styling of their own, so the
@@ -952,7 +959,7 @@
     // Locale-agnostic: identify the attach control only by stable structural
     // hooks (`data-icon` / `data-testid`), never by a translated title/aria-label.
     drop.openMenu = function () {
-      var b = drop.qs([
+      var b = drop.qs(hotSelector("attach.button", [
         '[data-icon="plus"]',
         '[data-icon="attach-menu-plus"]',
         '[data-icon="attach"]',
@@ -960,7 +967,7 @@
         '[data-testid="clip"]',
         '[data-testid="attach-menu"]',
         '[data-testid="attach-button"]',
-      ]);
+      ]));
       if (!b) return false;
       (b.closest('button,[role="button"],div[role="button"]') || b).click();
       return true;
@@ -968,9 +975,9 @@
     // The attach menu's "Photos & videos" / "Document" entry, most specific
     // structural selector first; localized `aria-label` text is never used.
     drop.menuItemSelectors = function (kind) {
-      return kind === "media"
+      return hotSelector(kind === "media" ? "attach.media" : "attach.document", kind === "media"
         ? ['[data-testid="attach-image"]', '[data-testid="attach-media"]', '[data-icon="media-multiple"]', '[data-icon="attach-image"]']
-        : ['[data-testid="attach-document"]', '[data-testid="attach-doc"]', '[data-icon="document"]', '[data-icon="attach-document"]'];
+        : ['[data-testid="attach-document"]', '[data-testid="attach-doc"]', '[data-icon="document"]', '[data-icon="attach-document"]']);
     };
     // Every element on the page that matches a menu-item selector.
     drop.menuItemMatches = function (kind) {
