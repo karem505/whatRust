@@ -265,6 +265,9 @@ static EN_TABLE: &[(&str, &str)] = &[
     ("O proxy exige macOS 14 (Sonoma) ou superior. Desative o proxy nas configurações.", "The proxy needs macOS 14 (Sonoma) or later. Turn the proxy off in settings."),
     ("O proxy exige macOS 14 (Sonoma) ou superior.", "The proxy needs macOS 14 (Sonoma) or later."),
     ("Não foi possível concluir a redefinição. Feche outras instâncias do whatRust e tente novamente.", "The reset could not be completed. Close other instances of whatRust and try again."),
+    ("Não foi possível acessar o chaveiro do sistema para proteger os dados locais.", "Could not access the system keyring to protect local data."),
+    ("A chave de criptografia dos dados locais não foi encontrada no chaveiro do sistema.", "The local data encryption key was not found in the system keyring."),
+    ("Não foi possível descriptografar os dados locais.", "Could not decrypt local data."),
     ("whatRust — Bloqueado", "whatRust — Locked"),
     // downloads / files
     ("Download não encontrado", "Download not found"),

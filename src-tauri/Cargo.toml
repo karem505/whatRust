@@ -27,6 +27,8 @@ argon2 = { version = "0.5.3", features = ["std"] }  # Argon2id password hashing 
 ureq = { version = "3", default-features = false, features = ["rustls", "socks-proxy"] }
 semver = "1"
 sha2 = "0.10"
+# At-rest profile encryption: AES-256-GCM chunks with a key kept in the OS keyring.
+ring = "0.17"
 # Local time of day for Do Not Disturb; already in the tree (clock feature), no new crates.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
@@ -41,6 +43,7 @@ zbus = "5"
 # named directly so Linux notifications can carry the desktop-entry hint (#119).
 notify-rust = "4.11"
 zbus_polkit = "5.0.0"
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }  # OS Secret Service key storage for at-rest profile encryption
 
 [target.'cfg(windows)'.dependencies]
 # Version-matched to wry 0.57 for the WebView2 PermissionRequested mic/camera handler.
@@ -66,6 +69,7 @@ windows = { version = "0.62", features = [
   "Media_Playback",           # MediaPlayer, same
 ] }
 windows-core = "0.62"
+keyring = { version = "3", default-features = false, features = ["windows-native"] }  # Windows Credential Manager for at-rest profile encryption
 # Since windows-rs 0.61 IAsyncOperation lives in the windows-future crate
 # (0.3 is the line that matches windows 0.62).
 windows-future = "0.3"
@@ -85,6 +89,7 @@ objc2 = "0.6"
 # The macOS main queue, used by menubar.rs to order panel transitions after window geometry changes
 dispatch2 = "0.3.1"
 block2 = "0.6"
+keyring = { version = "3", default-features = false, features = ["apple-native"] }  # macOS Keychain for at-rest profile encryption
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-notification = "2"

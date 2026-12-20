@@ -1127,6 +1127,9 @@ pub async fn set_app_lock_password(
     lock::validate_new_password(&new, &confirm)?;
     c.password_phc = Some(hash_off_thread(new).await?);
     c.enabled = true;
+    // App Lock also encrypts the cached profile data at rest; keep its key in
+    // the OS keyring before enabling the lock.
+    crate::atrest::enable_for_app(&app)?;
     applock::save(&app, &c).map_err(|e| e.to_string())?;
     crate::tray::rebuild_menu(&app);
     crate::integration::broadcast(&app);
@@ -1178,6 +1181,9 @@ pub async fn disable_app_lock(
     }
     c = AppLockConfig::default(); // fully reset: disabled, no hash, no biometric, default triggers
     applock::save(&app, &c).map_err(|e| e.to_string())?;
+    if let Err(e) = crate::atrest::disable_for_app(&app) {
+        crate::dlog::log(&format!("atrest: disable cleanup failed: {e}"));
+    }
     crate::tray::rebuild_menu(&app);
     crate::integration::broadcast(&app);
     Ok(())
@@ -1321,6 +1327,7 @@ pub fn reset_app_lock(
     if !confirmed {
         return Err(tr("A redefinição precisa ser confirmada.").into());
     }
+    crate::atrest::forget_for_app(&app);
     crate::applock::request_reset(&app)?;
     app.restart();
 }

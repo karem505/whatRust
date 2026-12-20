@@ -4,6 +4,7 @@ mod accountphoto;
 mod accounts;
 mod appicon;
 mod applock;
+mod atrest;
 mod aumid;
 mod badge;
 mod biometric;
@@ -307,6 +308,8 @@ pub fn run() {
             // Failure aborts startup before reading accounts or creating a view.
             applock::complete_pending_reset(handle).map_err(std::io::Error::other)?;
             i18n::set(i18n::Lang::from_code(&s.language));
+            // At-rest profile encryption: unseal before any WebView opens its data dir.
+            atrest::unseal_on_startup(handle).map_err(std::io::Error::other)?;
             if smoke_mode {
                 s.start_minimized = true;
                 settings::save(handle, &s)?;
@@ -468,6 +471,10 @@ pub fn run() {
         .build(context)
         .expect("error while building whatRust")
         .run(|_app_handle, _event| {
+            // App Lock at-rest encryption: seal profile data once the app exits.
+            if let tauri::RunEvent::Exit = &_event {
+                atrest::seal_on_exit(_app_handle);
+            }
             // Give restyled panels their real geometry back before the exit
             // saves window state. The tray Quit path does the same.
             #[cfg(target_os = "macos")]
