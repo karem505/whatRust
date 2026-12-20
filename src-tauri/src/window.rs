@@ -1695,10 +1695,21 @@ fn enable_webview_media(win: &tauri::Webview) {
     #[cfg(target_os = "linux")]
     {
         use webkit2gtk::glib::prelude::ObjectExt;
-        use webkit2gtk::{PermissionRequestExt, WebViewExt};
+        use webkit2gtk::{
+            CacheModel, PermissionRequestExt, SettingsExt, WebContextExt, WebViewExt,
+        };
         let _ = win.with_webview(|webview| {
             let wv = webview.inner();
+            // Issue #149: WebKitGTK's default WEB_BROWSER cache model keeps decoded
+            // media and DOM history in RAM for fast back/forward navigation, which a
+            // single-page app like WhatsApp Web does not need. A document-viewer
+            // cache, plus no page cache, trims that idle footprint without touching
+            // the session (cookies, IndexedDB and localStorage stay on disk).
+            if let Some(context) = wv.context() {
+                context.set_cache_model(CacheModel::DocumentViewer);
+            }
             if let Some(settings) = WebViewExt::settings(&wv) {
+                settings.set_enable_page_cache(false);
                 settings.set_property("enable-media-stream", true);
                 settings.set_property("enable-mediasource", true);
                 settings.set_property("enable-webrtc", true);
