@@ -6,18 +6,59 @@
 //! can decode (WAV, MP3, M4A/AAC, WMA…), in whatRust's own audio session, so the
 //! volume mixer controls it with the app.
 
+use std::io::Read;
 use std::path::Path;
 
 /// Extensions offered by the picker and accepted when saving.
 pub const EXTENSIONS: &[&str] = &["wav", "mp3", "m4a", "aac", "wma", "flac", "ogg"];
 
-/// Whether `path` is a file the setting can hold.
+/// Whether `path` is a file the setting can hold: it exists, has one of the
+/// supported extensions, and (when non-empty) contains audio data.
 pub fn usable(path: &Path) -> bool {
     path.is_file()
         && path
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        && has_audio_data(path)
+}
+
+/// Whether the file holds audio data. A file with no content is accepted
+/// (nothing to disprove); a file with content that is not a recognized
+/// audio format is not one.
+fn has_audio_data(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 16];
+    let Ok(n) = file.read(&mut head) else {
+        return false;
+    };
+    looks_like_audio(&head[..n])
+}
+
+/// The audio signatures the supported containers start with: RIFF/WAVE and
+/// RIFF/AVI (WAV, WMA), fLaC (FLAC), OggS (OGG), ID3 or an MP3/ADTS sync
+/// frame (MP3, AAC), and `ftyp` (M4A and other MP4-family files).
+fn looks_like_audio(head: &[u8]) -> bool {
+    if head.is_empty() {
+        return true;
+    }
+    if head.len() >= 4 {
+        if &head[..4] == b"RIFF" {
+            return head.len() >= 12 && (&head[8..12] == b"WAVE" || &head[8..12] == b"AVI ");
+        }
+        if &head[..4] == b"fLaC" || &head[..4] == b"OggS" || &head[..4] == b"ID3" {
+            return true;
+        }
+        if head.len() >= 8 && &head[4..8] == b"ftyp" {
+            return true;
+        }
+    }
+    match (head.first().copied(), head.get(1).copied()) {
+        (Some(0xFF), Some(b)) => (b & 0xE0) == 0xE0 || (b & 0xF0) == 0xF0,
+        _ => false,
+    }
 }
 
 /// The file to play for a toast: the one in Settings, while sounds are on and
@@ -133,6 +174,36 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, b"").unwrap();
         path
+    }
+
+    fn content_file(name: &str, data: &[u8]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("whatrust-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    #[test]
+    fn usable_rejects_files_that_are_not_audio() {
+        // A file with a supported extension but no audio data is not one.
+        assert!(!usable(&content_file("fake.wav", b"definitely not audio")));
+        // Real headers are accepted, whatever the extension list says.
+        assert!(usable(&content_file(
+            "real.wav",
+            b"RIFF\x24\x00\x00\x00WAVEfmt "
+        )));
+        assert!(usable(&content_file("real.mp3", b"\xff\xfb\x90")));
+        assert!(usable(&content_file("real.ogg", b"OggS")));
+        assert!(usable(&content_file("real.flac", b"fLaC")));
+        assert!(usable(&content_file(
+            "real.m4a",
+            b"\x00\x00\x00\x20ftypmp42"
+        )));
+        assert!(usable(&content_file(
+            "real.wma",
+            b"RIFF\x24\x00\x00\x00AVI "
+        )));
     }
 
     #[test]

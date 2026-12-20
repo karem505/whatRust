@@ -723,6 +723,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn non_audio_file_with_sound_extension_is_dropped_on_load() {
+        let dir =
+            std::env::temp_dir().join(format!("whatrust-sound-setting-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("fake.wav");
+        std::fs::write(&fake, b"definitely not audio").unwrap();
+        let s = Settings {
+            notification_sound_file: Some(fake.to_string_lossy().into_owned()),
+            ..Settings::default()
+        };
+        assert_eq!(s.sanitized().notification_sound_file, None);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn flatpak_id_validation_blocks_path_and_desktop_entry_injection() {
