@@ -34,6 +34,16 @@ pub struct Account {
     /// On by default; files written before it existed read as on.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Per-account proxy override (issue #224). An empty mode inherits the
+    /// global Settings → Network proxy, `off` connects this account directly,
+    /// and `socks5`/`http` use this account's host and port. Applied when the
+    /// account's webview is created, like the global proxy.
+    #[serde(default)]
+    pub proxy_mode: String,
+    #[serde(default)]
+    pub proxy_host: String,
+    #[serde(default)]
+    pub proxy_port: u32,
 }
 
 fn default_true() -> bool {
@@ -61,6 +71,9 @@ impl Default for AccountsFile {
                 order: 0,
                 store_uuid: None,
                 notifications: true,
+                proxy_mode: String::new(),
+                proxy_host: String::new(),
+                proxy_port: 0,
             }],
             next_seq: 1,
             startup_account: None,
@@ -89,6 +102,9 @@ pub fn add(f: &mut AccountsFile, name: &str) -> Account {
         order,
         store_uuid: Some(gen_store_uuid()),
         notifications: true,
+        proxy_mode: String::new(),
+        proxy_host: String::new(),
+        proxy_port: 0,
     };
     f.accounts.push(acct.clone());
     acct
@@ -141,6 +157,25 @@ pub fn set_notifications(f: &mut AccountsFile, id: &str, on: bool) -> Result<(),
         return Err(trf("Conta não encontrada: {0}", &[&id]));
     };
     acct.notifications = on;
+    Ok(())
+}
+
+/// Set one account's proxy override. An empty `mode` inherits the global
+/// Settings → Network proxy; `off` disables it for this account; `socks5` and
+/// `http` use the supplied host/port. Validation happens before this is saved.
+pub fn set_proxy(
+    f: &mut AccountsFile,
+    id: &str,
+    mode: &str,
+    host: &str,
+    port: u32,
+) -> Result<(), String> {
+    let Some(acct) = f.accounts.iter_mut().find(|a| a.id == id) else {
+        return Err(trf("Conta não encontrada: {0}", &[&id]));
+    };
+    acct.proxy_mode = mode.to_string();
+    acct.proxy_host = host.to_string();
+    acct.proxy_port = port;
     Ok(())
 }
 
@@ -346,6 +381,22 @@ mod tests {
         assert!(!notifications_on(&f, &window_label(&other.id)));
         assert!(notifications_on(&f, "wa-unknown"));
         assert!(set_notifications(&mut f, "nope", false).is_err());
+        let back: AccountsFile = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+        assert_eq!(back, f);
+    }
+
+    #[test]
+    fn proxy_override_is_per_account_and_roundtrips() {
+        let mut f = AccountsFile::default();
+        let other = add(&mut f, "Work");
+        // Older files and new accounts inherit the global proxy.
+        assert_eq!(f.accounts[0].proxy_mode, "");
+        assert_eq!(other.proxy_mode, "");
+        set_proxy(&mut f, &other.id, "http", "Proxy.Example.com", 8080).unwrap();
+        assert_eq!(f.accounts[0].proxy_mode, "");
+        assert_eq!(f.accounts[1].proxy_host, "Proxy.Example.com");
+        assert_eq!(f.accounts[1].proxy_port, 8080);
+        assert!(set_proxy(&mut f, "nope", "off", "", 0).is_err());
         let back: AccountsFile = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
         assert_eq!(back, f);
     }

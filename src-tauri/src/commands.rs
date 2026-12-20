@@ -707,6 +707,11 @@ pub struct AccountView {
     pub photo: Option<String>,
     /// Whether this account may raise OS notifications and play alert tones.
     pub notifications: bool,
+    /// Per-account proxy override (issue #224). Empty `proxy_mode` inherits the
+    /// global Settings → Network proxy; `off`, `socks5`, `http` override it.
+    pub proxy_mode: String,
+    pub proxy_host: String,
+    pub proxy_port: u32,
 }
 
 fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
@@ -729,6 +734,9 @@ fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
             is_default: accounts::startup_account(&f).is_some_and(|startup| startup.id == a.id),
             photo: crate::accountphoto::data_url(app, &a.id),
             notifications: a.notifications,
+            proxy_mode: a.proxy_mode.clone(),
+            proxy_host: a.proxy_host.clone(),
+            proxy_port: a.proxy_port,
         })
         .collect();
     views.sort_by_key(|v| v.order);
@@ -895,6 +903,9 @@ pub async fn add_account(
         detached: false,
         photo: None,
         notifications: true,
+        proxy_mode: String::new(),
+        proxy_host: String::new(),
+        proxy_port: 0,
     })
 }
 
@@ -981,6 +992,41 @@ pub async fn set_account_notifications(
     accounts::set_notifications(&mut f, &id, on)?;
     accounts::save(&app, &f).map_err(|e| e.to_string())?;
     crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::integration::broadcast(&app);
+    Ok(())
+}
+
+/// Per-account proxy override (issue #224). `mode` is `inherit` (or empty) to
+/// follow Settings → Network, `off` to connect this account directly, or
+/// `socks5`/`http` with a host and port. Applies when this account's webview is
+/// next created, so changes need a restart (or closing and reopening the account).
+#[tauri::command]
+pub async fn set_account_proxy(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    id: String,
+    mode: String,
+    host: String,
+    port: u32,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let mode = match mode.trim() {
+        "" | "inherit" => "",
+        other => other,
+    };
+    let _guard = accounts::lock_mutations();
+    let mut f = accounts::load(&app);
+    accounts::set_proxy(&mut f, &id, mode, host.trim(), port)?;
+    let account = f
+        .accounts
+        .iter_mut()
+        .find(|a| a.id == id)
+        .expect("account just set");
+    crate::proxy::validate_account(account)?;
+    accounts::save(&app, &f).map_err(|e| e.to_string())?;
     crate::integration::broadcast(&app);
     Ok(())
 }

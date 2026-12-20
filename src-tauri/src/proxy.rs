@@ -15,6 +15,7 @@
 //! invalid saved proxy stops it instead of letting it connect directly. Notification
 //! pictures are decoded from data the page already fetched.
 
+use crate::accounts::Account;
 use crate::i18n::tr;
 use crate::settings::Settings;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -78,19 +79,38 @@ pub fn normalize_host(raw: &str) -> Result<String, String> {
 
 /// The proxy URL for a settings value: `Ok(None)` when the proxy is off.
 pub fn url_for(s: &Settings) -> Result<Option<Url>, String> {
-    let scheme = match s.proxy_mode.as_str() {
+    url_from_parts(&s.proxy_mode, &s.proxy_host, s.proxy_port)
+}
+
+fn url_from_parts(mode: &str, host: &str, port: u32) -> Result<Option<Url>, String> {
+    let scheme = match mode {
         MODE_OFF => return Ok(None),
         MODE_SOCKS5 => "socks5",
         MODE_HTTP => "http",
         _ => return Err(tr("Tipo de proxy inválido.").into_owned()),
     };
-    let host = normalize_host(&s.proxy_host)?;
-    if !(1..=65535).contains(&s.proxy_port) {
+    let host = normalize_host(host)?;
+    if !(1..=65535).contains(&port) {
         return Err(tr("A porta do proxy deve estar entre 1 e 65535.").into_owned());
     }
-    Url::parse(&format!("{scheme}://{host}:{}", s.proxy_port))
+    Url::parse(&format!("{scheme}://{host}:{port}"))
         .map(Some)
         .map_err(|_| tr("Endereço do proxy inválido.").into_owned())
+}
+
+/// The proxy URL for one account (issue #224). An empty `proxy_mode` inherits
+/// the global Settings → Network proxy, `off` opts this account out, and
+/// `socks5`/`http` override it for this profile only.
+pub fn url_for_account(account: &Account, settings: &Settings) -> Result<Option<Url>, String> {
+    if account.proxy_mode.is_empty() {
+        url_for(settings)
+    } else {
+        url_from_parts(
+            &account.proxy_mode,
+            &account.proxy_host,
+            account.proxy_port,
+        )
+    }
 }
 
 /// The URL to hand every account webview. Fail-closed (see module docs).
@@ -100,6 +120,22 @@ pub fn webview_url(s: &Settings) -> Option<Url> {
         Err(e) => {
             crate::dlog::log(&format!(
                 "proxy: saved configuration invalid ({e}); blocking"
+            ));
+            Some(Url::parse(BLACKHOLE).expect("valid url"))
+        }
+    }
+}
+
+/// The URL for a single account's webview, honouring its override. An invalid
+/// override fails closed for that account instead of falling back to a direct
+/// connection or the global proxy.
+pub fn webview_url_for_account(account: &Account, settings: &Settings) -> Option<Url> {
+    match url_for_account(account, settings) {
+        Ok(url) => url,
+        Err(e) => {
+            crate::dlog::log(&format!(
+                "proxy: account {} configuration invalid ({e}); blocking",
+                account.id
             ));
             Some(Url::parse(BLACKHOLE).expect("valid url"))
         }
@@ -151,6 +187,22 @@ pub fn check_platform(s: &Settings) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Per-account version of [`check_platform`]: an account override (or an
+/// inherited global proxy when the account has no override) must be supported
+/// by the engine before its webview is created.
+pub fn check_platform_account(account: &Account, s: &Settings) -> tauri::Result<()> {
+    if account.proxy_mode.is_empty() {
+        return check_platform(s);
+    }
+    if account.proxy_mode != MODE_OFF && !engine_supported() {
+        return Err(tauri::Error::Io(std::io::Error::other(
+            tr("O proxy exige macOS 14 (Sonoma) ou superior. Desative o proxy nas configurações.")
+                .into_owned(),
+        )));
+    }
+    Ok(())
+}
+
 /// Settings-save validation: refuse a proxy that would not work, and keep the
 /// stored fields canonical (a host without brackets/case noise, no stale port
 /// when off).
@@ -168,6 +220,22 @@ pub fn validate(s: &mut Settings) -> Result<(), String> {
     Ok(())
 }
 
+/// Settings-save validation for one account's proxy override. Empty `mode`
+/// means inherit the global setting and is always accepted; `off` clears the
+/// effect without erasing the stored host/port; otherwise the host/port must
+/// validate and the engine must support proxying.
+pub fn validate_account(account: &mut Account) -> Result<(), String> {
+    if account.proxy_mode.is_empty() || account.proxy_mode == MODE_OFF {
+        return Ok(());
+    }
+    if !engine_supported() {
+        return Err(tr("O proxy exige macOS 14 (Sonoma) ou superior.").into_owned());
+    }
+    url_from_parts(&account.proxy_mode, &account.proxy_host, account.proxy_port)?;
+    account.proxy_host = normalize_host(&account.proxy_host)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +246,19 @@ mod tests {
             proxy_host: host.into(),
             proxy_port: port,
             ..Settings::default()
+        }
+    }
+
+    fn account(mode: &str, host: &str, port: u32) -> Account {
+        Account {
+            id: "acct-1".into(),
+            name: "Work".into(),
+            order: 1,
+            store_uuid: None,
+            notifications: true,
+            proxy_mode: mode.into(),
+            proxy_host: host.into(),
+            proxy_port: port,
         }
     }
 
@@ -282,5 +363,55 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"autostart": true}"#).unwrap();
         assert_eq!(s.proxy_mode, MODE_OFF);
         assert_eq!(url_for(&s), Ok(None));
+    }
+
+    #[test]
+    fn account_proxy_inherits_overrides_or_disables_global() {
+        let global = cfg("socks5", "127.0.0.1", 1080);
+        let inherited = account("", "", 0);
+        assert_eq!(
+            url_for_account(&inherited, &global).unwrap().unwrap().as_str(),
+            "socks5://127.0.0.1:1080"
+        );
+
+        let overridden = account("http", "proxy.example.com", 8080);
+        let u = url_for_account(&overridden, &global).unwrap().unwrap();
+        assert_eq!(u.as_str(), "http://proxy.example.com:8080/");
+
+        let direct = account("off", "127.0.0.1", 1080);
+        assert_eq!(url_for_account(&direct, &global), Ok(None));
+        // Off is an explicit opt-out even when the global proxy is on.
+        assert_eq!(webview_url_for_account(&direct, &global), None);
+
+        // Empty override with no global proxy stays direct.
+        assert_eq!(url_for_account(&inherited, &Settings::default()), Ok(None));
+    }
+
+    #[test]
+    fn invalid_account_proxy_fails_closed_for_that_account_only() {
+        let global = cfg("socks5", "127.0.0.1", 1080);
+        let bad = account("http", "bad host", 8080);
+        let u = webview_url_for_account(&bad, &global).unwrap();
+        assert_eq!(u.as_str(), BLACKHOLE);
+        // Another inheriting account still uses the valid global proxy.
+        let good = account("", "", 0);
+        assert_eq!(
+            webview_url_for_account(&good, &global)
+                .unwrap()
+                .as_str(),
+            "socks5://127.0.0.1:1080"
+        );
+    }
+
+    #[test]
+    fn account_proxy_validation_canonicalises_and_refuses() {
+        let mut a = account("socks5", " [::1] ", 1080);
+        validate_account(&mut a).unwrap();
+        assert_eq!(a.proxy_host, "[::1]");
+        assert!(validate_account(&mut account("http", "", 80)).is_err());
+        assert!(validate_account(&mut account("socks4", "localhost", 1080)).is_err());
+        assert!(validate_account(&mut account("inherit", "", 0)).is_err());
+        assert!(validate_account(&mut account("off", "", 0)).is_ok());
+        assert!(validate_account(&mut account("", "", 0)).is_ok());
     }
 }

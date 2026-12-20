@@ -117,13 +117,30 @@ pub fn open_deferred_accounts(app: &AppHandle) {
     crate::dlog::log("startup: deferred accounts built");
 }
 
+/// Proxy URL for a webview, resolving an account's own override (issue #224)
+/// from its label. Call-popout windows share their opener account's proxy.
+fn account_proxy_url(app: &AppHandle, label: &str) -> Option<tauri::Url> {
+    let settings = crate::settings::load(app);
+    let account_label = label.strip_prefix("callpopup-").unwrap_or(label);
+    let account = accounts::id_from_label(account_label).and_then(|id| {
+        accounts::load(app)
+            .accounts
+            .into_iter()
+            .find(|a| a.id == id)
+    });
+    match account {
+        Some(account) => crate::proxy::webview_url_for_account(&account, &settings),
+        None => crate::proxy::webview_url(&settings),
+    }
+}
+
 // Keep navigation, injection and download hooks identical across platform builders.
 macro_rules! account_webview {
     ($builder:expr, $app:ident, $label:ident) => {
-        // Proxy (issue #52): every account webview gets the same proxy, so no
-        // account bypasses it and WebView2 sees identical browser arguments on
-        // every webview that shares an environment.
-        (match crate::proxy::webview_url(&crate::settings::load($app)) {
+        // Proxy (issue #52, #224): every account webview gets its own proxy
+        // override when configured, otherwise the global proxy. No account
+        // silently bypasses a configured proxy.
+        (match account_proxy_url($app, &$label) {
             Some(url) => $builder.proxy_url(url),
             None => $builder,
         })
@@ -440,7 +457,7 @@ pub(crate) fn build_account_window(
     if let Some(w) = app.get_webview_window(&label) {
         return Ok(w);
     }
-    crate::proxy::check_platform(&crate::settings::load(app))?;
+    crate::proxy::check_platform_account(account, &crate::settings::load(app))?;
 
     let url = "https://web.whatsapp.com/".parse().expect("valid url");
     let icon = crate::appicon::for_account(app, &account.id);
@@ -512,7 +529,7 @@ pub(crate) fn build_account_view(
     account: &Account,
 ) -> tauri::Result<tauri::Webview> {
     let label = accounts::window_label(&account.id);
-    crate::proxy::check_platform(&crate::settings::load(app))?;
+    crate::proxy::check_platform_account(account, &crate::settings::load(app))?;
     let builder = tauri::WebviewBuilder::new(
         &label,
         WebviewUrl::External("https://web.whatsapp.com/".parse().expect("valid url")),

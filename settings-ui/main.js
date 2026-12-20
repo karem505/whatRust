@@ -356,6 +356,29 @@ function accountMenu(a, accounts, anchor) {
     [a.notifications===false?"Ativar notificações desta conta":"Desativar notificações desta conta",()=>accountAction(()=>invoke("set_account_notifications",{id:a.id,on:a.notifications===false}))],
     ["Alterar foto",()=>pickAccountPhoto(a.id)],
     ...(a.photo?[["Remover foto",()=>accountAction(()=>invoke("remove_account_photo",{id:a.id}))]]:[]),
+    ["Configurar proxy", async () => {
+      const current = !a.proxy_mode ? "inherit" : a.proxy_mode === "off" ? "off" : `${a.proxy_mode}://${a.proxy_host}:${a.proxy_port}`;
+      const raw = await Dlg.prompt(t("Use inherit, off, socks5://host:port ou http://host:port."), { title: t("Proxy desta conta"), value: current, okLabel: t("Salvar") });
+      if (raw === null) return;
+      const value = raw.trim();
+      const lower = value.toLowerCase();
+      let mode = "inherit", host = "", port = 0;
+      if (lower === "" || lower === "inherit") {
+        mode = "inherit";
+      } else if (lower === "off") {
+        mode = "off";
+      } else {
+        const m = /^(socks5|http):\/\/(.+):(\d+)$/i.exec(value);
+        if (!m) {
+          await Dlg.alert(t("Proxy inválido. Use inherit, off, socks5://host:port ou http://host:port."), { title: t("Proxy desta conta") });
+          return;
+        }
+        mode = m[1].toLowerCase();
+        host = m[2];
+        port = parseInt(m[3], 10);
+      }
+      await accountAction(() => invoke("set_account_proxy", { id: a.id, mode, host, port }));
+    }],
     ["Renomear",async()=>{const name=await Dlg.prompt("",{title:"Renomear conta",value:a.name,okLabel:"Renomear",requiredMessage:"Informe um nome."});if(name!==null&&name!==a.name)await accountAction(()=>invoke("rename_account",{id:a.id,name}));}],
   ];
   const index=accounts.findIndex(x=>x.id===a.id);
