@@ -178,7 +178,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     #[cfg(target_os = "macos")]
-    refresh_app_menu(app)?;
+    // Cosmetic: a menu error must not stop the app from starting.
+    let _ = refresh_app_menu(app);
     Ok(())
 }
 
@@ -288,8 +289,15 @@ pub fn update_badge(app: &AppHandle, count: u32) {
     on_main(app, move |app| update_badge_now(app, count));
 }
 
-fn update_badge_now(app: &AppHandle, count: u32) {
-    let count = crate::unread::visible(count);
+fn update_badge_now(app: &AppHandle, requested: u32) {
+    // Calls from workers are queued behind newer ones from the main thread, so a stale
+    // total must not win: show the aggregate as it is when this runs. Every caller
+    // passes that same aggregate.
+    let total = app
+        .try_state::<UnreadMap>()
+        .map(|m| accounts::aggregate_unread(&crate::lock::guard(&m)))
+        .unwrap_or(requested);
+    let count = crate::unread::visible(total);
     crate::badge::set(app, count);
     let Some(tray) = app.tray_by_id("main-tray") else {
         return;
@@ -323,7 +331,8 @@ mod tests {
     /// other function may call `tray_by_id` (a new caller would reopen the race).
     #[test]
     fn tray_lookups_only_happen_on_the_main_thread() {
-        let src = include_str!("tray.rs");
+        // Windows checks sources out with CRLF.
+        let src = include_str!("tray.rs").replace("\r\n", "\n");
         let prod = src.split("#[cfg(test)]").next().unwrap();
         for entry in [
             "pub fn rebuild_menu(app: &AppHandle) {\n    on_main(",

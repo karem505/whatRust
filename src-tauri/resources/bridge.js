@@ -978,12 +978,16 @@
     // CSS cannot select on text, so titles are matched in JS and mapped to their host.
     drop.iconTitleHosts = function (titles) {
       var out = [], ts = document.querySelectorAll("svg > title");
-      for (var i = 0; i < ts.length; i++) {
-        var t = (ts[i].textContent || "").trim();
-        if (titles.indexOf(t) === -1) continue;
-        var svg = ts[i].parentNode;
-        var host = svg && (svg.closest('button,[role="button"],[role="menuitem"],li') || svg.parentNode);
-        if (host && out.indexOf(host) === -1) out.push(host);
+      // In the order of `titles` (most specific first), so a generic name such as
+      // "ic-plus" can never win over "ic-attach-file" just because it sits earlier in
+      // the page.
+      for (var k = 0; k < titles.length; k++) {
+        for (var i = 0; i < ts.length; i++) {
+          if ((ts[i].textContent || "").trim() !== titles[k]) continue;
+          var svg = ts[i].parentNode;
+          var host = svg && (svg.closest('button,[role="button"],[role="menuitem"],li') || svg.parentNode);
+          if (host && out.indexOf(host) === -1) out.push(host);
+        }
       }
       return out;
     };

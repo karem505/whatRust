@@ -1332,10 +1332,8 @@ mod tests {
     /// `request_restart()`, which exits through the event loop first.
     #[test]
     fn commands_restart_through_the_event_loop() {
-        let prod = include_str!("commands.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        let src = include_str!("commands.rs").replace("\r\n", "\n");
+        let prod = src.split("#[cfg(test)]").next().unwrap();
         assert!(
             !prod.contains(".restart()"),
             "use request_restart() in commands"
