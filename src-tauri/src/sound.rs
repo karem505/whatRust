@@ -90,11 +90,15 @@ mod imp {
         UI::Notifications::{ToastNotificationManager, ToastNotificationMode},
     };
 
-    /// Whether Windows' Do Not Disturb is on; `false` where Windows cannot tell.
+    /// Whether Windows' Do Not Disturb / Focus Assist may be on. `true` where
+    /// Windows cannot tell (`NotificationMode` is Windows 11 only): then Windows
+    /// keeps making the sound, at its own volume, rather than whatRust playing
+    /// one over a toast that Windows may be holding back.
     pub fn do_not_disturb() -> bool {
-        ToastNotificationManager::GetDefault()
-            .and_then(|m| m.NotificationMode())
-            .is_ok_and(|mode| mode != ToastNotificationMode::Unrestricted)
+        match ToastNotificationManager::GetDefault().and_then(|m| m.NotificationMode()) {
+            Ok(mode) => mode != ToastNotificationMode::Unrestricted,
+            Err(_) => true,
+        }
     }
 
     /// The file set for "Notification" in Windows' Sound control panel.

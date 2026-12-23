@@ -664,7 +664,7 @@ fn os_notify(
         Ok(c) => c,
         Err(e) => {
             crate::dlog::log(&format!("notification: session bus unavailable ({e})"));
-            return false;
+            return os_notify_without_actions(title, body, icon);
         }
     };
     let app_icon = icon
@@ -703,10 +703,45 @@ fn os_notify(
         }
         Err(e) => {
             crate::dlog::log(&format!("notification: desktop service refused it ({e})"));
+            // A dead connection must not stay cached for the rest of the run.
+            *crate::lock::guard(&LINUX_CONN) = None;
+            os_notify_without_actions(title, body, icon)
+        }
+    }
+}
+
+/// The notification as it was sent before click actions: through notify-rust,
+/// one connection per notification. Used when the shared connection cannot be
+/// made or the daemon refuses the call, so a notification is not lost.
+#[cfg(target_os = "linux")]
+fn os_notify_without_actions(title: &str, body: &str, icon: Option<&Path>) -> bool {
+    use notify_rust::{Hint, Notification, Urgency};
+    let mut n = Notification::new();
+    n.appname("whatRust")
+        .summary(title)
+        .body(body)
+        .hint(Hint::DesktopEntry(desktop_entry(
+            crate::settings::flatpak_id().as_deref(),
+            std::env::var_os("APPIMAGE").is_some(),
+        )))
+        .hint(Hint::Urgency(Urgency::Normal))
+        .hint(Hint::Category("im.received".into()));
+    match icon {
+        Some(p) => n.icon(&p.to_string_lossy()),
+        None => n.auto_icon(),
+    };
+    match n.show() {
+        Ok(_) => true,
+        Err(e) => {
+            crate::dlog::log(&format!("notification: desktop service refused it ({e})"));
             false
         }
     }
 }
+
+/// The shared session-bus connection of [`linux_notification_connection`].
+#[cfg(target_os = "linux")]
+static LINUX_CONN: Mutex<Option<zbus::blocking::Connection>> = Mutex::new(None);
 
 /// Shared session-bus connection for Linux notifications and their
 /// `ActionInvoked` / `NotificationClosed` listener thread.
@@ -717,14 +752,16 @@ fn linux_notification_connection(app: &AppHandle) -> zbus::Result<zbus::blocking
         message::Type,
         MatchRule,
     };
-    static CONN: Mutex<Option<Connection>> = Mutex::new(None);
-    let mut slot = crate::lock::guard(&CONN);
+    let mut slot = crate::lock::guard(&LINUX_CONN);
     if let Some(conn) = slot.as_ref() {
         return Ok(conn.clone());
     }
     let conn = Connection::session()?;
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
+        // Only the notification daemon's signals: another client on the bus
+        // must not be able to "click" a notification of ours.
+        .sender("org.freedesktop.Notifications")?
         .interface("org.freedesktop.Notifications")?
         .path("/org/freedesktop/Notifications")?
         .build();

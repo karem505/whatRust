@@ -11,7 +11,7 @@
   if (window.__whatrustSidebarResize) return;
 
   // Interface language, injected by Rust (window.__WR_LANG) before page load.
-  function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
+  function L(pt, en, tr) { return window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt; }
 
   var STORAGE_KEY = "whatrust.sidebarWidth.v1";
   var STYLE_ID = "__whatrust_sidebar_resize_style";
@@ -224,7 +224,8 @@
     if (!handle) return;
     var label = L(
       "Arraste para redimensionar; clique duplo para restaurar",
-      "Drag to resize; double-click to reset"
+      "Drag to resize; double-click to reset",
+      "Yeniden boyutlandırmak için sürükleyin; sıfırlamak için çift tıklayın"
     );
     handle.setAttribute("aria-label", label);
     handle.title = label;

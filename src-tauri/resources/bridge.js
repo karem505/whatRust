@@ -487,12 +487,14 @@
       if (!activeNotifs || !activeNotifs.has(id)) return false;
       var n = activeNotifs.get(id);
       activeNotifs.delete(id);
+      // A handler may read the event (target, preventDefault...).
+      var ev = { type: "click", target: n, currentTarget: n, isTrusted: false, preventDefault: function () {}, stopPropagation: function () {} };
       if (typeof n.onclick === "function") {
-        try { n.onclick(); } catch (e) {}
+        try { n.onclick.call(n, ev); } catch (e) {}
       }
       var list = n._listeners && n._listeners.click ? n._listeners.click.slice() : [];
       for (var i = 0; i < list.length; i++) {
-        try { list[i].call(n); } catch (e) {}
+        try { list[i].call(n, ev); } catch (e) {}
       }
       return true;
     };

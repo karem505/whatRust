@@ -1723,7 +1723,7 @@ fn apply_isolation<'a>(
 /// `WKWebsiteDataStore(forIdentifier:)`, so older systems cannot keep per-account
 /// sessions apart. Kept free of AppKit so the rule is unit-tested on every host.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn isolation_supported_from_version(major: i64) -> bool {
+pub(crate) fn isolation_supported_from_version(major: isize) -> bool {
     major >= 14
 }
 

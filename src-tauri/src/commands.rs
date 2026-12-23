@@ -41,6 +41,12 @@ pub fn notify(
     // issue #3 diagnostics: confirm the command is actually reached from the
     // injected bridge. No message content is logged (PII).
     crate::dlog::log("commands::notify invoked");
+    // The page's own handle for the notification (`n1`, `n2`...): nothing else.
+    let id = id.filter(|i| {
+        i.len() <= 16
+            && i.strip_prefix('n')
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    });
     crate::notify::from_page(
         &app,
         window.label(),

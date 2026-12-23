@@ -412,7 +412,16 @@ fn safe_entry_path(root: &Path, name: &str) -> Option<PathBuf> {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." || part.contains(':') {
+        if part == ".." || part.contains(':') || part.ends_with(['.', ' ']) {
+            return None;
+        }
+        // Windows device names (`NUL.txt`, `COM1.jpg`) are not files there.
+        let stem = part.split('.').next().unwrap_or("").to_ascii_lowercase();
+        let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+            || (stem.len() == 4
+                && (stem.starts_with("com") || stem.starts_with("lpt"))
+                && stem.as_bytes()[3].is_ascii_digit());
+        if device {
             return None;
         }
         out.push(part);
@@ -446,6 +455,42 @@ fn unique_file(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Copy `reader` to `writer`, returning the byte count and the CRC-32 of it.
+fn copy_with_crc(reader: &mut impl Read, writer: &mut impl Write) -> std::io::Result<(u64, u32)> {
+    let mut crc = flate2::Crc::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            return Ok((total, crc.sum()));
+        }
+        crc.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+}
+
+/// Create a new file at `path`, or at `name (1).ext` and so on when it exists;
+/// `create_new`, so a file that appears meanwhile is never truncated.
+fn create_unique(path: PathBuf) -> Result<(std::fs::File, PathBuf), String> {
+    let mut candidate = path;
+    for _ in 0..10_000 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => return Ok((f, candidate)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                candidate = unique_file(candidate);
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("sem nome livre".into())
+}
+
 fn read_at(file: &mut std::fs::File, at: u64, buf: &mut [u8]) -> Result<(), String> {
     file.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
     file.read_exact(buf).map_err(|e| e.to_string())
@@ -471,6 +516,7 @@ struct ZipEntry {
     method: u16,
     compressed: u64,
     size: u64,
+    crc: u32,
     local_offset: u64,
 }
 
@@ -503,6 +549,11 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
         .rev()
         .find(|&i| tail[i..i + 4] == EOCD)
         .ok_or_else(|| "fim do diretório ZIP não encontrado".to_string())?;
+    // The record must end the file: a `PK\5\6` planted in the comment is not one.
+    let comment_len = le16(&tail[eocd + 20..]).unwrap_or(0) as usize;
+    if eocd + 22 + comment_len != tail.len() {
+        return Err("fim do diretório ZIP inválido".into());
+    }
     let entries = le16(&tail[eocd + 10..]).unwrap_or(0) as usize;
     let cd_size = le32(&tail[eocd + 12..]).unwrap_or(0) as u64;
     let cd_offset = le32(&tail[eocd + 16..]).unwrap_or(0) as u64;
@@ -528,6 +579,7 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
         }
         let flags = le16(&header[8..]).unwrap_or(0);
         let method = le16(&header[10..]).unwrap_or(0);
+        let crc = le32(&header[16..]).unwrap_or(0);
         let compressed = le32(&header[20..]).unwrap_or(0) as u64;
         let size = le32(&header[24..]).unwrap_or(0) as u64;
         let name_len = le16(&header[28..]).unwrap_or(0) as u64;
@@ -570,8 +622,14 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
             method,
             compressed,
             size,
+            crc,
             local_offset,
         });
+    }
+    // The directory must be exactly what the record says it is, and a ZIP that
+    // lists no file is not one to delete after "extracting" nothing.
+    if pos != cd_offset + cd_size || plan.iter().all(|e| e.dir) {
+        return Err("diretório ZIP inconsistente".into());
     }
 
     // Pass 2: write. A failure removes what this run created.
@@ -596,8 +654,7 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
                 continue;
             };
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            let dest = unique_file(e.dest.clone());
-            let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+            let (mut out, dest) = create_unique(e.dest.clone())?;
             created.push(dest);
             let mut input =
                 std::io::BufReader::new(std::fs::File::open(zip).map_err(|e| e.to_string())?);
@@ -606,15 +663,15 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
                 .map_err(|e| e.to_string())?;
             let input = input.take(e.compressed);
             // One byte more than declared, to notice an entry that lies.
-            let copied = if e.method == 0 {
-                std::io::copy(&mut input.take(e.size + 1), &mut out)
+            let (copied, crc) = if e.method == 0 {
+                copy_with_crc(&mut input.take(e.size + 1), &mut out)
             } else {
                 let decoder = flate2::read::DeflateDecoder::new(input);
-                std::io::copy(&mut decoder.take(e.size + 1), &mut out)
+                copy_with_crc(&mut decoder.take(e.size + 1), &mut out)
             }
             .map_err(|e| e.to_string())?;
-            if copied != e.size {
-                return Err("tamanho do arquivo no ZIP não confere".into());
+            if copied != e.size || crc != e.crc {
+                return Err("conteúdo do arquivo no ZIP não confere".into());
             }
             out.flush().map_err(|e| e.to_string())?;
             written += 1;
@@ -1179,6 +1236,11 @@ mod tests {
                 data.to_vec()
             };
             let method: u16 = if *deflate { 8 } else { 0 };
+            let crc = {
+                let mut c = flate2::Crc::new();
+                c.update(data);
+                c.sum()
+            };
             let offset = out.len() as u32;
             let name = name.as_bytes();
             out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
@@ -1187,7 +1249,7 @@ mod tests {
             out.extend_from_slice(&method.to_le_bytes());
             out.extend_from_slice(&0u16.to_le_bytes());
             out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
             out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
             out.extend_from_slice(&(data.len() as u32).to_le_bytes());
             out.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -1202,7 +1264,7 @@ mod tests {
             central.extend_from_slice(&method.to_le_bytes());
             central.extend_from_slice(&0u16.to_le_bytes());
             central.extend_from_slice(&0u16.to_le_bytes());
-            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&crc.to_le_bytes());
             central.extend_from_slice(&(payload.len() as u32).to_le_bytes());
             central.extend_from_slice(&(data.len() as u32).to_le_bytes());
             central.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -1322,6 +1384,52 @@ mod tests {
         assert!(!zip.exists());
         assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), b"old");
         assert_eq!(std::fs::read(d.join("photo (1).jpg")).unwrap(), b"new");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_entry_whose_content_does_not_match_its_checksum_is_refused() {
+        let d = scratch("unzip-crc");
+        let zip = d.join("media.zip");
+        make_zip(&zip, &[("a.jpg", b"JPEG", false)]);
+        let mut bytes = std::fs::read(&zip).unwrap();
+        let at = bytes.windows(4).position(|w| w == b"JPEG").unwrap();
+        bytes[at] = b'X'; // same length, different content
+        std::fs::write(&zip, bytes).unwrap();
+        let dest = d.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_zip(&zip, &dest).is_err());
+        assert!(zip.exists());
+        assert!(!dest.join("a.jpg").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn names_windows_would_rewrite_are_refused() {
+        let root = Path::new("/dl");
+        for bad in [
+            "NUL.txt",
+            "com1.jpg",
+            "a/LPT9",
+            "photo.jpg.",
+            "photo.jpg ",
+            "C:evil.jpg",
+        ] {
+            assert_eq!(safe_entry_path(root, bad), None, "{bad}");
+        }
+        assert!(safe_entry_path(root, "chat/IMG 1.jpg").is_some());
+        assert!(safe_entry_path(root, "console.png").is_some());
+    }
+
+    #[test]
+    fn a_zip_that_lists_no_file_is_kept() {
+        let d = scratch("unzip-empty");
+        let zip = d.join("media.zip");
+        make_zip(&zip, &[]);
+        let dest = d.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_zip(&zip, &dest).is_err());
+        assert!(zip.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

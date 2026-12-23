@@ -95,7 +95,8 @@ test('notification click callback dispatches onclick and click listeners by id o
   let listenerClicks = 0;
   let closed = 0;
   const n = new window.Notification('Alice', { body: 'ping' });
-  n.onclick = () => { onclicks++; };
+  let seen = null;
+  n.onclick = function (ev) { onclicks++; seen = { self: this === n, type: ev && ev.type, target: ev && ev.target === n }; };
   const onClick = () => { listenerClicks++; n.close(); };
   n.addEventListener('click', onClick);
   n.addEventListener('close', () => { closed++; });
@@ -103,6 +104,7 @@ test('notification click callback dispatches onclick and click listeners by id o
   assert.ok(id, 'notify IPC carries a page notification id');
   assert.equal(window.__whatrustNotifClick(id), true);
   assert.equal(onclicks, 1);
+  assert.deepEqual(seen, { self: true, type: 'click', target: true }, 'the handler gets the notification as this and a click event');
   assert.equal(listenerClicks, 1);
   assert.equal(closed, 1);
   assert.equal(window.__whatrustNotifClick(id), false, 'click id is consumed once');
