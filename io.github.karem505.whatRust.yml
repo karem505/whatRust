@@ -10,6 +10,7 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0
   - --device=dri
   - --filesystem=home:ro
   - --filesystem=xdg-download

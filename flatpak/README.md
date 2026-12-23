@@ -43,7 +43,7 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
 
 - Network: required for `web.whatsapp.com`, and for the update check (`api.github.com`, `github.com`).
 - Wayland/fallback X11, IPC, and DRI: WebKitGTK windowing and GPU rendering.
-- PulseAudio: microphone input and audio playback.
+- PulseAudio and PipeWire (`xdg-run/pipewire-0`): microphone input and audio playback. `--socket=pulseaudio` only exposes the PulseAudio compatibility socket; WebKitGTK's GStreamer playback needs PipeWire's native socket too, otherwise voice notes and notification sounds are silent while the mic works.
 - Read-only home: Tauri's native drag-and-drop API supplies host paths rather than File Transfer portal handles; Rust only opens paths the user drops.
 - Downloads: WhatsApp downloads are saved to the standard Downloads directory.
 - In-app updates: the sandbox cannot update itself and is deliberately not given `--talk-name=org.freedesktop.Flatpak` (that would let it run arbitrary host commands). Settings → Updates downloads the matching `whatRust_<arch>.flatpak` into the Downloads folder, verifies it against the release's `SHA256SUMS`, and opens it through the OpenURI portal (`xdg-open`) so the host's software center installs it; the one-line `install-flatpak.sh` command is shown as a fallback.

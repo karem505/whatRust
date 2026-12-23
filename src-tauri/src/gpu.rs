@@ -186,23 +186,38 @@ fn va_decoders_off() -> String {
         .join(",")
 }
 
+fn in_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
+        || Path::new("/.flatpak-info").exists()
+}
+
+fn gst_rank(flatpak: bool) -> String {
+    let mut rank = va_decoders_off();
+    if flatpak {
+        rank.push_str(",pulsesink:MAX");
+    }
+    rank
+}
+
 /// Decode video in software inside the webview. Frames from the VA-API
 /// decoders come out black or transparent when WebKitGTK draws them on a
 /// canvas, which is how WhatsApp makes the thumbnail of a video being sent
 /// (black thumbnail, or 100 retries and a failed attachment). Software decoding
-/// gives correct frames; WhatsApp videos are small, so the cost is low. A value
-/// the user set is respected, so `GST_PLUGIN_FEATURE_RANK=` restores the
-/// hardware decoders.
+/// gives correct frames; WhatsApp videos are small, so the cost is low. In a
+/// Flatpak, `--socket=pulseaudio` only grants the PulseAudio compatibility
+/// socket, so rank `pulsesink` first to stop `autoaudiosink` from choosing a
+/// sink that cannot connect and leaves playback silent. A value the user set is
+/// respected, so `GST_PLUGIN_FEATURE_RANK=` restores the hardware decoders.
 pub fn apply_gstreamer_env() {
     if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
-        std::env::set_var("GST_PLUGIN_FEATURE_RANK", va_decoders_off());
+        std::env::set_var("GST_PLUGIN_FEATURE_RANK", gst_rank(in_flatpak()));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        disable_dmabuf, drm_cards, drm_vendors, legacy_gpu, sanitize_rendering,
+        disable_dmabuf, drm_cards, drm_vendors, gst_rank, legacy_gpu, sanitize_rendering,
         use_software_rendering, va_decoders_off,
     };
 
@@ -315,5 +330,13 @@ mod tests {
         assert!(v
             .split(',')
             .all(|e| e.ends_with(":NONE") && !e.contains(' ')));
+    }
+
+    #[test]
+    fn flatpak_ranks_pulsesink_first_for_playback() {
+        assert_eq!(gst_rank(false), va_decoders_off());
+        let v = gst_rank(true);
+        assert!(v.starts_with(&va_decoders_off()));
+        assert!(v.split(',').any(|e| e == "pulsesink:MAX"));
     }
 }
