@@ -1010,6 +1010,15 @@ static TR_TABLE: &[(&str, &str)] = &[
     // window titles
     ("whatRust — Configurações", "whatRust — Ayarlar"),
     ("whatRust — Conta destacada", "whatRust — Ayrı hesap"),
+    ("Este backup foi criado por uma versão mais nova do whatRust. Atualize o aplicativo e tente novamente.", "Bu yedek whatRust'ın daha yeni bir sürümüyle oluşturulmuş. Uygulamayı güncelleyip tekrar deneyin."),
+    ("O backup foi criado por uma versão anterior do whatRust; configurações ausentes receberam os padrões atuais.", "Yedek whatRust'ın eski bir sürümüyle oluşturulmuş; eksik ayarlar şimdiki varsayılan değerleri aldı."),
+    ("Opções exclusivas do macOS foram ignoradas neste sistema.", "macOS'a özgü seçenekler bu sistemde yok sayıldı."),
+    ("O modo somente barra de menus exige macOS 14 ou superior e foi desativado.", "Yalnızca menü çubuğu modu macOS 14 veya üstünü gerektirir ve kapatıldı."),
+    ("O modo de janela única exige macOS 14 ou superior e foi desativado.", "Tek pencere modu macOS 14 veya üstünü gerektirir ve kapatıldı."),
+    ("O proxy exige macOS 14 (Sonoma) ou superior e foi desativado no backup restaurado.", "Proxy macOS 14 (Sonoma) veya üstünü gerektirir ve geri yüklenen yedekte kapatıldı."),
+    ("Contas novas foram ignoradas: várias contas exigem macOS 14 ou superior.", "Yeni hesaplar atlandı: birden çok hesap macOS 14 veya üstünü gerektirir."),
+    ("Não foi possível carregar as issues.", "Sorunlar yüklenemedi."),
+    ("Abrir", "Aç"),
 ];
 
 #[cfg(test)]

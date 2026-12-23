@@ -172,7 +172,11 @@ macro_rules! account_webview {
             })
             .initialization_script(MEDIA_JS)
             .initialization_script(include_str!("../resources/privacy.js"))
-            .initialization_script(SIDEBAR_RESIZE_JS)
+            .initialization_script(if crate::settings::load($app).sidebar_resize {
+                SIDEBAR_RESIZE_JS
+            } else {
+                ""
+            })
             .initialization_script(if crate::settings::load($app).hide_app_banner {
                 UPSELL_JS
             } else {

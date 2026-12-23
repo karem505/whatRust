@@ -98,6 +98,11 @@ pub struct Settings {
     /// Read when an account page is created, so a change applies after a
     /// restart. On by default.
     pub page_overlays: bool,
+    /// A draggable divider between WhatsApp's chat list and the open chat
+    /// (PR #229). Off by default: it adds an element and a stylesheet to the
+    /// page. Read when an account page is created, so a change applies after a
+    /// restart.
+    pub sidebar_resize: bool,
     /// Show unread counts: on the tray icon, the dock/taskbar badge, the window
     /// title and in the app's own account lists (issue #100). Notifications are
     /// unaffected. On by default.
@@ -155,6 +160,7 @@ impl Default for Settings {
             rendering: RENDERING_AUTO.to_string(),
             hide_app_banner: true,
             page_overlays: true,
+            sidebar_resize: false,
             show_unread_counts: true,
             show_profile_picker: false,
             sleep_idle_hours: 0,
