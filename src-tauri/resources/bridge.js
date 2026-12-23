@@ -269,10 +269,10 @@
       }, function () {});
     } catch (e) {}
   }
-  function nativeNotify(title, body, icon) {
+  function nativeNotify(title, body, icon, notifId) {
     if(window.__whatrustLocked)return false;
     var epoch=window.__whatrustNotificationEpoch||0;
-    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;invoke("notify",args);}
+    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;if(notifId!==undefined)args.notif_id=notifId;invoke("notify",args);}
     title = String(title || "WhatsApp");
     body = String(body || "");
     var now = Date.now();
@@ -434,6 +434,13 @@
         notePath("browser permission " + (permission === "granted" ? "granted" : "not granted; page fallback"));
       }).catch(function(){notePath("browser permission unavailable; page fallback");});
     }
+    // Each page notification is kept, with its own listeners, under an id that
+    // travels to Rust with the banner. A click then comes back here (2e) and the
+    // page's own handler runs, which is what opens the exact conversation.
+    var liveNotifications = Object.create(null);
+    var liveOrder = [];
+    var nextNotifId = 1;
+    var MAX_LIVE_NOTIFS = 100;
     function ShimNotification(title, options) {
       var masked = privacyMask(title, options);
       title = masked.title; options = masked.options;
@@ -453,14 +460,34 @@
       this.onclose = null;
       this.onerror = null;
       this.onshow = null;
+      this.__whatrustListeners = { click: [], close: [] };
+      this.__whatrustId = nextNotifId++;
+      liveNotifications[this.__whatrustId] = this;
+      liveOrder.push(this.__whatrustId);
+      while (liveOrder.length > MAX_LIVE_NOTIFS) {
+        var stale = liveOrder.shift();
+        delete liveNotifications[stale];
+      }
       notePath("page Notification()");
-      nativeNotify(title, options.body, options.icon);
+      nativeNotify(title, options.body, options.icon, this.__whatrustId);
     }
     ShimNotification.prototype.close = function () {
+      var bag = this.__whatrustListeners && this.__whatrustListeners.close;
+      if (bag) for (var i = 0; i < bag.length; i++) { try { bag[i].call(this, { type: "close", target: this }); } catch (e) {} }
       if (typeof this.onclose === "function") this.onclose();
+      if (this.__whatrustId) delete liveNotifications[this.__whatrustId];
     };
-    ShimNotification.prototype.addEventListener = function () {};
-    ShimNotification.prototype.removeEventListener = function () {};
+    ShimNotification.prototype.addEventListener = function (type, fn) {
+      if (typeof fn !== "function") return;
+      var bag = this.__whatrustListeners && this.__whatrustListeners[type];
+      if (bag && bag.indexOf(fn) < 0) bag.push(fn);
+    };
+    ShimNotification.prototype.removeEventListener = function (type, fn) {
+      var bag = this.__whatrustListeners && this.__whatrustListeners[type];
+      if (!bag) return;
+      var at = bag.indexOf(fn);
+      if (at >= 0) bag.splice(at, 1);
+    };
     ShimNotification.permission = "granted";
     ShimNotification.requestPermission = function (cb) {
       if (typeof cb === "function") cb("granted");
@@ -468,6 +495,31 @@
     };
     window.Notification = ShimNotification;
   } catch (e) {}
+
+  // 2e) A clicked banner. Rust sends the id back here; run the page's own click
+  //     handler for that notification, which is what opens the conversation the
+  //     message came from. A notification the map no longer holds (older than the
+  //     last 100, or raised by the service worker) has no handler left to run.
+  window.__whatrustNotifClick = function (id) {
+    var n = liveNotifications[id];
+    if (!n) return false;
+    try {
+      var event = { type: "click", target: n, currentTarget: n };
+      var handled = false;
+      var bag = n.__whatrustListeners && n.__whatrustListeners.click;
+      if (bag) {
+        for (var i = 0; i < bag.length; i++) {
+          try { bag[i].call(n, event); handled = true; } catch (e) {}
+        }
+      }
+      if (typeof n.onclick === "function") {
+        try { n.onclick.call(n, event); handled = true; } catch (e) {}
+      }
+      return handled;
+    } catch (e) {
+      return false;
+    }
+  };
 
   // 2a) Permissions API. The shim above reports Notification.permission
   //     "granted", but navigator.permissions.query({name:"notifications"}) still

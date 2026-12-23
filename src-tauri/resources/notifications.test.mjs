@@ -88,3 +88,16 @@ test('IPC rejection is visible without logging private notification content', as
   assert.ok(errors.includes('[whatRust] set_unread was refused'));
   assert.ok(errors.every(message => !message.includes('private')));
 });
+
+test('clicking a banner runs the page click handler for that notification', () => {
+  const { window, calls } = harness();
+  const n = new window.Notification('Alice', { body: 'hi' });
+  let fired = 0;
+  n.addEventListener('click', () => { fired++; });
+  n.onclick = () => { fired++; };
+  const id = calls.filter(c => c.cmd === 'notify')[0].args.notif_id;
+  assert.equal(typeof id, 'number');
+  assert.equal(window.__whatrustNotifClick(id), true);
+  assert.equal(fired, 2);
+  assert.equal(window.__whatrustNotifClick(id + 100), false);
+});

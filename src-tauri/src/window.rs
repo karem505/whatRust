@@ -2026,6 +2026,46 @@ pub fn show_account(app: &AppHandle, label: &str) {
     }
 }
 
+/// A notification was clicked. `show_account` alone is not enough from a
+/// background thread on macOS: the window is ordered front but the app itself is
+/// never activated, so an accessory app (menu-bar mode, hidden Dock icon) leaves
+/// it behind whatever was in front, and a menu-bar panel dismisses itself on the
+/// focus it never got. Activate the app first, on the main thread, then show.
+#[cfg(target_os = "macos")]
+pub fn show_for_notification(app: &AppHandle, label: &str) {
+    let app = app.clone();
+    let label = label.to_string();
+    let _ = app.clone().run_on_main_thread(move || {
+        activate_app();
+        show_account(&app, &label);
+        // A menu-bar panel queues its own presentation, with its own frame;
+        // elsewhere order the window front here, after the activation, so it
+        // becomes the key window rather than a visible one behind.
+        if !crate::menubar::enabled(&app) {
+            if let Some(w) = app.get_webview_window(&label) {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }
+    });
+}
+
+/// Make whatRust the active application. Main thread only: every caller runs
+/// inside `run_on_main_thread`.
+#[cfg(target_os = "macos")]
+fn activate_app() {
+    // SAFETY: NSApplication is a process-wide singleton and both messages are
+    // main-thread only, which is where this runs.
+    unsafe {
+        let Some(cls) = objc2::runtime::AnyClass::get(c"NSApplication") else {
+            return;
+        };
+        let nsapp: *mut objc2::runtime::AnyObject = objc2::msg_send![cls, sharedApplication];
+        let _: () = objc2::msg_send![nsapp, activateIgnoringOtherApps: true];
+    }
+}
+
 #[cfg(not(windows))]
 fn show_account_legacy(app: &AppHandle, label: &str) {
     if !crate::lock::is_unlocked(app) {
