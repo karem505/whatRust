@@ -63,6 +63,9 @@ fn main() {
             "install_update",
             "restart_to_update",
             "open_release_page",
+            "get_issues",
+            "open_issue",
+            "open_new_issue",
             // settings window and lock screen
             "get_lock_status",
             // lock screen
