@@ -2065,6 +2065,7 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
                     &identity,
                     false,
                     None,
+                    None,
                 );
                 Ok(())
             },
