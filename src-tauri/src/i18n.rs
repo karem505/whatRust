@@ -19,6 +19,7 @@ pub enum Lang {
     Es,
     Ar,
     Id,
+    Tr,
 }
 
 pub const PT_BR: &str = "pt-BR";
@@ -26,12 +27,13 @@ pub const EN: &str = "en";
 pub const ES: &str = "es";
 pub const AR: &str = "ar";
 pub const ID: &str = "id";
+pub const TR: &str = "tr";
 
 impl Lang {
     /// `pt`, `pt-BR`, `pt_PT.UTF-8`... mean Portuguese; `es`, `es-CL`,
     /// `es_ES.UTF-8`... mean Spanish; `ar`, `ar-EG`... mean Arabic; `id`,
-    /// `id_ID.UTF-8`... mean Indonesian; anything else, including an empty or
-    /// unknown code, means English.
+    /// `id_ID.UTF-8`... mean Indonesian; `tr`, `tr-TR`, `tr_TR.UTF-8`... mean
+    /// Turkish; anything else, including an empty or unknown code, means English.
     pub fn from_code(code: &str) -> Lang {
         let code = code.trim().to_ascii_lowercase();
         let is = |p: &str| {
@@ -48,6 +50,8 @@ impl Lang {
             Lang::Ar
         } else if is("id") {
             Lang::Id
+        } else if is("tr") {
+            Lang::Tr
         } else {
             Lang::En
         }
@@ -60,6 +64,7 @@ impl Lang {
             Lang::Es => ES,
             Lang::Ar => AR,
             Lang::Id => ID,
+            Lang::Tr => TR,
         }
     }
 }
@@ -70,8 +75,9 @@ pub fn sanitize_code(code: &str) -> String {
 }
 
 /// Default for a fresh install or a settings.json written before the language
-/// setting existed: Portuguese, Spanish, Arabic or Indonesian when the operating system is set to
-/// one of them, English otherwise. Existing users keep the language they had (English).
+/// setting existed: Portuguese, Spanish, Arabic, Indonesian or Turkish when the
+/// operating system is set to one of them, English otherwise. Existing users keep
+/// the language they had (English).
 pub fn system_default() -> &'static str {
     Lang::from_code(&os_locale()).code()
 }
@@ -127,6 +133,7 @@ pub fn current() -> Lang {
         x if x == Lang::Es as u8 => Lang::Es,
         x if x == Lang::Ar as u8 => Lang::Ar,
         x if x == Lang::Id as u8 => Lang::Id,
+        x if x == Lang::Tr as u8 => Lang::Tr,
         _ => Lang::PtBr,
     }
 }
@@ -147,6 +154,10 @@ fn indonesian(s: &str) -> Option<&'static str> {
     ID_TABLE.iter().find(|(pt, _)| *pt == s).map(|(_, v)| *v)
 }
 
+fn turkish(s: &str) -> Option<&'static str> {
+    TR_TABLE.iter().find(|(pt, _)| *pt == s).map(|(_, v)| *v)
+}
+
 /// Translate a Portuguese source string into the current language.
 pub fn tr(s: &str) -> Cow<'_, str> {
     tr_in(current(), s)
@@ -163,6 +174,9 @@ pub fn tr_in(lang: Lang, s: &str) -> Cow<'_, str> {
             .or_else(|| english(s))
             .map_or(Cow::Borrowed(s), Cow::Borrowed),
         Lang::Id => indonesian(s)
+            .or_else(|| english(s))
+            .map_or(Cow::Borrowed(s), Cow::Borrowed),
+        Lang::Tr => turkish(s)
             .or_else(|| english(s))
             .map_or(Cow::Borrowed(s), Cow::Borrowed),
     }
@@ -807,6 +821,161 @@ static ID_TABLE: &[(&str, &str)] = &[
     ("whatRust — Conta destacada", "whatRust — Akun terpisah"),
 ];
 
+/// Turkish text for each Portuguese source string. A key missing here falls back to English.
+static TR_TABLE: &[(&str, &str)] = &[
+    // download folder and app icon
+    ("A pasta não existe.", "Klasör mevcut değil."),
+    ("Não é possível gravar nessa pasta.", "Bu klasöre yazılamıyor."),
+    ("Todos os arquivos", "Tüm dosyalar"),
+    ("Salvar arquivo", "Dosyayı kaydet"),
+    ("Pasta de downloads", "İndirilenler klasörü"),
+    ("Som do aviso", "Bildirim sesi"),
+    ("Áudio", "Ses"),
+    ("Esse arquivo de som não pode ser usado.", "Bu ses dosyası kullanılamaz."),
+    ("Salvar backup do whatRust", "whatRust yedeğini kaydet"),
+    ("Restaurar backup do whatRust", "whatRust yedeğini geri yükle"),
+    ("Este arquivo não é um backup do whatRust.", "Bu dosya bir whatRust yedeği değil."),
+    ("Ícone do aplicativo", "Uygulama simgesi"),
+    ("A imagem tem mais de 5 MB.", "Görsel 5 MB boyutundan büyük."),
+    ("O arquivo não é uma imagem PNG.", "Dosya bir PNG görseli değil."),
+    ("A imagem precisa ser quadrada.", "Görsel kare olmalıdır."),
+    ("A imagem é grande demais (máximo {0} px).", "Görsel çok büyük (en fazla {0} px)."),
+    ("A imagem é pequena demais (mínimo {0} px).", "Görsel çok küçük (en az {0} px)."),
+    ("Não foi possível ler a imagem PNG.", "PNG görseli okunamadı."),
+    // accounts
+    ("Não é possível remover a última conta.", "Son hesap kaldırılamaz."),
+    ("Conta não encontrada: {0}", "Hesap bulunamadı: {0}"),
+    ("Conta não encontrada", "Hesap bulunamadı"),
+    ("A ordem deve conter todas as contas uma única vez", "Sıralama her hesabı tam olarak bir kez içermelidir"),
+    ("Conta não está aberta", "Hesap açık değil"),
+    ("{0}; e não foi possível restaurar a conta: {1}", "{0}; ve hesap geri yüklenemedi: {1}"),
+    // lock / password
+    ("As senhas não coincidem.", "Parolalar eşleşmiyor."),
+    ("A senha deve ter pelo menos {0} caracteres.", "Parola en az {0} karakter olmalıdır."),
+    ("O bloqueio já está ativado.", "Kilit zaten açık."),
+    ("O bloqueio não está ativado.", "Kilit açık değil."),
+    ("A senha atual está incorreta.", "Mevcut parola yanlış."),
+    ("Defina uma senha de bloqueio primeiro.", "Önce bir kilit parolası belirleyin."),
+    ("A autenticação biométrica não está disponível neste dispositivo.", "Bu cihazda biyometrik kimlik doğrulama kullanılamıyor."),
+    ("Ativar desbloqueio por biometria no whatRust", "whatRust'ta biyometrik kilit açmayı etkinleştir"),
+    ("Desbloquear o whatRust", "whatRust kilidini aç"),
+    ("Não foi possível confirmar a biometria.", "Biyometrik doğrulama yapılamadı."),
+    ("O desbloqueio por biometria não está ativado.", "Biyometrik kilit açma etkin değil."),
+    ("O tempo para confirmar a biometria terminou.", "Biyometrik doğrulama süresi doldu."),
+    ("A redefinição precisa ser confirmada.", "Sıfırlama işlemi onaylanmalıdır."),
+    ("Endereço do proxy inválido. Use um nome de host ou um endereço IP, sem http://, usuário ou senha.", "Geçersiz proxy adresi. http://, kullanıcı adı veya parola olmadan bir sunucu adı ya da IP adresi kullanın."),
+    ("Tipo de proxy inválido.", "Geçersiz proxy türü."),
+    ("A porta do proxy deve estar entre 1 e 65535.", "Proxy bağlantı noktası 1 ile 65535 arasında olmalıdır."),
+    ("Endereço do proxy inválido.", "Geçersiz proxy adresi."),
+    ("O proxy exige macOS 14 (Sonoma) ou superior. Desative o proxy nas configurações.", "Proxy için macOS 14 (Sonoma) veya üzeri gerekir. Ayarlardan proxy'yi kapatın."),
+    ("O proxy exige macOS 14 (Sonoma) ou superior.", "Proxy için macOS 14 (Sonoma) veya üzeri gerekir."),
+    ("Não foi possível concluir a redefinição. Feche outras instâncias do whatRust e tente novamente.", "Sıfırlama tamamlanamadı. Diğer whatRust pencerelerini kapatıp tekrar deneyin."),
+    ("whatRust — Bloqueado", "whatRust — Kilitli"),
+    // downloads / files
+    ("Download não encontrado", "İndirme bulunamadı"),
+    ("Download concluído", "İndirme tamamlandı"),
+    ("Falha no download", "İndirme başarısız"),
+    ("{0} — salvo no local escolhido.", "{0} — seçilen konuma kaydedildi."),
+    ("Arquivo salvo no local escolhido.", "Dosya seçilen konuma kaydedildi."),
+    ("Não foi possível baixar o arquivo. Tente novamente.", "Dosya indirilemedi. Tekrar deneyin."),
+    ("Não foi possível abrir o link", "Bağlantı açılamadı"),
+    ("Não foi possível iniciar o navegador. Copie o link e abra-o no navegador.", "Tarayıcı başlatılamadı. Bağlantıyı kopyalayıp tarayıcınızda açın."),
+    ("Não foi possível abrir o arquivo", "Dosya açılamadı"),
+    ("Abra o arquivo pela pasta em que ele foi salvo.", "Dosyayı kaydedildiği klasörden açın."),
+    // drag and drop
+    ("Nenhum arquivo foi anexado", "Hiçbir dosya eklenmedi"),
+    ("Não é possível arrastar esse item diretamente. Arraste o arquivo pelo Explorador de Arquivos ou use o botão de anexo (+).", "Bu öğe doğrudan sürüklenemiyor. Dosyayı Dosya Gezgini'nden sürükleyin veya ekle (+) düğmesini kullanın."),
+    ("Arquivos não anexados", "Dosyalar eklenmedi"),
+    ("Não foi possível processar os arquivos. Tente novamente.", "Dosyalar işlenemedi. Tekrar deneyin."),
+    ("Não foi possível enviar os arquivos ao WhatsApp. Tente novamente.", "Dosyalar WhatsApp'a gönderilemedi. Tekrar deneyin."),
+    ("O WhatsApp ainda não estava pronto para receber os arquivos. Tente novamente.", "WhatsApp dosyaları almaya henüz hazır değildi. Tekrar deneyin."),
+    ("Imagem não colada", "Görsel yapıştırılamadı"),
+    ("A imagem da área de transferência é grande demais. Salve-a e anexe o arquivo.", "Panodaki görsel çok büyük. Görseli kaydedip dosya olarak ekleyin."),
+    ("Alguns arquivos não foram anexados", "Bazı dosyalar eklenmedi"),
+    ("arquivo", "dosya"),
+    ("arquivos", "dosya"),
+    ("{0} {1} acima do limite de 500 MB", "{0} {1} 500 MB sınırını aşıyor"),
+    ("{0} {1} acima do total de 500 MB por envio", "{0} {1} gönderim başına 500 MB toplam sınırını aşıyor"),
+    ("{0} {1} acima do limite de 200 arquivos", "{0} {1} 200 dosya sınırını aşıyor"),
+    ("pastas ou arquivos especiais: {0}", "klasörler veya özel dosyalar: {0}"),
+    ("{0} {1} sem permissão de leitura", "{0} {1} okuma iznine sahip değil"),
+    ("{0} {1} alterados durante a leitura", "{0} {1} okuma sırasında değişti"),
+    ("Não anexados: {0}.", "Eklenmeyenler: {0}."),
+    // notifications
+    ("Nova mensagem", "Yeni mesaj"),
+    ("Você tem uma nova mensagem.", "Yeni bir mesajınız var."),
+    ("Você tem novas mensagens em {0} conversas.", "{0} sohbette yeni mesajlarınız var."),
+    ("Você recebeu uma mensagem no WhatsApp.", "WhatsApp'ta bir mesaj aldınız."),
+    ("Teste do whatRust", "whatRust testi"),
+    ("Se você está vendo este aviso, o Windows exibiu o teste.", "Bu bildirimi görüyorsanız Windows testi görüntülemiştir."),
+    ("Ative as notificações antes do teste.", "Testten önce bildirimleri açın."),
+    ("Teste solicitado. Confira o banner e a central do Windows; aceitação não confirma exibição.", "Test istendi. Bildirim başlığını ve Windows bildirim merkezini kontrol edin; kabul edilmesi görüntülendiğini doğrulamaz."),
+    ("Não foi possível abrir as configurações do Windows", "Windows ayarları açılamadı"),
+    ("Disponível no Windows", "Windows'ta kullanılabilir"),
+    // settings side effects
+    ("Não foi possível atualizar a inicialização automática: {0}", "Otomatik başlatma güncellenemedi: {0}"),
+    ("Não foi possível registrar o atalho (ele pode estar em uso): {0}", "Kısayol kaydedilemedi (kullanımda olabilir): {0}"),
+    ("O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}", "Bulanıklaştırma kısayolu, göster/gizle kısayoluyla aynı olamaz: {0}"),
+    // tray and menus
+    ("Contas…", "Hesaplar…"),
+    ("Contas", "Hesaplar"),
+    ("Configurações", "Ayarlar"),
+    ("Recarregar", "Yenile"),
+    ("Sair", "Çıkış"),
+    ("Bloquear agora", "Şimdi kilitle"),
+    ("Bloquear", "Kilitle"),
+    ("{0} conversas não lidas — WhatsApp", "{0} okunmamış sohbet — WhatsApp"),
+    ("Configurações do whatRust", "whatRust ayarları"),
+    ("Voltar ao WhatsApp", "WhatsApp'a dön"),
+    ("Desfoque de privacidade…", "Gizlilik bulanıklığı…"),
+    ("Recarregar conta", "Hesabı yenile"),
+    ("Sair do whatRust", "whatRust'tan çık"),
+    // updates
+    ("Instalador do Windows (NSIS)", "Windows yükleyicisi (NSIS)"),
+    ("Instalador do Windows (MSI)", "Windows yükleyicisi (MSI)"),
+    ("Aplicativo do macOS", "macOS uygulaması"),
+    ("Compilado do código-fonte", "Kaynak koddan derlendi"),
+    ("Outro tipo de instalação", "Diğer kurulum türü"),
+    ("Compilado do código-fonte: atualize o código e compile de novo, ou instale uma versão publicada.", "Kaynak koddan derlendi: en güncel kodu çekip yeniden derleyin veya yayınlanmış bir sürüm kurun."),
+    ("Esta instalação não pode ser atualizada pelo whatRust. Baixe a nova versão na página de lançamentos ou use o gerenciador de pacotes.", "whatRust bu kurulumu güncelleyemiyor. Yeni sürümü sürümler sayfasından indirin veya paket yöneticinizi kullanın."),
+    ("Proxy inválido: {0}", "Geçersiz proxy: {0}"),
+    ("Falha de rede: {0}", "Ağ hatası: {0}"),
+    ("Resposta inesperada do GitHub: {0}", "GitHub'dan beklenmeyen yanıt: {0}"),
+    ("Nenhuma versão publicada encontrada.", "Yayınlanmış sürüm bulunamadı."),
+    ("Download interrompido: {0}", "İndirme kesildi: {0}"),
+    ("Download incompleto ({0} de {1} bytes).", "İndirme tamamlanamadı ({0} / {1} bayt)."),
+    ("Esta versão não tem o arquivo SHA256SUMS; nada foi alterado.", "Bu sürümde SHA256SUMS dosyası yok; hiçbir şey değiştirilmedi."),
+    ("O SHA256SUMS não lista {0}; nada foi alterado.", "SHA256SUMS {0} dosyasını listelemiyor; hiçbir şey değiştirilmedi."),
+    ("Esta versão não tem um arquivo para o seu tipo de instalação ({0}).", "Bu sürümde kurulum türünüz ({0}) için bir dosya yok."),
+    ("Caminho do AppImage inválido.", "Geçersiz AppImage yolu."),
+    ("Caminho do aplicativo inválido.", "Geçersiz uygulama yolu."),
+    ("O endereço do arquivo não pertence às versões oficiais do whatRust.", "Dosya adresi resmi whatRust sürümlerine ait değil."),
+    ("Não foi possível criar uma pasta temporária: {0}", "Geçici klasör oluşturulamadı: {0}"),
+    ("{0} está danificado (a soma de verificação não confere); nada foi alterado.", "{0} bozuk (sağlama toplamı eşleşmiyor); hiçbir şey değiştirilmedi."),
+    ("Não foi possível substituir {0}: {1}", "{0} değiştirilemedi: {1}"),
+    ("Não foi possível instalar a nova versão: {0}{1}", "Yeni sürüm kurulamadı: {0}{1}"),
+    ("Não foi possível descompactar a atualização.", "Güncelleme açılamadı."),
+    ("A atualização não contém um aplicativo.", "Güncelleme bir uygulama içermiyor."),
+    ("A atualização não contém um aplicativo válido.", "Güncelleme geçerli bir uygulama içermiyor."),
+    ("A instalação foi cancelada.", "Kurulum iptal edildi."),
+    ("O dpkg não conseguiu instalar o pacote ({0}).", "dpkg paketi kuramadı ({0})."),
+    ("O Flatpak não conseguiu instalar a atualização ({0}). O pacote verificado está em {1}; instale com: flatpak install {2} --reinstall {1}", "Flatpak güncellemeyi kuramadı ({0}). Doğrulanmış paket {1} konumunda; şu komutla kurun: flatpak install {2} --reinstall {1}"),
+    ("O pkexec não foi encontrado. O pacote verificado está em {0}; instale com: sudo dpkg -i {0}", "pkexec bulunamadı. Doğrulanmış paket {0} konumunda; şu komutla kurun: sudo dpkg -i {0}"),
+    ("Não foi possível iniciar o instalador: {0}", "Yükleyici başlatılamadı: {0}"),
+    ("whatRust {0} está disponível", "whatRust {0} kullanılabilir"),
+    ("Abra Configurações → Atualizações para ver as novidades e instalar.", "Yenilikleri görmek ve kurmak için Ayarlar → Güncellemeler bölümünü açın."),
+    ("whatRust {0} foi instalado", "whatRust {0} kuruldu"),
+    ("Reinicie o whatRust para usar a nova versão (Configurações → Atualizações).", "Yeni sürümü kullanmak için whatRust'ı yeniden başlatın (Ayarlar → Güncellemeler)."),
+    ("whatRust {0} está pronto para instalar", "whatRust {0} kuruluma hazır"),
+    ("Abra Configurações → Atualizações e clique em Reiniciar e instalar.", "Ayarlar → Güncellemeler bölümünü açın ve Yeniden başlat ve kur düğmesine tıklayın."),
+    ("Não há atualização instalada para reiniciar.", "Yeniden başlatılacak kurulu bir güncelleme yok."),
+    ("Não foi possível reiniciar o whatRust. Abra-o manualmente.", "whatRust yeniden başlatılamadı. Lütfen elle açın."),
+    ("Atualizar para {0}", "{0} sürümüne güncelle"),
+    // window titles
+    ("whatRust — Configurações", "whatRust — Ayarlar"),
+    ("whatRust — Conta destacada", "whatRust — Ayrı hesap"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -837,10 +1006,11 @@ mod tests {
     /// broken placeholders.
     #[test]
     fn translation_tables_are_consistent_with_english() {
-        let tables: [(&str, &[(&str, &str)]); 3] = [
+        let tables: [(&str, &[(&str, &str)]); 4] = [
             ("Spanish", ES_TABLE),
             ("Arabic", AR_TABLE),
             ("Indonesian", ID_TABLE),
+            ("Turkish", TR_TABLE),
         ];
         for (name, table) in tables {
             for (i, (pt, text)) in table.iter().enumerate() {
@@ -875,6 +1045,22 @@ mod tests {
         );
         assert_eq!(sanitize_code("ar"), AR);
         assert_eq!(sanitize_code("id-ID"), ID);
+    }
+
+    #[test]
+    fn turkish_translates_and_falls_back() {
+        assert_eq!(tr_in(Lang::Tr, "Sair"), "Çıkış");
+        assert_eq!(tr_in(Lang::Tr, "Configurações"), "Ayarlar");
+        assert_eq!(tr_in(Lang::Tr, "texto sem tradução"), "texto sem tradução");
+        assert_eq!(
+            trf_in(Lang::Tr, "Conta não encontrada: {0}", &[&"acct-1"]),
+            "Hesap bulunamadı: acct-1"
+        );
+        assert_eq!(sanitize_code("tr"), TR);
+        assert_eq!(sanitize_code("tr-TR"), TR);
+        assert_eq!(Lang::from_code("tr_TR.UTF-8"), Lang::Tr);
+        assert_eq!(Lang::from_code("tr"), Lang::Tr);
+        assert_eq!(Lang::from_code("tru"), Lang::En);
     }
 
     #[test]

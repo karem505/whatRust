@@ -4,7 +4,7 @@
   if (window.__whatrustPrivacy) return;
   var KEY = "whatrust.privacy.v2", STYLE_ID = "__whatrust_privacy_style";
   // Interface language, injected by Rust (window.__WR_LANG) before page load.
-  function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
+  function L(pt, en, tr) { return window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt; }
 
   // Selectors are best-effort against WhatsApp Web's current DOM; adjust here.
   // WhatsApp dropped most data-testid hooks, so each group also lists the
@@ -12,13 +12,13 @@
   // hooks the MIT-licensed "Privacy Extension for WhatsApp Web" by Lukas
   // Lenhardt maintains) and, for photos, the profile-picture CDN host.
   var GROUPS = [
-    { id: "chat", label: function () { return L("Todas as mensagens da conversa", "All messages in chat"); }, amt: true, sel: ["#main [data-id]", "div._amk4 > ._amk6", "div._amk4 ._am2s"] },
-    { id: "preview", label: function () { return L("Prévia das últimas mensagens", "Last message previews"); }, amt: true, sel: ["#pane-side [data-testid='cell-frame-secondary']", "#pane-side [role='listitem'] div[role='gridcell']:nth-child(2) > div:nth-child(2)", "div._ak8k"] },
-    { id: "media", label: function () { return L("Prévia de mídia", "Media previews"); }, amt: true, sel: ["#main [data-id] img", "#main [data-id] video", "#main [data-id] canvas", "#main [data-id] [style*='background-image']", "div._ahy5 > div", "div._ak4o", "div._aju3 ._agtn > div", "div.xz9dduz > div:first-child", "div._ajwt > div:first-child > div:nth-child(2) > div", "div._ak3i"] },
-    { id: "gallery", label: function () { return L("Galeria de mídia", "Media gallery"); }, amt: true, sel: ["[data-animate-media-viewer] img", "[data-animate-media-viewer] video", "[role='dialog'] img", "[role='dialog'] video", "div._ajuf._ajuh._ajug > div", "div.x1conndi", "div.x4t2iug", "div._ak15 > ._ahwq"] },
-    { id: "input", label: function () { return L("Campo de texto", "Text input"); }, amt: false, sel: ["#main footer [contenteditable]", "div._ak1l", "div._ak1r", "div._ajwt [contenteditable]"] },
-    { id: "avatars", label: function () { return L("Fotos de perfil", "Profile pictures"); }, amt: true, sel: ["#pane-side img", "#main header img", "#side header img", "img[src*='pps.whatsapp.net']", "[role='listitem'] ._ak8h", "[role='dialog'] ._ak8h", "div[role='button'][class=''] ._ak8h", "header > div[role='button']:first-child > div", "div._amk4 > div[role='button']", "div._ahz2", "div._ak4m", "div.overlay ._ak8h"] },
-    { id: "names", label: function () { return L("Nomes de grupos e contatos", "Group and contact names"); }, amt: true, sel: ["#pane-side [data-testid='cell-frame-title']", "#main header span[dir='auto']", "#main [data-id] [data-testid='author']", "[role='listitem'] ._ak8q", "[role='listitem'] ._am_2", "div[role='button'][class=''] ._ak8q", "[role='dialog'] ._ak8q", "[role='dialog'] div.copyable-text", "div._ahxj", "div._ahz1", "div.overlay ._ak8q", "div._ak1d > div:first-child > div:first-child > :not(:first-child)"] }
+    { id: "chat", label: function () { return L("Todas as mensagens da conversa", "All messages in chat", "Sohbetteki tüm mesajlar"); }, amt: true, sel: ["#main [data-id]", "div._amk4 > ._amk6", "div._amk4 ._am2s"] },
+    { id: "preview", label: function () { return L("Prévia das últimas mensagens", "Last message previews", "Son mesaj önizlemeleri"); }, amt: true, sel: ["#pane-side [data-testid='cell-frame-secondary']", "#pane-side [role='listitem'] div[role='gridcell']:nth-child(2) > div:nth-child(2)", "div._ak8k"] },
+    { id: "media", label: function () { return L("Prévia de mídia", "Media previews", "Medya önizlemeleri"); }, amt: true, sel: ["#main [data-id] img", "#main [data-id] video", "#main [data-id] canvas", "#main [data-id] [style*='background-image']", "div._ahy5 > div", "div._ak4o", "div._aju3 ._agtn > div", "div.xz9dduz > div:first-child", "div._ajwt > div:first-child > div:nth-child(2) > div", "div._ak3i"] },
+    { id: "gallery", label: function () { return L("Galeria de mídia", "Media gallery", "Medya galerisi"); }, amt: true, sel: ["[data-animate-media-viewer] img", "[data-animate-media-viewer] video", "[role='dialog'] img", "[role='dialog'] video", "div._ajuf._ajuh._ajug > div", "div.x1conndi", "div.x4t2iug", "div._ak15 > ._ahwq"] },
+    { id: "input", label: function () { return L("Campo de texto", "Text input", "Metin girişi"); }, amt: false, sel: ["#main footer [contenteditable]", "div._ak1l", "div._ak1r", "div._ajwt [contenteditable]"] },
+    { id: "avatars", label: function () { return L("Fotos de perfil", "Profile pictures", "Profil fotoğrafları"); }, amt: true, sel: ["#pane-side img", "#main header img", "#side header img", "img[src*='pps.whatsapp.net']", "[role='listitem'] ._ak8h", "[role='dialog'] ._ak8h", "div[role='button'][class=''] ._ak8h", "header > div[role='button']:first-child > div", "div._amk4 > div[role='button']", "div._ahz2", "div._ak4m", "div.overlay ._ak8h"] },
+    { id: "names", label: function () { return L("Nomes de grupos e contatos", "Group and contact names", "Grup ve kişi adları"); }, amt: true, sel: ["#pane-side [data-testid='cell-frame-title']", "#main header span[dir='auto']", "#main [data-id] [data-testid='author']", "[role='listitem'] ._ak8q", "[role='listitem'] ._am_2", "div[role='button'][class=''] ._ak8q", "[role='dialog'] ._ak8q", "[role='dialog'] div.copyable-text", "div._ahxj", "div._ahz1", "div.overlay ._ak8q", "div._ak1d > div:first-child > div:first-child > :not(:first-child)"] }
   ];
   var DEFAULTS = {
     // Off until the user turns it on: an update must never blur anyone's chats.
@@ -117,7 +117,7 @@
     var kids = [el("span", { "class": "l", text: label })];
     var d = detail && el("div", { "class": "amt", hidden: "" }, detail);
     if (withGear) {
-      var g = el("button", { "class": "gear", type: "button", title: L("Intensidade do desfoque", "Blur amount"), "aria-label": L("Intensidade do desfoque: ", "Blur amount: ") + label, text: "⚙" });
+      var g = el("button", { "class": "gear", type: "button", title: L("Intensidade do desfoque", "Blur amount", "Bulanıklık düzeyi"), "aria-label": L("Intensidade do desfoque: ", "Blur amount: ", "Bulanıklık düzeyi: ") + label, text: "⚙" });
       g.addEventListener("click", function () { d.hidden = !d.hidden; }); kids.push(g);
     }
     kids.push(toggle);
@@ -126,20 +126,20 @@
   }
   function build() {
     panelRoot = el("div"); var root = panelRoot.attachShadow({ mode: "open" });
-    panel = el("div", { "class": "panel", hidden: "", role: "dialog", "aria-label": L("Desfoque de privacidade", "Privacy blur") });
+    panel = el("div", { "class": "panel", hidden: "", role: "dialog", "aria-label": L("Desfoque de privacidade", "Privacy blur", "Gizlilik bulanıklığı") });
     function add(parts) { parts.forEach(function (p) { panel.appendChild(p); }); }
-    add(row(L("Desfoque de privacidade", "Privacy blur"), sw(function () { return cfg.on; }, function (v) { cfg.on = v; })));
-    panel.appendChild(el("h2", { text: L("O que desfocar", "What to blur") }));
+    add(row(L("Desfoque de privacidade", "Privacy blur", "Gizlilik bulanıklığı"), sw(function () { return cfg.on; }, function (v) { cfg.on = v; })));
+    panel.appendChild(el("h2", { text: L("O que desfocar", "What to blur", "Bulanıklaştırılacaklar") }));
     GROUPS.forEach(function (g) {
       var c = cfg.g[g.id];
       add(row(g.label(), sw(function () { return c.on; }, function (v) { c.on = v; }), g.amt,
-        g.amt ? [el("span", { text: L("Desfoque", "Blur") })].concat(slider(c, "amt", 1, 30, "px")) : null));
+        g.amt ? [el("span", { text: L("Desfoque", "Blur", "Bulanıklık") })].concat(slider(c, "amt", 1, 30, "px")) : null));
     });
-    add(row(L("Ocultar conteúdo das notificações", "Hide notification contents"), sw(function () { return cfg.notif; }, function (v) { cfg.notif = v; })));
-    add(row(L("Sem animação", "No transition delay"), sw(function () { return cfg.noTransition; }, function (v) { cfg.noTransition = v; })));
-    add(row(L("Mostrar tudo com o mouse sobre a janela", "Unblur all on app hover"), sw(function () { return cfg.unblurHover; }, function (v) { cfg.unblurHover = v; })));
-    add(row(L("Desfocar tudo quando ocioso", "Blur everything when idle"), sw(function () { return cfg.idle.on; }, function (v) { cfg.idle.on = v; }), true,
-      [el("span", { text: L("Desfoque", "Blur") })].concat(slider(cfg.idle, "amt", 1, 30, "px")).concat([el("span", { text: L("após", "after") })]).concat(slider(cfg.idle, "secs", 5, 600, "s"))));
+    add(row(L("Ocultar conteúdo das notificações", "Hide notification contents", "Bildirim içeriğini gizle"), sw(function () { return cfg.notif; }, function (v) { cfg.notif = v; })));
+    add(row(L("Sem animação", "No transition delay", "Geçiş gecikmesi yok"), sw(function () { return cfg.noTransition; }, function (v) { cfg.noTransition = v; })));
+    add(row(L("Mostrar tudo com o mouse sobre a janela", "Unblur all on app hover", "Fare pencere üzerindeyken tümünü göster"), sw(function () { return cfg.unblurHover; }, function (v) { cfg.unblurHover = v; })));
+    add(row(L("Desfocar tudo quando ocioso", "Blur everything when idle", "Boştayken tümünü bulanıklaştır"), sw(function () { return cfg.idle.on; }, function (v) { cfg.idle.on = v; }), true,
+      [el("span", { text: L("Desfoque", "Blur", "Bulanıklık") })].concat(slider(cfg.idle, "amt", 1, 30, "px")).concat([el("span", { text: L("após", "after", "süre:") })]).concat(slider(cfg.idle, "secs", 5, 600, "s"))));
     // No permanent floating button: it covered WhatsApp's send button. The
     // panel opens with Cmd/Ctrl+Shift+P (see Settings -> Shortcuts).
     root.append(el("style", { text: PANEL_CSS }), panel);
@@ -161,7 +161,7 @@
       var hideText = cfg.g.chat.on || cfg.g.preview.on;
       // The sender's name and photo identify the chat as much as the text.
       if (hideText || cfg.g.names.on) title = "WhatsApp";
-      if (hideText) o.body = L("Nova mensagem", "New message");
+      if (hideText) o.body = L("Nova mensagem", "New message", "Yeni mesaj");
       if (hideText || cfg.g.names.on || cfg.g.avatars.on) { delete o.icon; delete o.image; }
       return { title: title, options: o };
     }
