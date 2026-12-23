@@ -18,6 +18,12 @@ pub struct Settings {
     /// Play WhatsApp's own message alert tones and give the native toasts a
     /// sound. Off silences both; calls still ring. On by default.
     pub notification_sound: bool,
+    /// Volume of those sounds, 0 to 100 percent of the system's. Calls, voice
+    /// notes and videos are not affected. 100 by default.
+    pub notification_volume: u32,
+    /// Volume of WhatsApp's call ringtone, 0 to 100 percent. The voices in a
+    /// call are not affected. 100 by default.
+    pub call_volume: u32,
     /// Windows: a sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
     /// own toast sound. `None` keeps Windows' sound. Toasts of an unpackaged
     /// app cannot point at a file, so the toast goes silent and whatRust plays
@@ -120,6 +126,8 @@ impl Default for Settings {
             blur_hotkey: "CmdOrCtrl+Shift+B".to_string(),
             notifications: true,
             notification_sound: true,
+            notification_volume: 100,
+            call_volume: 100,
             notification_sound_file: None,
             notify_when_focused: true,
             notify_active_chat: true,
@@ -306,6 +314,8 @@ impl Settings {
         self.notification_sound_file = self
             .notification_sound_file
             .filter(|f| !f.trim().is_empty());
+        self.notification_volume = self.notification_volume.min(100);
+        self.call_volume = self.call_volume.min(100);
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
@@ -439,7 +449,7 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
     if crate::unread::set_show(s.show_unread_counts) {
         refresh_unread_display(app);
     }
-    crate::window::apply_notification_sound(app, s.notification_sound);
+    crate::window::apply_notification_sound(app, s);
     crate::appicon::apply(app, s.custom_icon, false);
     crate::decorations::apply_all(app, &s.title_bar);
     crate::theme::apply(app, &s.theme);
@@ -614,6 +624,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
         assert!(!s.notifications);
         assert!(s.notification_sound);
+        assert_eq!((s.notification_volume, s.call_volume), (100, 100));
         assert!(s.notify_when_focused && s.notify_active_chat && s.respect_muted);
         assert!(!s.suppress_web_notification_sounds);
     }
@@ -638,6 +649,20 @@ mod tests {
         assert!(entry.contains("Icon=io.github.karem505.whatRust"));
         assert!(entry.contains("X-Flatpak=io.github.karem505.whatRust"));
         assert!(!entry.contains("Exec=/app/bin/whatrust"));
+    }
+
+    #[test]
+    fn volumes_are_capped_at_full() {
+        let load = |json: &str| {
+            let s: Settings = serde_json::from_str(json).unwrap();
+            let s = s.sanitized();
+            (s.notification_volume, s.call_volume)
+        };
+        assert_eq!(
+            load(r#"{"notification_volume":250,"call_volume":101}"#),
+            (100, 100)
+        );
+        assert_eq!(load(r#"{"notification_volume":0,"call_volume":5}"#), (0, 5));
     }
 
     #[test]

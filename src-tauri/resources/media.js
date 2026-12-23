@@ -567,6 +567,8 @@
       AP7.play = function () {
         var el = this, url = held.get(el);
         if (url === undefined) return play7.apply(this, arguments);
+        // The notification sound switch and volume (bridge.js), before they are copied.
+        if (typeof window.__whatrustTuneAlert === "function") window.__whatrustTuneAlert(el);
         var frame = null, copy;
         try {
           frame = document.createElement("iframe");

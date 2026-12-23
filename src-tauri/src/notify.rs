@@ -747,9 +747,10 @@ fn windows_toast(
         },
     };
     let settings = crate::settings::load(app);
-    // A sound file of the user's own is played by whatRust, over a silent toast.
-    let custom_sound = crate::sound::custom(&settings);
-    let silent = !settings.notification_sound || custom_sound.is_some();
+    // A sound whatRust plays itself goes over a silent toast.
+    let sound = crate::sound::for_toast(&settings);
+    let silent = sound != crate::sound::ToastSound::Windows;
+    let volume = settings.notification_volume;
     let app = app.clone();
     let title = title.to_string();
     let body = body.to_string();
@@ -875,8 +876,8 @@ fn windows_toast(
                     0x800704C7u32 as i32,
                 )));
             }
-            if let Some(file) = &custom_sound {
-                crate::sound::play(file);
+            if let crate::sound::ToastSound::File(file) = &sound {
+                crate::sound::play(file, volume);
             }
             Ok(toast)
         })();
