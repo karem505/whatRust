@@ -149,9 +149,13 @@ async function exportBackup() {
 
 async function importBackup() {
   try {
-    const added = await invoke("import_backup");
-    if (added === null || added === undefined) return;
+    const result = await invoke("import_backup");
+    if (result === null || result === undefined) return;
     await load();
+    const added = result.added || 0;
+    if (result.warnings && result.warnings.length) {
+      await Dlg.alert(result.warnings.join("\n\n"), { title: t("Backup restaurado ✓") });
+    }
     if (added > 0 && await Dlg.confirm(t("Backup restaurado. {0} conta(s) nova(s) abrem após reiniciar e pedem o QR code.", [added]), { title: "Reiniciar agora?", okLabel: "Reiniciar" })) {
       await invoke("restart_app");
     } else {
