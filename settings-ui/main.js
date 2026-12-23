@@ -505,12 +505,15 @@ async function addAccount() {
 }
 
 // --- Problems (GitHub issues) ---
-// Fetched only when this page opens or when Refresh is clicked. Switching tabs
+// Fetched only when Refresh is clicked (never on opening Settings). Switching tabs
 // reuses the in-memory result, so there is no polling and no extra requests.
 
 const issueCache = { open: null, closed: null };
 let currentIssueState = "open";
 let issueRequest = 0;
+// Nothing is fetched until the user clicks Refresh: opening Settings must not
+// contact GitHub by itself.
+let issuesRequested = false;
 
 function issueDate(iso) {
   const d = new Date(iso);
@@ -537,7 +540,9 @@ function renderIssues(error) {
   list.replaceChildren();
   const items = issueCache[currentIssueState];
   if (items === null) {
-    note.textContent = t("Carregando issues…");
+    note.textContent = issuesRequested
+      ? t("Carregando issues…")
+      : t("Clique em Atualizar para carregar as issues do GitHub.");
     return;
   }
   const shown = items.filter((issue) =>
@@ -585,6 +590,7 @@ function renderIssues(error) {
 }
 
 async function loadIssues(refresh) {
+  issuesRequested = true;
   const state = currentIssueState;
   const request = ++issueRequest;
   if (refresh) {
@@ -615,7 +621,8 @@ function setIssuesTab(state) {
     document.getElementById(button).setAttribute("aria-selected", String(name === state));
   }
   document.getElementById("issues_filter").value = "";
-  loadIssues(false);
+  if (issuesRequested) loadIssues(false);
+  else renderIssues();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -669,7 +676,7 @@ window.addEventListener("DOMContentLoaded", () => {
       flash(String(err), 6000);
     }
   });
-  loadIssues(false);
+  renderIssues();
   document.getElementById('startup_account').addEventListener('change', event => {
     const id = event.target.value;
     accountAction(() => invoke('set_default_account', { id }));
