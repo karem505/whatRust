@@ -459,11 +459,31 @@ fn le32(b: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?))
 }
 
+/// Limits for [`extract_zip`]: a media bundle from a chat is a few hundred files
+/// at most, so anything far beyond that is refused rather than written to disk.
+const ZIP_MAX_ENTRIES: usize = 10_000;
+const ZIP_MAX_TOTAL_BYTES: u64 = 8 << 30;
+
+/// One validated entry of a ZIP's central directory.
+struct ZipEntry {
+    dest: PathBuf,
+    dir: bool,
+    method: u16,
+    compressed: u64,
+    size: u64,
+    local_offset: u64,
+}
+
 /// Issue #160: extract a finished `.zip` download into `dir` and delete the
-/// archive. Returns how many files were written. Entries that would leave
-/// `dir`, encrypted entries and ZIP64 archives abort the extraction (the
-/// caller keeps the archive so nothing is lost). Existing files are never
-/// overwritten.
+/// archive. Returns how many files were written.
+///
+/// Every entry is checked before anything is written, so an archive is either
+/// unpacked completely or left exactly as it was (the caller keeps it on `Err`):
+/// an entry that would leave `dir` (`../`, absolute paths, drive letters), a
+/// file type the download toast would not open (programs, scripts, HTML...;
+/// see [`is_risky`]), an encrypted entry, ZIP64, an unknown compression method,
+/// or more than [`ZIP_MAX_ENTRIES`] / [`ZIP_MAX_TOTAL_BYTES`] aborts it. Nothing
+/// is read past an entry's declared size. Existing files are never overwritten.
 pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
     const EOCD: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
     const CENTRAL: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
@@ -492,9 +512,14 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
     if cd_offset + cd_size > len {
         return Err("diretório ZIP corrompido".into());
     }
+    if entries > ZIP_MAX_ENTRIES {
+        return Err("ZIP com arquivos demais".into());
+    }
 
+    // Pass 1: read and validate the whole central directory.
+    let mut plan: Vec<ZipEntry> = Vec::with_capacity(entries);
+    let mut total = 0u64;
     let mut pos = cd_offset;
-    let mut written = 0usize;
     for _ in 0..entries {
         let mut header = [0u8; 46];
         read_at(&mut file, pos, &mut header)?;
@@ -504,69 +529,108 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
         let flags = le16(&header[8..]).unwrap_or(0);
         let method = le16(&header[10..]).unwrap_or(0);
         let compressed = le32(&header[20..]).unwrap_or(0) as u64;
+        let size = le32(&header[24..]).unwrap_or(0) as u64;
         let name_len = le16(&header[28..]).unwrap_or(0) as u64;
         let extra_len = le16(&header[30..]).unwrap_or(0) as u64;
         let comment_len = le16(&header[32..]).unwrap_or(0) as u64;
         let local_offset = le32(&header[42..]).unwrap_or(0) as u64;
-        if compressed == u32::MAX as u64 || local_offset == u32::MAX as u64 {
+        if compressed == u32::MAX as u64 || size == u32::MAX as u64 || local_offset == u32::MAX as u64
+        {
             return Err("ZIP64 não é suportado".into());
         }
         let mut raw_name = vec![0u8; name_len as usize];
         read_at(&mut file, pos + 46, &mut raw_name)?;
-        let name = String::from_utf8_lossy(&raw_name);
+        let name = String::from_utf8_lossy(&raw_name).into_owned();
         pos += 46 + name_len + extra_len + comment_len;
 
         if flags & 0x1 != 0 {
             return Err("ZIP protegido por senha não é suportado".into());
         }
         let Some(dest) = safe_entry_path(dir, &name) else {
-            crate::dlog::log("download: skipping a ZIP entry that leaves the folder");
-            continue;
+            return Err("ZIP com um arquivo fora da pasta".into());
         };
-        if name.ends_with('/') || name.ends_with('\\') {
-            std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-            continue;
-        }
-
-        let mut local = [0u8; 30];
-        read_at(&mut file, local_offset, &mut local)?;
-        if local[..4] != LOCAL {
-            return Err("cabeçalho ZIP inválido".into());
-        }
-        let local_name_len = le16(&local[26..]).unwrap_or(0) as u64;
-        let local_extra_len = le16(&local[28..]).unwrap_or(0) as u64;
-        let data_start = local_offset + 30 + local_name_len + local_extra_len;
-
-        let Some(parent) = dest.parent() else {
-            continue;
-        };
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let dest = unique_file(dest);
-        let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
-        let mut input =
-            std::io::BufReader::new(std::fs::File::open(zip).map_err(|e| e.to_string())?);
-        input
-            .seek(SeekFrom::Start(data_start))
-            .map_err(|e| e.to_string())?;
-        let mut input = input.take(compressed);
-        match method {
-            0 => {
-                std::io::copy(&mut input, &mut out).map_err(|e| e.to_string())?;
+        let is_dir = name.ends_with('/') || name.ends_with('\\');
+        if !is_dir {
+            if is_risky(&dest) {
+                return Err("ZIP com um tipo de arquivo que não é extraído".into());
             }
-            8 => {
-                let mut decoder = flate2::read::DeflateDecoder::new(input);
-                std::io::copy(&mut decoder, &mut out).map_err(|e| e.to_string())?;
+            if method != 0 && method != 8 {
+                return Err(format!("método de compressão ZIP {method} não suportado"));
             }
-            other => {
-                return Err(format!("método de compressão ZIP {other} não suportado"));
+            total = total.saturating_add(size);
+            if total > ZIP_MAX_TOTAL_BYTES {
+                return Err("ZIP grande demais".into());
             }
         }
-        out.flush().map_err(|e| e.to_string())?;
-        written += 1;
+        plan.push(ZipEntry {
+            dest,
+            dir: is_dir,
+            method,
+            compressed,
+            size,
+            local_offset,
+        });
     }
 
-    std::fs::remove_file(zip).map_err(|e| e.to_string())?;
-    Ok(written)
+    // Pass 2: write. A failure removes what this run created.
+    let mut created: Vec<PathBuf> = Vec::new();
+    let result = (|| -> Result<usize, String> {
+        let mut written = 0usize;
+        for e in &plan {
+            if e.dir {
+                std::fs::create_dir_all(&e.dest).map_err(|e| e.to_string())?;
+                continue;
+            }
+            let mut local = [0u8; 30];
+            read_at(&mut file, e.local_offset, &mut local)?;
+            if local[..4] != LOCAL {
+                return Err("cabeçalho ZIP inválido".into());
+            }
+            let local_name_len = le16(&local[26..]).unwrap_or(0) as u64;
+            let local_extra_len = le16(&local[28..]).unwrap_or(0) as u64;
+            let data_start = e.local_offset + 30 + local_name_len + local_extra_len;
+
+            let Some(parent) = e.dest.parent() else {
+                continue;
+            };
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let dest = unique_file(e.dest.clone());
+            let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+            created.push(dest);
+            let mut input =
+                std::io::BufReader::new(std::fs::File::open(zip).map_err(|e| e.to_string())?);
+            input
+                .seek(SeekFrom::Start(data_start))
+                .map_err(|e| e.to_string())?;
+            let input = input.take(e.compressed);
+            // One byte more than declared, to notice an entry that lies.
+            let copied = if e.method == 0 {
+                std::io::copy(&mut input.take(e.size + 1), &mut out)
+            } else {
+                let decoder = flate2::read::DeflateDecoder::new(input);
+                std::io::copy(&mut decoder.take(e.size + 1), &mut out)
+            }
+            .map_err(|e| e.to_string())?;
+            if copied != e.size {
+                return Err("tamanho do arquivo no ZIP não confere".into());
+            }
+            out.flush().map_err(|e| e.to_string())?;
+            written += 1;
+        }
+        Ok(written)
+    })();
+    match result {
+        Ok(written) => {
+            std::fs::remove_file(zip).map_err(|e| e.to_string())?;
+            Ok(written)
+        }
+        Err(e) => {
+            for f in created {
+                let _ = std::fs::remove_file(f);
+            }
+            Err(e)
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -1171,7 +1235,6 @@ mod tests {
             &[
                 ("chat/photo.jpg", b"JPEG", false),
                 ("chat/clip.mp4", b"MP4DATA", true),
-                ("../escape.txt", b"no", false),
             ],
         );
         let dest = d.join("out");
@@ -1183,7 +1246,64 @@ mod tests {
             std::fs::read(dest.join("chat/clip.mp4")).unwrap(),
             b"MP4DATA"
         );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_zip_with_an_entry_outside_the_folder_is_refused_whole() {
+        let d = scratch("unzip-slip");
+        let zip = d.join("media.zip");
+        make_zip(
+            &zip,
+            &[
+                ("photo.jpg", b"JPEG", false),
+                ("../escape.txt", b"no", false),
+            ],
+        );
+        let dest = d.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_zip(&zip, &dest).is_err());
+        assert!(zip.exists(), "the archive is kept");
         assert!(!d.join("escape.txt").exists(), "zip slip wrote outside");
+        assert!(!dest.join("photo.jpg").exists(), "nothing is half-extracted");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_zip_with_a_program_inside_is_refused_whole() {
+        let d = scratch("unzip-risky");
+        let zip = d.join("media.zip");
+        make_zip(
+            &zip,
+            &[("photo.jpg", b"JPEG", false), ("setup.exe", b"MZ", false)],
+        );
+        let dest = d.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_zip(&zip, &dest).is_err());
+        assert!(zip.exists());
+        assert!(!dest.join("photo.jpg").exists());
+        assert!(!dest.join("setup.exe").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_entry_larger_than_it_declares_is_refused_and_cleaned_up() {
+        let d = scratch("unzip-bomb");
+        let zip = d.join("media.zip");
+        make_zip(&zip, &[("a.jpg", &[7u8; 4096], true)]);
+        // Lower the declared size in the central directory: 4096 -> 16.
+        let mut bytes = std::fs::read(&zip).unwrap();
+        let at = bytes
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x01, 0x02])
+            .unwrap();
+        bytes[at + 24..at + 28].copy_from_slice(&16u32.to_le_bytes());
+        std::fs::write(&zip, bytes).unwrap();
+        let dest = d.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_zip(&zip, &dest).is_err());
+        assert!(zip.exists());
+        assert!(!dest.join("a.jpg").exists(), "the partial file is removed");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
