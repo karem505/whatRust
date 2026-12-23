@@ -534,7 +534,9 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
         let extra_len = le16(&header[30..]).unwrap_or(0) as u64;
         let comment_len = le16(&header[32..]).unwrap_or(0) as u64;
         let local_offset = le32(&header[42..]).unwrap_or(0) as u64;
-        if compressed == u32::MAX as u64 || size == u32::MAX as u64 || local_offset == u32::MAX as u64
+        if compressed == u32::MAX as u64
+            || size == u32::MAX as u64
+            || local_offset == u32::MAX as u64
         {
             return Err("ZIP64 não é suportado".into());
         }
@@ -1265,7 +1267,10 @@ mod tests {
         assert!(extract_zip(&zip, &dest).is_err());
         assert!(zip.exists(), "the archive is kept");
         assert!(!d.join("escape.txt").exists(), "zip slip wrote outside");
-        assert!(!dest.join("photo.jpg").exists(), "nothing is half-extracted");
+        assert!(
+            !dest.join("photo.jpg").exists(),
+            "nothing is half-extracted"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 

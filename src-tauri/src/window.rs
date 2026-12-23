@@ -1722,6 +1722,7 @@ fn apply_isolation<'a>(
 /// Pure macOS gate for WKWebView's `data_store_identifier`: macOS 14 introduced
 /// `WKWebsiteDataStore(forIdentifier:)`, so older systems cannot keep per-account
 /// sessions apart. Kept free of AppKit so the rule is unit-tested on every host.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn isolation_supported_from_version(major: i64) -> bool {
     major >= 14
 }
@@ -2321,8 +2322,7 @@ mod tests {
         drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin,
         isolation_supported_from_version, mime_for, plan_drop, run_drop_queue, safari_ua,
         stream_chunks, summarize_skips, toggle_decision, DropSkips, StreamAbort, ToggleAct,
-        CHUNKS_PER_EVAL, DROP_CHUNK_BYTES,
-        DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
+        CHUNKS_PER_EVAL, DROP_CHUNK_BYTES, DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
     };
 
     #[test]

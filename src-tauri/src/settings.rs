@@ -602,6 +602,7 @@ mod tests {
         assert_eq!(s.download_dir, None);
         assert!(!s.custom_icon);
         assert!(!s.auto_extract_zips);
+        assert!(!s.sidebar_resize, "the chat list divider is opt-in");
         let blank = Settings {
             download_dir: Some("  ".into()),
             ..Settings::default()
