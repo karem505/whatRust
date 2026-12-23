@@ -42,7 +42,7 @@ fn drm_vendors(root: &Path) -> Vec<String> {
 }
 
 /// `(vendor, device)` PCI IDs of the DRM cards, as written in sysfs ("0x8086").
-fn drm_cards(root: &Path) -> Vec<(String, String)> {
+pub(crate) fn drm_cards(root: &Path) -> Vec<(String, String)> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -116,6 +116,23 @@ static LEGACY: AtomicBool = AtomicBool::new(false);
 /// Was software rendering turned on for this run?
 pub fn software_rendering_active() -> bool {
     SOFTWARE.load(Ordering::Relaxed)
+}
+
+/// One log line saying how this run renders (issue #87: a blank window after login
+/// cannot be diagnosed without knowing whether software rendering really took effect).
+/// PCI ids and the three environment switches only; nothing personal.
+pub fn describe(cards: &[(String, String)]) -> String {
+    let flag = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
+    let ids: Vec<String> = cards.iter().map(|(v, d)| format!("{v}:{d}")).collect();
+    format!(
+        "rendering: software={} legacy={} cards=[{}] dmabuf_off={} compositing_off={} llvmpipe={}",
+        software_rendering_active(),
+        legacy_gpu_detected(),
+        ids.join(","),
+        flag("WEBKIT_DISABLE_DMABUF_RENDERER"),
+        flag("WEBKIT_DISABLE_COMPOSITING_MODE"),
+        flag("LIBGL_ALWAYS_SOFTWARE"),
+    )
 }
 
 /// Did the GPU check find an old GPU (so `auto` already renders in software)?
@@ -202,7 +219,7 @@ pub fn apply_gstreamer_env() {
 #[cfg(test)]
 mod tests {
     use super::{
-        disable_dmabuf, drm_cards, drm_vendors, legacy_gpu, sanitize_rendering,
+        describe, disable_dmabuf, drm_cards, drm_vendors, legacy_gpu, sanitize_rendering,
         use_software_rendering, va_decoders_off,
     };
 
@@ -315,5 +332,19 @@ mod tests {
         assert!(v
             .split(',')
             .all(|e| e.ends_with(":NONE") && !e.contains(' ')));
+    }
+
+    #[test]
+    fn describe_names_the_cards_and_switches_without_anything_personal() {
+        let line = describe(&[card("0x8086", "0x0046"), card("0x10de", "0x1c82")]);
+        assert!(line.starts_with("rendering: software="), "{line}");
+        assert!(
+            line.contains("cards=[0x8086:0x0046,0x10de:0x1c82]"),
+            "{line}"
+        );
+        assert!(
+            line.contains("compositing_off=") && line.contains("llvmpipe="),
+            "{line}"
+        );
     }
 }

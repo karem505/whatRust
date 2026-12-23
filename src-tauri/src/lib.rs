@@ -291,6 +291,10 @@ pub fn run() {
             // way to see notification failures on a Windows GUI build with no
             // console. See dlog.rs.
             dlog::init();
+            #[cfg(target_os = "linux")]
+            dlog::log(&gpu::describe(&gpu::drm_cards(std::path::Path::new(
+                "/sys/class/drm",
+            ))));
             #[cfg(target_os = "macos")]
             dlog::log(if scrollers_forced {
                 "scrollers: forced overlay (AppleShowScrollBars=WhenScrolling in app domain)"

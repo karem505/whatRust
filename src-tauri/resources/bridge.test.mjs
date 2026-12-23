@@ -1081,7 +1081,17 @@ async function testAttachMenuFoundByIconTitleInANonEnglishUi() {
   }
 }
 
+async function testBlankWindowProbeLogsStructuralFactsOnly() {
+  console.log("blank-window probe logs structure, never text (#87)");
+  const h = makeHarness();
+  assert(typeof h.window.__whatrustProbe === "function", "probe is exposed");
+  h.window.__whatrustProbe("20s");
+  const line = h.invocations.filter((x) => x.cmd === "dlog").map((x) => x.args.msg).find((m) => m.startsWith("probe 20s:"));
+  assert(line && /ready=complete/.test(line) && /pane=0/.test(line) && /inner=/.test(line), "probe line has the facts: " + line);
+}
+
 const tests = [
+  testBlankWindowProbeLogsStructuralFactsOnly,
   testAttachMenuFoundByIconTitleInANonEnglishUi,
   testMenuEntryIsClickedAsSoonAsTheMenuRenders,
   testElementsOnThePageBeforeTheMenuAreNeverClicked,

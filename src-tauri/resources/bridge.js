@@ -334,6 +334,29 @@
     }
   } catch (e) {}
 
+  // 0b) Blank-window probe (issue #87). A window that stays blank after login looks the
+  //     same whether the page never built the chat list, built it but never painted it,
+  //     or sits in a zero-size / hidden view. Log one line of structural facts (no text,
+  //     no names) 20 s and 90 s after load, so a reporter's log tells the three apart.
+  try {
+    window.__whatrustProbe = function (tag) {
+      var kids = -1;
+      try { var app = document.getElementById("app"); kids = app ? app.childElementCount : -2; } catch (e) {}
+      var msg = "probe " + tag + ": ready=" + document.readyState +
+        " vis=" + document.visibilityState +
+        " inner=" + window.innerWidth + "x" + window.innerHeight +
+        " pane=" + (document.querySelector("#pane-side") ? 1 : 0) +
+        " qr=" + (document.querySelector("canvas[aria-label]") ? 1 : 0) +
+        " appKids=" + kids +
+        " sw=" + ((navigator.serviceWorker && navigator.serviceWorker.controller) ? 1 : 0);
+      invoke("dlog", { msg: msg });
+    };
+    if (window.self === window.top) {
+      setTimeout(function () { window.__whatrustProbe("20s"); }, 20000);
+      setTimeout(function () { window.__whatrustProbe("90s"); }, 90000);
+    }
+  } catch (e) {}
+
   // 1) Client Hints shim — navigator.userAgentData is undefined in WebKit
   //    (WebKitGTK on Linux, WKWebView on macOS), which WhatsApp's capability
   //    check can trip over. On Windows WebView2 is Chromium: userAgentData is
