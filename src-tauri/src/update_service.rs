@@ -267,8 +267,22 @@ pub fn check_now(app: &AppHandle) {
 // ---- installing ---------------------------------------------------------------------------------
 
 fn quit(app: &AppHandle) {
+    // Called from worker threads. On macOS restoring the panel geometry sends
+    // `setFrame:display:` to an NSWindow, which AppKit allows on the main thread only
+    // (issue #172).
     #[cfg(target_os = "macos")]
-    crate::menubar::restore_all(app);
+    {
+        let ui = app.clone();
+        if app
+            .run_on_main_thread(move || {
+                crate::menubar::restore_all(&ui);
+                ui.exit(0);
+            })
+            .is_ok()
+        {
+            return;
+        }
+    }
     app.exit(0);
 }
 
