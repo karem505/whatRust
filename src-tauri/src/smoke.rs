@@ -257,6 +257,7 @@ pub fn start(app: &AppHandle) {
                 "Verificação do envio ao Windows; nenhum contato recebeu mensagem.",
                 None,
                 crate::notify::Source::Test,
+                None,
             );
             for _ in 0..20 {
                 if app

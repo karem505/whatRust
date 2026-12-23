@@ -346,6 +346,7 @@ pub fn test_notification(window: Webview, app: AppHandle) -> Result<String, Stri
         tr("Se você está vendo este aviso, o Windows exibiu o teste.").as_ref(),
         None,
         notify::Source::Test,
+        None,
     );
     Ok(tr("Teste solicitado. Confira o banner e a central do Windows; aceitação não confirma exibição.").into_owned())
 }

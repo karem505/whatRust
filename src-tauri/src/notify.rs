@@ -262,6 +262,7 @@ pub fn from_page(
     body: &str,
     icon: Option<&str>,
     epoch: Option<u64>,
+    notif: Option<u32>,
 ) {
     let recent = app.state::<Recent>();
     if epoch.is_some_and(|e| e != recent.epoch()) {
@@ -275,7 +276,7 @@ pub fn from_page(
         crate::dlog::log("notification: stale page event suppressed after lock transition");
         return;
     }
-    from_account(app, label, title, body, icon, Source::Page);
+    from_account(app, label, title, body, icon, Source::Page, notif);
 }
 /// Advance again on unlock so work detected during initial locked startup
 /// cannot become deliverable merely because authentication just completed.
@@ -292,6 +293,7 @@ pub fn from_account(
     body: &str,
     icon: Option<&str>,
     source: Source,
+    notif: Option<u32>,
 ) {
     from_event(
         app,
@@ -303,6 +305,7 @@ pub fn from_account(
         &event_id(),
         false,
         None,
+        notif,
     );
 }
 
@@ -317,7 +320,11 @@ pub fn from_event(
     identity: &str,
     active: bool,
     muted: Option<bool>,
+    notif: Option<u32>,
 ) {
+    // The page id is only used by the macOS click path.
+    #[cfg(windows)]
+    let _ = notif;
     #[cfg(windows)]
     let focused = crate::sessions::account_focused(app, label);
     #[cfg(not(windows))]
@@ -383,7 +390,7 @@ pub fn from_event(
             label,
             &id,
             identity,
-            os_notify(app, &title, &body, icon.as_deref()),
+            os_notify(app, Some(label), notif, &title, &body, icon.as_deref()),
         );
     }
 }
@@ -426,7 +433,7 @@ pub fn unread_increased(app: &AppHandle, label: &str, n: u32) {
         });
         if unread {
             let (t, b) = fallback_text(n);
-            from_account(&app, &label, &t, &b, None, Source::UnreadFallback);
+            from_account(&app, &label, &t, &b, None, Source::UnreadFallback, None);
         }
     });
 }
@@ -466,6 +473,7 @@ pub fn visual_signal(
             &format!("visual:{identity}"),
             active,
             muted,
+            None,
         );
     });
 }
@@ -514,7 +522,7 @@ pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Pa
     );
     #[cfg(not(windows))]
     {
-        let _ = os_notify(app, title, body, icon);
+        let _ = os_notify(app, None, None, title, body, icon);
     }
 }
 
@@ -538,7 +546,14 @@ fn desktop_entry(flatpak_id: Option<&str>, appimage: bool) -> String {
 /// desktop file (`desktop-entry`), uses normal urgency and the instant-message
 /// category. The notification plugin sends none of these.
 #[cfg(target_os = "linux")]
-fn os_notify(_app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> bool {
+fn os_notify(
+    _app: &AppHandle,
+    _label: Option<&str>,
+    _notif: Option<u32>,
+    title: &str,
+    body: &str,
+    icon: Option<&Path>,
+) -> bool {
     use notify_rust::{Hint, Notification, Urgency};
     let mut n = Notification::new();
     n.appname("whatRust")
@@ -563,15 +578,76 @@ fn os_notify(_app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> 
     }
 }
 
-/// macOS: the notification plugin.
+/// macOS: send the banner ourselves, through notify-rust, so the click can be
+/// answered. The notification plugin shows it and drops the handle, and on macOS
+/// dropping the handle is what sends it, so a click reached nothing. Here the
+/// handle is kept on a thread: a click brings that account's window forward and
+/// asks the page to run the notification's own click handler, which is what
+/// opens the conversation the message came from.
 #[cfg(target_os = "macos")]
-fn os_notify(app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> bool {
-    use tauri_plugin_notification::NotificationExt;
-    let mut b = app.notification().builder().title(title).body(body);
-    if let Some(p) = icon {
-        b = b.icon(p.to_string_lossy());
+fn os_notify(
+    app: &AppHandle,
+    label: Option<&str>,
+    notif: Option<u32>,
+    title: &str,
+    body: &str,
+    icon: Option<&Path>,
+) -> bool {
+    use notify_rust::Notification;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // One blocked thread per banner is only fine while they are clicked. Past
+    // the cap, banners are sent without waiting, so a night of messages cannot
+    // leave hundreds of threads parked on notifications nobody touched.
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+    const MAX_WAITING: usize = 8;
+
+    let mut n = Notification::new();
+    n.appname("whatRust").summary(title).body(body);
+    match icon {
+        Some(p) => n.icon(&p.to_string_lossy()),
+        None => n.auto_icon(),
+    };
+    if crate::settings::load(app).notification_sound {
+        // notify-rust sends a silent banner unless a sound is named, which is
+        // what the notification plugin did for us before.
+        n.sound_name("default");
     }
-    b.show().is_ok()
+    // Ties the banner to whatRust in Notification Center, as the plugin did.
+    let _ = notify_rust::set_application(&app.config().identifier);
+
+    let waiting = WAITING.load(Ordering::Relaxed) < MAX_WAITING;
+    if waiting {
+        WAITING.fetch_add(1, Ordering::Relaxed);
+    }
+    let app = app.clone();
+    let label = label.map(str::to_string);
+    std::thread::spawn(move || {
+        if !waiting {
+            // Dropping the handle sends the banner without waiting for a click.
+            let _ = n.show();
+            return;
+        }
+        let Ok(handle) = n.show() else {
+            WAITING.fetch_sub(1, Ordering::Relaxed);
+            return;
+        };
+        let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+            if !matches!(response, notify_rust::NotificationResponse::Default) {
+                return;
+            }
+            let Some(label) = label.as_deref() else {
+                return;
+            };
+            crate::window::show_for_notification(&app, label);
+            if let (Some(id), Some(view)) = (notif, app.get_webview(label)) {
+                let _ = view.eval(&format!(
+                    "window.__whatrustNotifClick&&window.__whatrustNotifClick({id});"
+                ));
+            }
+        });
+        WAITING.fetch_sub(1, Ordering::Relaxed);
+    });
+    true
 }
 #[derive(Clone)]
 #[cfg(windows)]
@@ -659,6 +735,7 @@ fn deliver_held(app: &AppHandle, held: crate::native_icon::Held, icon: Option<St
             Source::WebView2,
             &held.identity,
             false,
+            None,
             None,
         );
     });
