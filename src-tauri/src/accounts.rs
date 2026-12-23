@@ -437,6 +437,21 @@ mod tests {
         assert_eq!(f.accounts.len(), 3);
     }
 
+    /// Issue #202: a removed account's per-account settings live in its own entry and its
+    /// id is never handed out again, so the next account starts from the defaults.
+    #[test]
+    fn removed_account_settings_do_not_transfer_to_the_next_one() {
+        let mut f = AccountsFile::default();
+        let b = add(&mut f, "B");
+        set_notifications(&mut f, &b.id, false).unwrap();
+        remove(&mut f, &b.id).unwrap();
+        let c = add(&mut f, "C");
+        assert_ne!(c.id, b.id);
+        assert!(c.notifications);
+        assert!(!f.accounts.iter().any(|a| a.id == b.id));
+        assert!(notifications_on(&f, &window_label(&c.id)));
+    }
+
     #[test]
     fn added_account_has_non_nil_store_uuid() {
         let mut f = AccountsFile::default();
