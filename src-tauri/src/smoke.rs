@@ -479,6 +479,7 @@ pub fn start(app: &AppHandle) {
                 "Conversão de ícone atrasada".into(),
                 None,
                 Some(stale),
+                None,
             );
             result.push(json!({"test":"stale_page_icon_notification_not_replayed_after_unlock","pass":app.state::<crate::notify::Recent>().records().first().is_some_and(|n|n.status=="suppressed"&&n.reason.as_deref()==Some("locked"))}));
             crate::dlog::log("smoke: disable_lock_requires_current_password");

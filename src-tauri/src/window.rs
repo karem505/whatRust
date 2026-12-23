@@ -62,6 +62,8 @@ fn safari_ua(macos_major: u64) -> String {
 const BRIDGE_JS: &str = include_str!("../resources/bridge.js");
 /// Hides WhatsApp's "get the desktop app" prompts (issue #83, upsell.js).
 const UPSELL_JS: &str = include_str!("../resources/upsell.js");
+/// Draggable divider between WhatsApp's chat list and conversation pane.
+const SIDEBAR_RESIZE_JS: &str = include_str!("../resources/sidebar-resize.js");
 /// Opens (or closes) the privacy blur panel in an account page (privacy.js).
 #[cfg(windows)]
 pub(crate) const PRIVACY_PANEL_JS: &str =
@@ -155,8 +157,10 @@ macro_rules! account_webview {
             // bridge.js mutes WhatsApp's own alert tones and reads this before
             // the page's sound modules create their Audio elements.
             .initialization_script(format!(
-                "window.__whatrustSound={};",
-                sound_on($app, &$label)
+                "window.__whatrustSound={};window.__whatrustSoundVolume={};window.__whatrustCallVolume={};",
+                sound_on($app, &$label),
+                media_volume(crate::settings::load($app).notification_volume),
+                media_volume(crate::settings::load($app).call_volume)
             ))
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
@@ -168,6 +172,11 @@ macro_rules! account_webview {
             })
             .initialization_script(MEDIA_JS)
             .initialization_script(include_str!("../resources/privacy.js"))
+            .initialization_script(if crate::settings::load($app).sidebar_resize {
+                SIDEBAR_RESIZE_JS
+            } else {
+                ""
+            })
             .initialization_script(if crate::settings::load($app).hide_app_banner {
                 UPSELL_JS
             } else {
@@ -329,6 +338,57 @@ macro_rules! account_webview {
 /// cancelled the Save As dialog) records the request as failed without telling
 /// anyone.
 fn finish_download(
+    webview: &tauri::Webview,
+    url: &tauri::Url,
+    success: bool,
+    path: Option<std::path::PathBuf>,
+    quiet: bool,
+) {
+    // Issue #160: with the option on, unpack a finished ZIP next to where it was
+    // saved and delete the archive. Extraction runs off the download callback so
+    // a large media bundle cannot stall the webview.
+    if success {
+        let target = path.clone().or_else(|| {
+            webview
+                .app_handle()
+                .state::<crate::downloads::Downloads>()
+                .requested_path(url.as_str())
+        });
+        if let Some(zip) = target.as_deref() {
+            if crate::downloads::is_zip(zip)
+                && crate::settings::load(webview.app_handle()).auto_extract_zips
+            {
+                let webview = webview.clone();
+                let url = url.clone();
+                let path = zip.to_path_buf();
+                std::thread::spawn(move || {
+                    let dir = path
+                        .parent()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_else(std::env::temp_dir);
+                    match crate::downloads::extract_zip(&path, &dir) {
+                        Ok(n) => {
+                            crate::dlog::log(&format!(
+                                "download: auto-extracted {n} file(s) from a ZIP"
+                            ));
+                            record_download(&webview, &url, true, Some(dir), quiet);
+                        }
+                        Err(e) => {
+                            crate::dlog::log(&format!(
+                                "download: ZIP extraction failed, keeping archive: {e}"
+                            ));
+                            record_download(&webview, &url, true, Some(path), quiet);
+                        }
+                    }
+                });
+                return;
+            }
+        }
+    }
+    record_download(webview, url, success, path, quiet);
+}
+
+fn record_download(
     webview: &tauri::Webview,
     url: &tauri::Url,
     success: bool,
@@ -878,16 +938,23 @@ fn sound_on(app: &AppHandle, label: &str) -> bool {
         && accounts::notifications_on(&accounts::load(app), label)
 }
 
-/// Apply the notification-sound setting to every open account page, so the
-/// toggle in Settings takes effect without reloading WhatsApp. Pages that are
+/// A volume in percent as the page's media elements take it: 0 to 1.
+fn media_volume(percent: u32) -> f64 {
+    f64::from(percent.min(100)) / 100.0
+}
+
+/// Apply the notification sound and both volumes to every open account page, so a
+/// change in Settings takes effect without reloading WhatsApp. Pages that are
 /// not open read the same value from their initialization script. An account
 /// with notifications off stays silent whatever the global value is.
-pub fn apply_notification_sound(app: &AppHandle, global: bool) {
+pub fn apply_notification_sound(app: &AppHandle, settings: &crate::settings::Settings) {
+    let level = media_volume(settings.notification_volume);
+    let calls = media_volume(settings.call_volume);
     for a in accounts::load(app).accounts {
-        let on = global && a.notifications;
+        let on = settings.notification_sound && a.notifications;
         if let Some(v) = app.get_webview(&accounts::window_label(&a.id)) {
             let _ = v.eval(format!(
-                "window.__whatrustSetNotificationSound&&window.__whatrustSetNotificationSound({on});"
+                "window.__whatrustSetNotificationSound&&window.__whatrustSetNotificationSound({on},{level},{calls});"
             ));
         }
     }
@@ -1652,21 +1719,28 @@ fn apply_isolation<'a>(
     }
 }
 
+/// Pure macOS gate for WKWebView's `data_store_identifier`: macOS 14 introduced
+/// `WKWebsiteDataStore(forIdentifier:)`, so older systems cannot keep per-account
+/// sessions apart. Kept free of AppKit so the rule is unit-tested on every host.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn isolation_supported_from_version(major: isize) -> bool {
+    major >= 14
+}
+
 /// Whether the platform can isolate additional accounts. macOS needs >= 14 for
 /// `data_store_identifier`. Linux/Windows always can. Returns an `Err` message
 /// suitable for surfacing in the Accounts UI.
 pub fn ensure_isolation_supported() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
-        // data_store_identifier requires macOS >= 14.
-        let required = NSOperatingSystemVersion {
-            majorVersion: 14,
-            minorVersion: 0,
-            patchVersion: 0,
-        };
-        let ok = NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(required);
-        if ok {
+        use objc2_foundation::NSProcessInfo;
+        // data_store_identifier requires macOS >= 14. Read the major version
+        // directly so the check shares the pure, tested rule above and keeps
+        // working with macOS's year-based version numbering (26, 27, ...).
+        let major = NSProcessInfo::processInfo()
+            .operatingSystemVersion()
+            .majorVersion;
+        if isolation_supported_from_version(major) {
             Ok(())
         } else {
             Err("Multiple accounts require macOS 14 or newer.".into())
@@ -1993,6 +2067,7 @@ fn enable_media_windows(webview: tauri::webview::PlatformWebview, app: AppHandle
                     &identity,
                     false,
                     None,
+                    None,
                 );
                 Ok(())
             },
@@ -2247,10 +2322,10 @@ fn open_settings_legacy(app: &AppHandle) {
 mod tests {
     use super::{
         base64_encode, drop_ack_failed, drop_msg_begin, drop_msg_chunk_prefix_parts,
-        drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin, mime_for,
-        plan_drop, run_drop_queue, safari_ua, stream_chunks, summarize_skips, toggle_decision,
-        DropSkips, StreamAbort, ToggleAct, CHUNKS_PER_EVAL, DROP_CHUNK_BYTES,
-        DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
+        drop_msg_commit, drop_msg_end, ensure_download_destination, is_whatsapp_origin,
+        isolation_supported_from_version, mime_for, plan_drop, run_drop_queue, safari_ua,
+        stream_chunks, summarize_skips, toggle_decision, DropSkips, StreamAbort, ToggleAct,
+        CHUNKS_PER_EVAL, DROP_CHUNK_BYTES, DROP_MSG_CHUNK_SUFFIX_PARTS, MAX_DROP_FILES,
     };
 
     #[test]
@@ -2274,6 +2349,16 @@ mod tests {
                 (42, std::path::PathBuf::from("second-small.mp4")),
             ]
         );
+    }
+
+    #[test]
+    fn per_account_isolation_needs_macos_14_including_year_numbered_releases() {
+        assert!(!isolation_supported_from_version(12));
+        assert!(!isolation_supported_from_version(13));
+        assert!(isolation_supported_from_version(14));
+        assert!(isolation_supported_from_version(15));
+        assert!(isolation_supported_from_version(26));
+        assert!(isolation_supported_from_version(27));
     }
 
     #[cfg(not(target_os = "macos"))]

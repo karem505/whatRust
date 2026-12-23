@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
-const LANGS = ["pt-BR", "en", "es", "ar", "id"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "show_unread_counts", "show_profile_picker"];
+const LANGS = ["pt-BR", "en", "es", "ar", "id", "tr"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
@@ -69,6 +69,15 @@ function showNotificationSound() {
   sub.textContent = notificationSoundFile ? notificationSoundFile.split(/[\\/]/).pop() : "Som padrão do Windows";
   sub.title = notificationSoundFile || "";
   document.getElementById("reset_notification_sound").disabled = !notificationSoundFile;
+}
+
+const VOLUMES = ["notification_volume", "call_volume"];
+
+function showVolumes() {
+  document.getElementById("notification_volume").disabled = !document.getElementById("notification_sound").checked;
+  for (const id of VOLUMES) {
+    document.getElementById(id + "_value").textContent = document.getElementById(id).value + "%";
+  }
 }
 
 async function chooseNotificationSound() {
@@ -149,9 +158,13 @@ async function exportBackup() {
 
 async function importBackup() {
   try {
-    const added = await invoke("import_backup");
-    if (added === null || added === undefined) return;
+    const result = await invoke("import_backup");
+    if (result === null || result === undefined) return;
     await load();
+    const added = result.added || 0;
+    if (result.warnings && result.warnings.length) {
+      await Dlg.alert(result.warnings.join("\n\n"), { title: t("Backup restaurado ✓") });
+    }
     if (added > 0 && await Dlg.confirm(t("Backup restaurado. {0} conta(s) nova(s) abrem após reiniciar e pedem o QR code.", [added]), { title: "Reiniciar agora?", okLabel: "Reiniciar" })) {
       await invoke("restart_app");
     } else {
@@ -163,6 +176,12 @@ async function importBackup() {
 async function load() {
   const s = await invoke("get_settings");
   setMacRows(s.platform === "macos");
+  // Extra accounts need WKWebView's isolated data stores (macOS 14+). On older
+  // Macs the backend refuses the add, so say why up front and disable the row.
+  accountsSupported = s.accounts_supported !== false;
+  document.getElementById("macos-note").hidden = accountsSupported;
+  document.getElementById("new_account_name").disabled = !accountsSupported;
+  document.getElementById("add_account").disabled = !accountsSupported;
   // Title bar (Linux): auto hides it on tiling window managers like Hyprland.
   document.getElementById("theme").value = ["light", "dark"].includes(s.theme) ? s.theme : "system";
   document.getElementById("title_bar_row").hidden = s.platform !== "linux";
@@ -225,6 +244,8 @@ async function load() {
   document.getElementById("notification_sound_file_row").hidden = s.platform !== "windows";
   notificationSoundFile = s.notification_sound_file || null;
   showNotificationSound();
+  for (const id of VOLUMES) document.getElementById(id).value = s[id] ?? 100;
+  showVolumes();
   showIcon(!!s.custom_icon);
   loadProxy(s);
 }
@@ -285,6 +306,7 @@ async function save() {
   s.language = document.getElementById("language").value;
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
+  for (const id of VOLUMES) s[id] = Number(document.getElementById(id).value);
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
   s.quiet_start = document.getElementById("quiet_start").value || "22:00";
   s.quiet_end = document.getElementById("quiet_end").value || "08:00";
@@ -319,6 +341,7 @@ async function save() {
 
 // --- Accounts ---
 let accountsBusy = false;
+let accountsSupported = true;
 
 async function accountAction(action) {
   if (accountsBusy) return;
@@ -334,8 +357,8 @@ async function accountAction(action) {
     note.textContent = String(error);
   } finally {
     accountsBusy = false;
-    document.getElementById('new_account_name').disabled = false;
-    document.getElementById('add_account').disabled = false;
+    document.getElementById('new_account_name').disabled = !accountsSupported;
+    document.getElementById('add_account').disabled = !accountsSupported;
     document.getElementById('startup_account').disabled = false;
     await loadAccounts();
   }
@@ -481,6 +504,127 @@ async function addAccount() {
   });
 }
 
+// --- Problems (GitHub issues) ---
+// Fetched only when Refresh is clicked (never on opening Settings). Switching tabs
+// reuses the in-memory result, so there is no polling and no extra requests.
+
+const issueCache = { open: null, closed: null };
+let currentIssueState = "open";
+let issueRequest = 0;
+// Nothing is fetched until the user clicks Refresh: opening Settings must not
+// contact GitHub by itself.
+let issuesRequested = false;
+
+function issueDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat(I18n.locale(), { dateStyle: "medium" }).format(d);
+  } catch (e) {
+    return d.toLocaleDateString();
+  }
+}
+
+function issueMatches(issue, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const labels = (issue.labels || []).map((l) => l.name);
+  return [`#${issue.number}`, issue.title, issue.author, ...labels]
+    .some((v) => String(v || "").toLowerCase().includes(q));
+}
+
+function renderIssues(error) {
+  const list = document.getElementById("issues_list");
+  const note = document.getElementById("issues_note");
+  if (!list || !note) return;
+  list.replaceChildren();
+  const items = issueCache[currentIssueState];
+  if (items === null) {
+    note.textContent = issuesRequested
+      ? t("Carregando issues…")
+      : t("Clique em Atualizar para carregar as issues do GitHub.");
+    return;
+  }
+  const shown = items.filter((issue) =>
+    issueMatches(issue, document.getElementById("issues_filter").value));
+  note.textContent = error || (shown.length ? "" : t("Nenhuma issue encontrada."));
+  for (const issue of shown) {
+    const li = document.createElement("li");
+    li.className = "issue";
+    const link = document.createElement("a");
+    link.href = issue.url || `https://github.com/karem505/whatRust/issues/${issue.number}`;
+    link.textContent = `#${issue.number} ${issue.title}`;
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      invoke("open_issue", { number: issue.number }).catch((err) => flash(String(err)));
+    });
+    li.appendChild(link);
+
+    const meta = document.createElement("span");
+    meta.className = "issue-meta";
+    const parts = [];
+    if (issue.author) parts.push(t("por {0}", [issue.author]));
+    const when = issueDate(issue.created_at);
+    if (when) parts.push(when);
+    parts.push(t("{0} comentários", [issue.comments]));
+    meta.textContent = parts.join(" · ");
+    li.appendChild(meta);
+
+    if (issue.labels && issue.labels.length) {
+      const labels = document.createElement("span");
+      labels.className = "issue-labels";
+      for (const item of issue.labels) {
+        const tag = document.createElement("span");
+        tag.className = "issue-label";
+        tag.textContent = item.name;
+        if (/^[0-9a-f]{6}$/i.test(item.color || "")) {
+          tag.style.borderColor = `#${item.color}`;
+          tag.style.backgroundColor = `#${item.color}22`;
+        }
+        labels.appendChild(tag);
+      }
+      li.appendChild(labels);
+    }
+    list.appendChild(li);
+  }
+}
+
+async function loadIssues(refresh) {
+  issuesRequested = true;
+  const state = currentIssueState;
+  const request = ++issueRequest;
+  if (refresh) {
+    issueCache.open = null;
+    issueCache.closed = null;
+  } else if (issueCache[state]) {
+    renderIssues();
+    return;
+  }
+  issueCache[state] = null;
+  renderIssues();
+  try {
+    const items = await invoke("get_issues", { state, refresh: Boolean(refresh) });
+    if (request !== issueRequest) return;
+    issueCache[state] = items;
+    renderIssues();
+  } catch (e) {
+    if (request !== issueRequest) return;
+    issueCache[state] = [];
+    renderIssues(t("Não foi possível carregar as issues: {0}", [String(e)]));
+  }
+}
+
+function setIssuesTab(state) {
+  if (state === currentIssueState) return;
+  currentIssueState = state;
+  for (const [name, button] of [["open", "issues_tab_open"], ["closed", "issues_tab_closed"]]) {
+    document.getElementById(button).setAttribute("aria-selected", String(name === state));
+  }
+  document.getElementById("issues_filter").value = "";
+  if (issuesRequested) loadIssues(false);
+  else renderIssues();
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   // The macOS rows stay hidden until load() knows the platform.
   document.getElementById("menubar_only").addEventListener("change", syncMenuBarIconRow);
@@ -507,6 +651,32 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("add_account").addEventListener("click", addAccount);
   renderContributors();
+  document.getElementById("issues_refresh").addEventListener("click", () => loadIssues(true));
+  document.getElementById("issues_tab_open").addEventListener("click", () => setIssuesTab("open"));
+  document.getElementById("issues_tab_closed").addEventListener("click", () => setIssuesTab("closed"));
+  document.getElementById("issues_filter").addEventListener("input", () => renderIssues());
+  document.getElementById("issues_new").addEventListener("click", () => {
+    document.getElementById("issues_form").hidden = false;
+    document.getElementById("issue_title").focus();
+  });
+  document.getElementById("issue_cancel").addEventListener("click", () => {
+    document.getElementById("issues_form").hidden = true;
+  });
+  document.getElementById("issues_form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await invoke("open_new_issue", {
+        title: document.getElementById("issue_title").value,
+        body: document.getElementById("issue_body").value,
+        labels: document.getElementById("issue_labels").value,
+      });
+      document.getElementById("issues_form").hidden = true;
+      flash(t("O GitHub foi aberto. Envie a issue por lá e clique em Atualizar."), 6000);
+    } catch (err) {
+      flash(String(err), 6000);
+    }
+  });
+  renderIssues();
   document.getElementById('startup_account').addEventListener('change', event => {
     const id = event.target.value;
     accountAction(() => invoke('set_default_account', { id }));
@@ -520,6 +690,12 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("reset_download_dir").addEventListener("click", resetDownloadDir);
   document.getElementById("choose_notification_sound").addEventListener("click", chooseNotificationSound);
   document.getElementById("reset_notification_sound").addEventListener("click", resetNotificationSound);
+  document.getElementById("notification_sound").addEventListener("change", showVolumes);
+  // Like zoom, a volume applies at once: on release, not while dragging.
+  for (const id of VOLUMES) {
+    document.getElementById(id).addEventListener("input", showVolumes);
+    document.getElementById(id).addEventListener("change", save);
+  }
   document.getElementById("choose_icon").addEventListener("click", chooseIcon);
   document.getElementById("reset_icon").addEventListener("click", resetIcon);
   // Zoom saves on change rather than on Save: picking a size you cannot see the

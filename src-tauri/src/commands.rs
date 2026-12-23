@@ -33,6 +33,7 @@ pub fn notify(
     body: String,
     icon: Option<String>,
     epoch: Option<u64>,
+    id: Option<String>,
 ) {
     if crate::integration::remote(&window).is_err() {
         return;
@@ -40,7 +41,21 @@ pub fn notify(
     // issue #3 diagnostics: confirm the command is actually reached from the
     // injected bridge. No message content is logged (PII).
     crate::dlog::log("commands::notify invoked");
-    crate::notify::from_page(&app, window.label(), &title, &body, icon.as_deref(), epoch);
+    // The page's own handle for the notification (`n1`, `n2`...): nothing else.
+    let id = id.filter(|i| {
+        i.len() <= 16
+            && i.strip_prefix('n')
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    });
+    crate::notify::from_page(
+        &app,
+        window.label(),
+        &title,
+        &body,
+        icon.as_deref(),
+        epoch,
+        id.as_deref(),
+    );
 }
 
 /// The sender's picture for a notification WebView2 raised itself (Windows
@@ -198,6 +213,9 @@ pub struct SettingsView {
     /// Whether the single-window option is offered (not on Windows, where it is
     /// always on; not on macOS < 14, which stays single-account).
     pub single_window_supported: bool,
+    /// Whether additional accounts can be added: macOS < 14 cannot give them an
+    /// isolated WKWebsiteDataStore, so the Accounts add row is disabled there.
+    pub accounts_supported: bool,
 }
 
 #[tauri::command]
@@ -224,6 +242,7 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         single_window_active: crate::sessions::enabled(),
         single_window_supported: !cfg!(windows)
             && crate::window::ensure_isolation_supported().is_ok(),
+        accounts_supported: crate::window::ensure_isolation_supported().is_ok(),
     })
 }
 
@@ -267,8 +286,13 @@ pub fn set_settings(
 struct Backup {
     app: String,
     format: u32,
+    #[serde(default = "legacy_backup_schema_version")]
+    schema_version: u32,
+    #[serde(default)]
+    app_version: String,
     settings: Settings,
     accounts: Vec<BackupAccount>,
+    #[serde(default)]
     startup_account: Option<String>,
 }
 #[derive(Serialize, serde::Deserialize)]
@@ -280,6 +304,57 @@ struct BackupAccount {
 const BACKUP_APP: &str = "whatRust";
 const BACKUP_MAX_BYTES: u64 = 1 << 20;
 const ACCOUNT_NAME_MAX: usize = 64;
+/// Current backup schema. Backups from before the field existed are schema 1;
+/// a backup newer than this could carry keys this build cannot understand.
+const BACKUP_SCHEMA_VERSION: u32 = 2;
+
+fn legacy_backup_schema_version() -> u32 {
+    1
+}
+
+/// Result of a successful restore, so the settings UI can show what changed.
+#[derive(Debug, Serialize)]
+pub struct ImportOutcome {
+    /// Accounts created by the backup (they need a QR login after a restart).
+    pub added: usize,
+    /// Settings that were skipped or reset because this version/OS cannot
+    /// honour them. Empty when the backup applied as-is.
+    pub warnings: Vec<String>,
+}
+
+/// Reset options that only work on the OS/version that wrote the backup.
+fn sanitize_backup_settings(mut settings: Settings, warnings: &mut Vec<String>) -> Settings {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mac_only = settings.menubar_only || settings.hide_dock_icon || !settings.menu_bar_icon;
+        if mac_only {
+            settings.menubar_only = false;
+            settings.hide_dock_icon = false;
+            settings.menu_bar_icon = true;
+            warnings.push(tr("Opções exclusivas do macOS foram ignoradas neste sistema.").into());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if settings.menubar_only && !crate::menubar::supported() {
+        settings.menubar_only = false;
+        warnings.push(
+            tr("O modo somente barra de menus exige macOS 14 ou superior e foi desativado.").into(),
+        );
+    }
+    if settings.single_window && crate::window::ensure_isolation_supported().is_err() {
+        settings.single_window = false;
+        warnings
+            .push(tr("O modo de janela única exige macOS 14 ou superior e foi desativado.").into());
+    }
+    if settings.proxy_mode != crate::proxy::MODE_OFF && !crate::proxy::engine_supported() {
+        settings.proxy_mode = crate::proxy::MODE_OFF.into();
+        warnings.push(
+            tr("O proxy exige macOS 14 (Sonoma) ou superior e foi desativado no backup restaurado.")
+                .into(),
+        );
+    }
+    settings
+}
 
 /// Save settings + account list to a JSON file the user picks. `false` = cancelled.
 #[tauri::command]
@@ -292,6 +367,8 @@ pub async fn export_backup(window: tauri::Webview, app: tauri::AppHandle) -> Res
     let backup = Backup {
         app: BACKUP_APP.into(),
         format: 1,
+        schema_version: BACKUP_SCHEMA_VERSION,
+        app_version: env!("CARGO_PKG_VERSION").into(),
         settings: crate::settings::load(&app),
         accounts: f
             .accounts
@@ -322,24 +399,42 @@ pub async fn export_backup(window: tauri::Webview, app: tauri::AppHandle) -> Res
     Ok(true)
 }
 
-/// Apply a backup to `stored` settings and `f`: returns the settings to save and
-/// how many accounts were added. Existing accounts (same id) are renamed and
-/// reordered; others are added with a fresh profile (they need a QR login).
+/// Apply a backup to `stored` settings and `f`: returns the settings to save,
+/// how many accounts were added and any settings that had to be skipped.
+/// Existing accounts (same id) are renamed and reordered; others are added with
+/// a fresh profile (they need a QR login).
 fn merge_backup(
     backup: Backup,
     stored: &Settings,
     f: &mut accounts::AccountsFile,
-) -> Result<(Settings, usize), String> {
+) -> Result<(Settings, usize, Vec<String>), String> {
     if backup.app != BACKUP_APP || backup.format != 1 {
         return Err(tr("Este arquivo não é um backup do whatRust.").into());
     }
-    let mut settings = backup.settings.sanitized();
+    if backup.schema_version > BACKUP_SCHEMA_VERSION {
+        return Err(tr(
+            "Este backup foi criado por uma versão mais nova do whatRust. Atualize o aplicativo e tente novamente.",
+        )
+        .into());
+    }
+    let mut warnings = Vec::new();
+    if backup.schema_version < BACKUP_SCHEMA_VERSION {
+        warnings.push(
+            tr("O backup foi criado por uma versão anterior do whatRust; configurações ausentes receberam os padrões atuais.")
+                .into(),
+        );
+    }
+    let mut settings = sanitize_backup_settings(backup.settings, &mut warnings).sanitized();
     // Machine-specific: keep this computer's icon and download folder.
     settings.custom_icon = stored.custom_icon;
     settings.download_dir = stored.download_dir.clone();
     settings.notification_sound_file = stored.notification_sound_file.clone();
     let mut list = backup.accounts;
     list.sort_by_key(|a| a.order);
+    // Multiple accounts need macOS 14+ (data_store_identifier). On an older Mac
+    // keep the restored preferences but skip accounts this machine cannot add.
+    let can_add_accounts = crate::window::ensure_isolation_supported().is_ok();
+    let mut skipped_accounts = false;
     let mut order: Vec<String> = Vec::new();
     let mut added = 0;
     for a in list {
@@ -350,9 +445,18 @@ fn merge_backup(
         let id = if f.accounts.iter().any(|x| x.id == a.id) {
             accounts::rename(f, &a.id, &name)?;
             a.id
-        } else {
+        } else if can_add_accounts {
             added += 1;
             accounts::add(f, &name).id
+        } else {
+            if !skipped_accounts {
+                skipped_accounts = true;
+                warnings.push(
+                    tr("Contas novas foram ignoradas: várias contas exigem macOS 14 ou superior.")
+                        .into(),
+                );
+            }
+            continue;
         };
         if !order.contains(&id) {
             order.push(id);
@@ -371,16 +475,16 @@ fn merge_backup(
     {
         accounts::set_startup_account(f, &id)?;
     }
-    Ok((settings, added))
+    Ok((settings, added, warnings))
 }
 
-/// Restore a backup file the user picks. Returns `None` if cancelled, else the
-/// number of accounts added (they open after a restart).
+/// Restore a backup file the user picks. Returns `None` if cancelled, else what
+/// was applied so the UI can report skipped settings and added accounts.
 #[tauri::command]
 pub async fn import_backup(
     window: tauri::Webview,
     app: tauri::AppHandle,
-) -> Result<Option<usize>, String> {
+) -> Result<Option<ImportOutcome>, String> {
     if is_remote(&window) {
         return Err("forbidden".into());
     }
@@ -405,7 +509,8 @@ pub async fn import_backup(
     let backup: Backup = serde_json::from_slice(&bytes).map_err(|_| not_backup())?;
     let _guard = accounts::lock_mutations();
     let mut f = accounts::load(&app);
-    let (mut settings, added) = merge_backup(backup, &crate::settings::load(&app), &mut f)?;
+    let (mut settings, added, warnings) =
+        merge_backup(backup, &crate::settings::load(&app), &mut f)?;
     if added > 0 {
         crate::window::ensure_isolation_supported()?;
     }
@@ -420,7 +525,7 @@ pub async fn import_backup(
         crate::tray::rebuild_menu(&ui);
     })
     .map_err(|e| e.to_string())?;
-    Ok(Some(added))
+    Ok(Some(ImportOutcome { added, warnings }))
 }
 
 /// Relaunch the app (the proxy applies when webviews are created). Local
@@ -497,6 +602,59 @@ pub fn open_release_page(window: tauri::Webview, app: tauri::AppHandle) -> Resul
     Ok(())
 }
 
+/// Issues shown by Settings → Problems. `refresh` bypasses the in-memory cache;
+/// otherwise the first call for a tab fetches and later calls reuse the result.
+/// A read-only GitHub request, never a background poll.
+#[tauri::command]
+pub fn get_issues(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    state: String,
+    refresh: bool,
+) -> Result<Vec<crate::issues::Issue>, String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::list(&app, &state, refresh)
+}
+
+/// Open an issue from the list. The address is built here from the number, so
+/// the page can never make the app open an arbitrary site.
+#[tauri::command]
+pub fn open_issue(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    number: u64,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let url = crate::issues::issue_url(number)?;
+    crate::opener::open_url(&app, url);
+    Ok(())
+}
+
+/// Open GitHub's new-issue form with the title, body and labels prefilled. The
+/// user confirms there; whatRust never handles a GitHub token.
+#[tauri::command]
+pub fn open_new_issue(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    labels: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let url = crate::issues::new_issue_url(&title, &body, &labels)?;
+    crate::opener::open_url(&app, url);
+    Ok(())
+}
+
 /// Ask for a download folder with the system's folder picker. Returns the
 /// chosen path (already checked as writable), or `None` if cancelled. The UI
 /// saves it with the other settings. In the Flatpak the picker is the
@@ -541,8 +699,9 @@ pub async fn pick_notification_sound(
         .file()
         .set_title(tr("Som do aviso"))
         .add_filter(tr("Áudio"), crate::sound::EXTENSIONS);
-    let stored = crate::settings::load(&app).notification_sound_file;
+    let stored = crate::settings::load(&app);
     if let Some(dir) = stored
+        .notification_sound_file
         .as_deref()
         .and_then(|f| std::path::Path::new(f).parent())
         .filter(|d| d.is_dir())
@@ -557,7 +716,7 @@ pub async fn pick_notification_sound(
         return Err(tr("Esse arquivo de som não pode ser usado.").into());
     }
     let path = path.to_string_lossy().into_owned();
-    crate::sound::play(&path);
+    crate::sound::play(&path, stored.notification_volume);
     Ok(Some(path))
 }
 
@@ -978,7 +1137,7 @@ pub async fn set_account_notifications(
     let mut f = accounts::load(&app);
     accounts::set_notifications(&mut f, &id, on)?;
     accounts::save(&app, &f).map_err(|e| e.to_string())?;
-    crate::window::apply_notification_sound(&app, crate::settings::load(&app).notification_sound);
+    crate::window::apply_notification_sound(&app, &crate::settings::load(&app));
     crate::integration::broadcast(&app);
     Ok(())
 }
@@ -1342,7 +1501,7 @@ mod tests {
     }
 
     use super::is_remote_label;
-    use super::{merge_backup, Backup, BackupAccount, BACKUP_APP};
+    use super::{merge_backup, Backup, BackupAccount, BACKUP_APP, BACKUP_SCHEMA_VERSION};
     use crate::accounts;
     use crate::settings::Settings;
 
@@ -1356,6 +1515,8 @@ mod tests {
         let backup = Backup {
             app: BACKUP_APP.into(),
             format: 1,
+            schema_version: BACKUP_SCHEMA_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").into(),
             settings: Settings {
                 zoom: 0.9,
                 download_dir: Some("/elsewhere".into()),
@@ -1380,10 +1541,11 @@ mod tests {
             ],
             startup_account: Some("default".into()),
         };
-        let (s, added) = merge_backup(backup, &stored, &mut f).unwrap();
+        let (s, added, warnings) = merge_backup(backup, &stored, &mut f).unwrap();
         assert_eq!(added, 1);
         assert_eq!(s.zoom, 0.9);
         assert_eq!(s.download_dir.as_deref(), Some("D:/here"));
+        assert!(warnings.is_empty());
         let mut list = f.accounts.clone();
         list.sort_by_key(|a| a.order);
         let names: Vec<_> = list.iter().map(|a| a.name.as_str()).collect();
@@ -1397,11 +1559,70 @@ mod tests {
         let backup = Backup {
             app: "other".into(),
             format: 1,
+            schema_version: BACKUP_SCHEMA_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").into(),
             settings: Settings::default(),
             accounts: vec![],
             startup_account: None,
         };
         assert!(merge_backup(backup, &Settings::default(), &mut f).is_err());
+    }
+
+    #[test]
+    fn backup_from_a_newer_schema_is_refused() {
+        let mut f = accounts::AccountsFile::default();
+        let backup = Backup {
+            app: BACKUP_APP.into(),
+            format: 1,
+            schema_version: BACKUP_SCHEMA_VERSION + 1,
+            app_version: "9.9.9".into(),
+            settings: Settings::default(),
+            accounts: vec![],
+            startup_account: None,
+        };
+        assert!(merge_backup(backup, &Settings::default(), &mut f).is_err());
+    }
+
+    #[test]
+    fn older_backup_warns_that_defaults_were_used() {
+        let mut f = accounts::AccountsFile::default();
+        let backup = Backup {
+            app: BACKUP_APP.into(),
+            format: 1,
+            schema_version: 1,
+            app_version: "0.5.0".into(),
+            settings: Settings::default(),
+            accounts: vec![],
+            startup_account: None,
+        };
+        let (_, added, warnings) = merge_backup(backup, &Settings::default(), &mut f).unwrap();
+        assert_eq!(added, 0);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn macos_only_options_are_reset_on_other_systems() {
+        let mut f = accounts::AccountsFile::default();
+        let backup = Backup {
+            app: BACKUP_APP.into(),
+            format: 1,
+            schema_version: BACKUP_SCHEMA_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            settings: Settings {
+                menubar_only: true,
+                hide_dock_icon: true,
+                menu_bar_icon: false,
+                ..Settings::default()
+            },
+            accounts: vec![],
+            startup_account: None,
+        };
+        let (s, _, warnings) = merge_backup(backup, &Settings::default(), &mut f).unwrap();
+        assert!(!s.menubar_only);
+        assert!(!s.hide_dock_icon);
+        assert!(s.menu_bar_icon);
+        assert_eq!(warnings.len(), 1);
     }
 
     #[test]

@@ -56,6 +56,17 @@ struct Inner {
     records: VecDeque<Notice>,
     #[cfg(windows)]
     toasts: HashMap<String, windows::UI::Notifications::ToastNotification>,
+    #[cfg(target_os = "linux")]
+    linux_actions: VecDeque<(u32, LinuxAction)>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinuxAction {
+    notice_id: Option<String>,
+    account: Option<String>,
+    page_id: Option<String>,
+    open_updates: bool,
 }
 static NEXT: AtomicU64 = AtomicU64::new(1);
 pub fn event_id() -> String {
@@ -193,7 +204,7 @@ impl Recent {
             };
         }
     }
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn lifecycle(&self, id: &str, status: &str) {
         if let Some(r) = self
             .inner
@@ -205,6 +216,24 @@ impl Recent {
         {
             r.status = status.into();
         }
+    }
+    #[cfg(target_os = "linux")]
+    fn track_linux(&self, notif_id: u32, action: LinuxAction) {
+        let mut inner = crate::lock::guard(&self.inner);
+        inner.linux_actions.retain(|(id, _)| *id != notif_id);
+        inner.linux_actions.push_back((notif_id, action));
+        while inner.linux_actions.len() > 100 {
+            inner.linux_actions.pop_front();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    fn take_linux(&self, notif_id: u32) -> Option<LinuxAction> {
+        let mut inner = crate::lock::guard(&self.inner);
+        let pos = inner
+            .linux_actions
+            .iter()
+            .position(|(id, _)| *id == notif_id)?;
+        inner.linux_actions.remove(pos).map(|(_, a)| a)
     }
 }
 
@@ -262,6 +291,7 @@ pub fn from_page(
     body: &str,
     icon: Option<&str>,
     epoch: Option<u64>,
+    page_id: Option<&str>,
 ) {
     let recent = app.state::<Recent>();
     if epoch.is_some_and(|e| e != recent.epoch()) {
@@ -275,7 +305,18 @@ pub fn from_page(
         crate::dlog::log("notification: stale page event suppressed after lock transition");
         return;
     }
-    from_account(app, label, title, body, icon, Source::Page);
+    from_event(
+        app,
+        label,
+        title,
+        body,
+        icon,
+        Source::Page,
+        &event_id(),
+        false,
+        None,
+        page_id,
+    );
 }
 /// Advance again on unlock so work detected during initial locked startup
 /// cannot become deliverable merely because authentication just completed.
@@ -303,6 +344,7 @@ pub fn from_account(
         &event_id(),
         false,
         None,
+        None,
     );
 }
 
@@ -317,7 +359,10 @@ pub fn from_event(
     identity: &str,
     active: bool,
     muted: Option<bool>,
+    page_id: Option<&str>,
 ) {
+    #[cfg(not(target_os = "linux"))]
+    let _ = page_id;
     #[cfg(windows)]
     let focused = crate::sessions::account_focused(app, label);
     #[cfg(not(windows))]
@@ -377,7 +422,27 @@ pub fn from_event(
         }),
         false,
     );
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        r.finish(
+            label,
+            &id,
+            identity,
+            os_notify(
+                app,
+                &title,
+                &body,
+                icon.as_deref(),
+                LinuxAction {
+                    notice_id: Some(id.clone()),
+                    account: Some(label.into()),
+                    page_id: page_id.map(str::to_string),
+                    open_updates: false,
+                },
+            ),
+        );
+    }
+    #[cfg(target_os = "macos")]
     {
         r.finish(
             label,
@@ -466,6 +531,7 @@ pub fn visual_signal(
             &format!("visual:{identity}"),
             active,
             muted,
+            None,
         );
     });
 }
@@ -474,8 +540,8 @@ pub fn show(app: &AppHandle, title: &str, body: &str) {
     show_with_icon(app, title, body, None);
 }
 
-/// A notice about an app update. On Windows, clicking the toast opens
-/// Settings → Updates; the other platforms' notification plugin has no click
+/// A notice about an app update. On Windows and Linux, invoking the notification
+/// opens Settings → Updates; on macOS the notification plugin has no click
 /// callback, so there the tray item "Update to X" leads to the same page.
 pub fn show_update(app: &AppHandle, title: &str, body: &str) {
     if !crate::lock::is_unlocked(app) {
@@ -483,7 +549,22 @@ pub fn show_update(app: &AppHandle, title: &str, body: &str) {
     }
     #[cfg(windows)]
     windows_toast(app, title, body, None, None, None, true);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = os_notify(
+            app,
+            title,
+            body,
+            None,
+            LinuxAction {
+                notice_id: None,
+                account: None,
+                page_id: None,
+                open_updates: true,
+            },
+        );
+    }
+    #[cfg(target_os = "macos")]
     show(app, title, body);
 }
 pub fn show_for_account(app: &AppHandle, label: &str, title: &str, body: &str) {
@@ -492,7 +573,22 @@ pub fn show_for_account(app: &AppHandle, label: &str, title: &str, body: &str) {
     }
     #[cfg(windows)]
     windows_toast(app, title, body, None, Some(label.into()), None, false);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = os_notify(
+            app,
+            title,
+            body,
+            None,
+            LinuxAction {
+                notice_id: None,
+                account: Some(label.into()),
+                page_id: None,
+                open_updates: false,
+            },
+        );
+    }
+    #[cfg(target_os = "macos")]
     {
         let _ = label;
         show(app, title, body);
@@ -512,7 +608,22 @@ pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Pa
         None,
         false,
     );
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = os_notify(
+            app,
+            title,
+            body,
+            icon,
+            LinuxAction {
+                notice_id: None,
+                account: None,
+                page_id: None,
+                open_updates: false,
+            },
+        );
+    }
+    #[cfg(target_os = "macos")]
     {
         let _ = os_notify(app, title, body, icon);
     }
@@ -534,11 +645,76 @@ fn desktop_entry(flatpak_id: Option<&str>, appimage: bool) -> String {
     }
 }
 
-/// Linux: send through notify-rust directly so the notification names its
-/// desktop file (`desktop-entry`), uses normal urgency and the instant-message
-/// category. The notification plugin sends none of these.
+/// Linux: send over a single shared session-bus `zbus` connection to
+/// `org.freedesktop.Notifications.Notify` so the notification carries its
+/// desktop file (`desktop-entry`), normal urgency, instant-message category,
+/// and a `default` action. Sharing one connection keeps its unique bus name
+/// alive so daemons that unicast `ActionInvoked` to the sender (such as Dunst)
+/// reach our listener and focus the right window.
 #[cfg(target_os = "linux")]
-fn os_notify(_app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> bool {
+fn os_notify(
+    app: &AppHandle,
+    title: &str,
+    body: &str,
+    icon: Option<&Path>,
+    action: LinuxAction,
+) -> bool {
+    use zbus::zvariant::Value;
+    let conn = match linux_notification_connection(app) {
+        Ok(c) => c,
+        Err(e) => {
+            crate::dlog::log(&format!("notification: session bus unavailable ({e})"));
+            return os_notify_without_actions(title, body, icon);
+        }
+    };
+    let app_icon = icon
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "whatrust".into());
+    let open_label = tr("Abrir");
+    let actions: [&str; 2] = ["default", open_label.as_ref()];
+    let entry = desktop_entry(
+        crate::settings::flatpak_id().as_deref(),
+        std::env::var_os("APPIMAGE").is_some(),
+    );
+    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+    hints.insert("desktop-entry", Value::from(entry.as_str()));
+    hints.insert("urgency", Value::from(1u8));
+    hints.insert("category", Value::from("im.received"));
+    let reply = conn.call_method(
+        Some("org.freedesktop.Notifications"),
+        "/org/freedesktop/Notifications",
+        Some("org.freedesktop.Notifications"),
+        "Notify",
+        &(
+            "whatRust",
+            0u32,
+            app_icon.as_str(),
+            title,
+            body,
+            actions.as_slice(),
+            hints,
+            -1i32,
+        ),
+    );
+    match reply.and_then(|m| m.body().deserialize::<u32>()) {
+        Ok(id) => {
+            app.state::<Recent>().track_linux(id, action);
+            true
+        }
+        Err(e) => {
+            crate::dlog::log(&format!("notification: desktop service refused it ({e})"));
+            // A dead connection must not stay cached for the rest of the run.
+            *crate::lock::guard(&LINUX_CONN) = None;
+            os_notify_without_actions(title, body, icon)
+        }
+    }
+}
+
+/// The notification as it was sent before click actions: through notify-rust,
+/// one connection per notification. Used when the shared connection cannot be
+/// made or the daemon refuses the call, so a notification is not lost.
+#[cfg(target_os = "linux")]
+fn os_notify_without_actions(title: &str, body: &str, icon: Option<&Path>) -> bool {
     use notify_rust::{Hint, Notification, Urgency};
     let mut n = Notification::new();
     n.appname("whatRust")
@@ -561,6 +737,95 @@ fn os_notify(_app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> 
             false
         }
     }
+}
+
+/// The shared session-bus connection of [`linux_notification_connection`].
+#[cfg(target_os = "linux")]
+static LINUX_CONN: Mutex<Option<zbus::blocking::Connection>> = Mutex::new(None);
+
+/// Shared session-bus connection for Linux notifications and their
+/// `ActionInvoked` / `NotificationClosed` listener thread.
+#[cfg(target_os = "linux")]
+fn linux_notification_connection(app: &AppHandle) -> zbus::Result<zbus::blocking::Connection> {
+    use zbus::{
+        blocking::{Connection, MessageIterator},
+        message::Type,
+        MatchRule,
+    };
+    let mut slot = crate::lock::guard(&LINUX_CONN);
+    if let Some(conn) = slot.as_ref() {
+        return Ok(conn.clone());
+    }
+    let conn = Connection::session()?;
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        // Only the notification daemon's signals: another client on the bus
+        // must not be able to "click" a notification of ours.
+        .sender("org.freedesktop.Notifications")?
+        .interface("org.freedesktop.Notifications")?
+        .path("/org/freedesktop/Notifications")?
+        .build();
+    let iter = MessageIterator::for_match_rule(rule, &conn, None)?;
+    let listener_app = app.clone();
+    std::thread::spawn(move || {
+        for msg in iter {
+            let Ok(msg) = msg else { continue };
+            match msg.header().member().map(|m| m.as_str()) {
+                Some("ActionInvoked") => {
+                    let Ok((id, key)) = msg.body().deserialize::<(u32, String)>() else {
+                        continue;
+                    };
+                    if key != "default" {
+                        continue;
+                    }
+                    let Some(target) = listener_app.state::<Recent>().take_linux(id) else {
+                        continue;
+                    };
+                    if let Some(ref notice_id) = target.notice_id {
+                        listener_app
+                            .state::<Recent>()
+                            .lifecycle(notice_id, "activated");
+                    }
+                    let handle = listener_app.clone();
+                    let _ = listener_app.run_on_main_thread(move || {
+                        if !crate::lock::is_unlocked(&handle) {
+                            crate::lock::show_lock_window(&handle);
+                        } else if target.open_updates {
+                            crate::update_service::open_updates(&handle);
+                        } else if let Some(label) = target.account {
+                            crate::window::show_account(&handle, &label);
+                            if let Some(page_id) = target.page_id {
+                                if let Some(view) = handle.get_webview(&label) {
+                                    if let Ok(arg) = serde_json::to_string(&page_id) {
+                                        let _ = view.eval(format!(
+                                            "window.__whatrustNotifClick&&window.__whatrustNotifClick({arg})"
+                                        ));
+                                    }
+                                }
+                            }
+                        } else {
+                            crate::window::show_main(&handle);
+                        }
+                    });
+                }
+                Some("NotificationClosed") => {
+                    let Ok((id, _reason)) = msg.body().deserialize::<(u32, u32)>() else {
+                        continue;
+                    };
+                    if let Some(target) = listener_app.state::<Recent>().take_linux(id) {
+                        if let Some(ref notice_id) = target.notice_id {
+                            listener_app
+                                .state::<Recent>()
+                                .lifecycle(notice_id, "dismissed");
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    *slot = Some(conn.clone());
+    Ok(conn)
 }
 
 /// macOS: the notification plugin.
@@ -660,6 +925,7 @@ fn deliver_held(app: &AppHandle, held: crate::native_icon::Held, icon: Option<St
             &held.identity,
             false,
             None,
+            None,
         );
     });
 }
@@ -747,9 +1013,10 @@ fn windows_toast(
         },
     };
     let settings = crate::settings::load(app);
-    // A sound file of the user's own is played by whatRust, over a silent toast.
-    let custom_sound = crate::sound::custom(&settings);
-    let silent = !settings.notification_sound || custom_sound.is_some();
+    // A sound whatRust plays itself goes over a silent toast.
+    let sound = crate::sound::for_toast(&settings);
+    let silent = sound != crate::sound::ToastSound::Windows;
+    let volume = settings.notification_volume;
     let app = app.clone();
     let title = title.to_string();
     let body = body.to_string();
@@ -875,8 +1142,8 @@ fn windows_toast(
                     0x800704C7u32 as i32,
                 )));
             }
-            if let Some(file) = &custom_sound {
-                crate::sound::play(file);
+            if let crate::sound::ToastSound::File(file) = &sound {
+                crate::sound::play(file, volume);
             }
             Ok(toast)
         })();
@@ -1089,5 +1356,40 @@ mod tests {
         let record = &recent.records()[0];
         assert_eq!(record.status, "suppressed");
         assert_eq!(record.reason.as_deref(), Some("locked"));
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_actions_are_bounded_and_consumed_once() {
+        let recent = Recent::default();
+        for id in 1..=120 {
+            recent.track_linux(
+                id,
+                LinuxAction {
+                    notice_id: Some(format!("event-{id}")),
+                    account: Some("wa-default".into()),
+                    page_id: Some(format!("n{id}")),
+                    open_updates: false,
+                },
+            );
+        }
+        // Oldest 20 evicted, newest 100 kept.
+        assert_eq!(recent.take_linux(1), None);
+        assert_eq!(recent.take_linux(20), None);
+        let taken = recent.take_linux(120).expect("newest action kept");
+        assert_eq!(taken.account.as_deref(), Some("wa-default"));
+        assert_eq!(taken.page_id.as_deref(), Some("n120"));
+        assert_eq!(recent.take_linux(120), None, "consumed once");
+        // Re-using an id replaces the earlier target cleanly.
+        recent.track_linux(
+            50,
+            LinuxAction {
+                notice_id: None,
+                account: None,
+                page_id: None,
+                open_updates: true,
+            },
+        );
+        let replaced = recent.take_linux(50).expect("replaced action kept");
+        assert!(replaced.open_updates);
     }
 }

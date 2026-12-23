@@ -4975,6 +4975,7 @@ dependencies = [
  "block2",
  "chrono",
  "dispatch2",
+ "flate2",
  "gtk",
  "notify-rust",
  "objc2",

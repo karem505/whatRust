@@ -88,3 +88,24 @@ test('IPC rejection is visible without logging private notification content', as
   assert.ok(errors.includes('[whatRust] set_unread was refused'));
   assert.ok(errors.every(message => !message.includes('private')));
 });
+
+test('notification click callback dispatches onclick and click listeners by id once', () => {
+  const { window, calls } = harness();
+  let onclicks = 0;
+  let listenerClicks = 0;
+  let closed = 0;
+  const n = new window.Notification('Alice', { body: 'ping' });
+  let seen = null;
+  n.onclick = function (ev) { onclicks++; seen = { self: this === n, type: ev && ev.type, target: ev && ev.target === n }; };
+  const onClick = () => { listenerClicks++; n.close(); };
+  n.addEventListener('click', onClick);
+  n.addEventListener('close', () => { closed++; });
+  const id = calls.find(c => c.cmd === 'notify').args.id;
+  assert.ok(id, 'notify IPC carries a page notification id');
+  assert.equal(window.__whatrustNotifClick(id), true);
+  assert.equal(onclicks, 1);
+  assert.deepEqual(seen, { self: true, type: 'click', target: true }, 'the handler gets the notification as this and a click event');
+  assert.equal(listenerClicks, 1);
+  assert.equal(closed, 1);
+  assert.equal(window.__whatrustNotifClick(id), false, 'click id is consumed once');
+});

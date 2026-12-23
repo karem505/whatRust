@@ -2,7 +2,7 @@
   "use strict";
   if (window.location.origin !== "https://web.whatsapp.com") return;
   // Interface language, injected by Rust and re-set live on a language change.
-  function L(pt, en) { return window.__WR_LANG === "en" ? en : pt; }
+  function L(pt, en, tr) { return window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt; }
 
   // 0a) Scrollbars (WebView2 / WebKitGTK only). WhatsApp Web's chat list and
   //     conversation panes have no scrollbar styling of their own, so the
@@ -143,8 +143,8 @@
     trigger.id = "__whatrust_accounts";
     trigger.type = "button";
     trigger.textContent = "⇄";
-    trigger.title = L("Trocar conta do WhatsApp", "Switch WhatsApp account");
-    trigger.setAttribute("aria-label", L("Trocar conta do WhatsApp", "Switch WhatsApp account"));
+    trigger.title = L("Trocar conta do WhatsApp", "Switch WhatsApp account", "WhatsApp hesabını değiştir");
+    trigger.setAttribute("aria-label", L("Trocar conta do WhatsApp", "Switch WhatsApp account", "WhatsApp hesabını değiştir"));
     trigger.setAttribute("aria-haspopup", "dialog");
     trigger.setAttribute("aria-expanded", "false");
     trigger.style.cssText = "position:static;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px;align-self:center;width:36px;height:36px;margin-inline-start:8px;padding:0;border:1px solid #00806966;border-radius:50%;background:#00806922;color:inherit;font:600 24px system-ui;line-height:1;cursor:pointer;outline-offset:3px";
@@ -152,12 +152,12 @@
     if (oldDialog) oldDialog.remove();
     var dialog = document.createElement("dialog");
     dialog.id = "__whatrust_accounts_dialog";
-    dialog.setAttribute("aria-label", L("Contas do WhatsApp", "WhatsApp accounts"));
+    dialog.setAttribute("aria-label", L("Contas do WhatsApp", "WhatsApp accounts", "WhatsApp hesapları"));
     dialog.style.cssText = "border:0;border-radius:14px;padding:16px;min-width:260px;max-width:90vw;box-shadow:0 8px 36px #0006;font:14px system-ui;color:#222";
-    var heading = document.createElement("h2"); heading.textContent = L("Contas do WhatsApp", "WhatsApp accounts");
+    var heading = document.createElement("h2"); heading.textContent = L("Contas do WhatsApp", "WhatsApp accounts", "WhatsApp hesapları");
     heading.style.cssText = "font-size:16px;margin:0 0 10px";
     var list = document.createElement("div"); list.setAttribute("role", "list");
-    var close = document.createElement("button"); close.type = "button"; close.textContent = L("Fechar", "Close");
+    var close = document.createElement("button"); close.type = "button"; close.textContent = L("Fechar", "Close", "Kapat");
     close.style.cssText = "margin-top:12px;padding:7px 12px;border:0;border-radius:8px;cursor:pointer";
     close.addEventListener("click", function () { dialog.close(); trigger.focus(); });
     dialog.append(heading, list, close);
@@ -175,8 +175,8 @@
           var item = document.createElement("button"); item.type = "button";
           var row = document.createElement("div");
           row.setAttribute("role", "listitem");
-          item.textContent = String(account.name || "WhatsApp") + (account.unread > 0 ? "  ·  " + account.unread + L(" não lidas", " unread") : "");
-          item.setAttribute("aria-label", String(account.name || "WhatsApp") + (account.unread > 0 ? ", " + account.unread + L(" não lidas", " unread") : ""));
+          item.textContent = String(account.name || "WhatsApp") + (account.unread > 0 ? "  ·  " + account.unread + L(" não lidas", " unread", " okunmamış") : "");
+          item.setAttribute("aria-label", String(account.name || "WhatsApp") + (account.unread > 0 ? ", " + account.unread + L(" não lidas", " unread", " okunmamış") : ""));
           item.style.cssText = "display:block;width:100%;text-align:left;padding:10px;border:0;border-radius:8px;background:white;color:#222;cursor:pointer";
           item.addEventListener("click", function () { invoke("switch_account", { id: account.id }); dialog.close(); });
           row.appendChild(item);
@@ -269,10 +269,10 @@
       }, function () {});
     } catch (e) {}
   }
-  function nativeNotify(title, body, icon) {
+  function nativeNotify(title, body, icon, id) {
     if(window.__whatrustLocked)return false;
     var epoch=window.__whatrustNotificationEpoch||0;
-    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;invoke("notify",args);}
+    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;if(id)args.id=id;invoke("notify",args);}
     title = String(title || "WhatsApp");
     body = String(body || "");
     var now = Date.now();
@@ -457,6 +457,8 @@
         notePath("browser permission " + (permission === "granted" ? "granted" : "not granted; page fallback"));
       }).catch(function(){notePath("browser permission unavailable; page fallback");});
     }
+    var notifSeq = 0;
+    var activeNotifs = typeof Map === "function" ? new Map() : null;
     function ShimNotification(title, options) {
       var masked = privacyMask(title, options);
       title = masked.title; options = masked.options;
@@ -470,20 +472,55 @@
         } catch (e) { notePath("native constructor refused; page fallback"); }
       }
       options = options || {};
+      var id = "n" + (++notifSeq);
+      this._id = id;
+      this._listeners = { click: [], close: [] };
       this.title = title;
       this.body = options.body || "";
       this.onclick = null;
       this.onclose = null;
       this.onerror = null;
       this.onshow = null;
+      if (activeNotifs) {
+        activeNotifs.set(id, this);
+        while (activeNotifs.size > 100) activeNotifs.delete(activeNotifs.keys().next().value);
+      }
       notePath("page Notification()");
-      nativeNotify(title, options.body, options.icon);
+      nativeNotify(title, options.body, options.icon, id);
     }
     ShimNotification.prototype.close = function () {
+      if (activeNotifs && this._id) activeNotifs.delete(this._id);
       if (typeof this.onclose === "function") this.onclose();
+      var list = this._listeners && this._listeners.close ? this._listeners.close.slice() : [];
+      for (var i = 0; i < list.length; i++) {
+        try { list[i].call(this); } catch (e) {}
+      }
     };
-    ShimNotification.prototype.addEventListener = function () {};
-    ShimNotification.prototype.removeEventListener = function () {};
+    ShimNotification.prototype.addEventListener = function (type, fn) {
+      if (this._listeners && this._listeners[type] && typeof fn === "function") {
+        this._listeners[type].push(fn);
+      }
+    };
+    ShimNotification.prototype.removeEventListener = function (type, fn) {
+      if (this._listeners && this._listeners[type]) {
+        this._listeners[type] = this._listeners[type].filter(function (f) { return f !== fn; });
+      }
+    };
+    window.__whatrustNotifClick = function (id) {
+      if (!activeNotifs || !activeNotifs.has(id)) return false;
+      var n = activeNotifs.get(id);
+      activeNotifs.delete(id);
+      // A handler may read the event (target, preventDefault...).
+      var ev = { type: "click", target: n, currentTarget: n, isTrusted: false, preventDefault: function () {}, stopPropagation: function () {} };
+      if (typeof n.onclick === "function") {
+        try { n.onclick.call(n, ev); } catch (e) {}
+      }
+      var list = n._listeners && n._listeners.click ? n._listeners.click.slice() : [];
+      for (var i = 0; i < list.length; i++) {
+        try { list[i].call(n, ev); } catch (e) {}
+      }
+      return true;
+    };
     ShimNotification.permission = "granted";
     ShimNotification.requestPermission = function (cb) {
       if (typeof cb === "function") cb("granted");
@@ -582,30 +619,66 @@
   //     Chat audio (voice notes, audio messages, status) also goes through
   //     `new Audio`, but with a `blob:` URL: WhatsApp decrypts the media in the
   //     page and hands it to the element that way. Only the alert tones come
-  //     from static.whatsapp.net. A looped element — the incoming-call ringtone
-  //     — is left alone.
+  //     from static.whatsapp.net. A looped element is the call ringtone: it
+  //     is never muted here and has a volume of its own.
   (function () {
     var soundOn = window.__whatrustSound !== false;
+    // Settings' volumes, 0 to 1, applied on top of the page's own.
+    var level = 1; // message tones
+    var callLevel = 1; // the call ringtone
+    function setLevels(tones, calls) {
+      if (typeof tones === "number" && tones >= 0 && tones <= 1) level = tones;
+      if (typeof calls === "number" && calls >= 0 && calls <= 1) callLevel = calls;
+    }
+    setLevels(window.__whatrustSoundVolume, window.__whatrustCallVolume);
+    // Alert element -> { own: the page's volume, set: the one we gave it }.
+    var scaled = typeof WeakMap === "function" ? new WeakMap() : null;
     // Every element the Audio constructor made, held weakly: voice notes go
     // through `new Audio` too, and a plain list would keep each one (and its
     // decoded media) alive for the whole session.
     var constructed = typeof WeakSet === "function" ? new WeakSet() : null;
-    // Only the alert tones seen so far (a handful), so the toggle can reach them.
+    // Only the page's tones seen so far (a handful), so Settings can reach them.
     var alertAudios = [];
     var silencedByUs = [];
-    function isAlertAudio(el) {
-      if (!constructed || !constructed.has(el) || el.loop || el.isConnected) return false;
+    function isPageTone(el) {
+      if (!constructed || !constructed.has(el) || el.isConnected) return false;
       var src = String(el.currentSrc || el.src || "");
       return /^https:\/\/static\.whatsapp\.net\//i.test(src);
     }
+    function isAlertAudio(el) {
+      return !el.loop && isPageTone(el);
+    }
     function remember(el) {
-      if (isAlertAudio(el) && alertAudios.indexOf(el) < 0) alertAudios.push(el);
+      if (isPageTone(el) && alertAudios.indexOf(el) < 0) alertAudios.push(el);
     }
     function silence(el) {
       if (soundOn || !isAlertAudio(el) || el.muted) return;
       el.muted = true;
       if (silencedByUs.indexOf(el) < 0) silencedByUs.push(el);
     }
+    function scale(el) {
+      if (!scaled) return;
+      var was = scaled.get(el);
+      // A volume that is not the one we set came from the page.
+      var own = was && el.volume === was.set ? was.own : el.volume;
+      if (!isPageTone(el)) {
+        // Reused for something else (a voice note): give its volume back.
+        if (was) { el.volume = own; scaled.delete(el); }
+        return;
+      }
+      var wanted = el.loop ? callLevel : level;
+      if (!was && wanted === 1) return;
+      el.volume = own * wanted;
+      scaled.set(el, { own: own, set: el.volume });
+    }
+    function tune(el) {
+      remember(el);
+      silence(el);
+      scale(el);
+    }
+    // media.js (Linux) plays alert tones from a copy, so play() below never
+    // sees them: it calls this before making the copy.
+    window.__whatrustTuneAlert = tune;
     try {
       if (typeof window.Audio === "function" && window.HTMLMediaElement) {
         var NativeAudio = window.Audio;
@@ -619,16 +692,17 @@
           },
         });
         window.HTMLMediaElement.prototype.play = function () {
-          remember(this);
-          silence(this);
+          tune(this);
           return nativePlay.apply(this, arguments);
         };
       }
     } catch (e) {}
-    function apply(on) {
+    function apply(on, volume, callVolume) {
       soundOn = on !== false;
+      setLevels(volume, callVolume);
       for (var i = 0; i < alertAudios.length; i++) {
         var el = alertAudios[i];
+        scale(el);
         if (el.loop) continue;
         if (soundOn) {
           if (silencedByUs.indexOf(el) >= 0) el.muted = false;
@@ -760,10 +834,10 @@
       text.className = "text";
       var title = document.createElement("div");
       title.className = "title";
-      title.textContent = d.ok ? L("Download concluído", "Download complete") : L("Falha no download", "Download failed");
+      title.textContent = d.ok ? L("Download concluído", "Download complete", "İndirme tamamlandı") : L("Falha no download", "Download failed", "İndirme başarısız");
       var name = document.createElement("div");
       name.className = "name";
-      name.textContent = d.ok ? String(d.name || "") : L("Não foi possível baixar o arquivo.", "The file could not be downloaded.");
+      name.textContent = d.ok ? String(d.name || "") : L("Não foi possível baixar o arquivo.", "The file could not be downloaded.", "Dosya indirilemedi.");
       if (d.ok) name.title = String(d.name || "");
       text.appendChild(title);
       text.appendChild(name);
@@ -779,18 +853,18 @@
       };
       if (d.ok && typeof d.id === "number") {
         if (d.canOpen) {
-          toast.appendChild(dl.button(L("Abrir", "Open"), "", function () {
+          toast.appendChild(dl.button(L("Abrir", "Open", "Aç"), "", function () {
             invoke("open_download", { id: d.id });
             close();
           }));
         }
-        toast.appendChild(dl.button(L("Mostrar na pasta", "Show in folder"), "", function () {
+        toast.appendChild(dl.button(L("Mostrar na pasta", "Show in folder", "Klasörde göster"), "", function () {
           invoke("reveal_download", { id: d.id });
           close();
         }));
       }
       var x = dl.button("\u00d7", "close", close);
-      x.setAttribute("aria-label", L("Fechar aviso", "Dismiss notice"));
+      x.setAttribute("aria-label", L("Fechar aviso", "Dismiss notice", "Bildirimi kapat"));
       toast.appendChild(x);
       // Hovering keeps it up; leaving restarts the countdown.
       toast.addEventListener("mouseenter", function () { if (timer) clearTimeout(timer); });
@@ -848,7 +922,7 @@
       try { invoke("dlog", { msg: String(m).slice(0, 280) }); } catch (e) {}
     };
     drop.attachFailed = function () {
-      nativeNotify("whatRust", L("Não foi possível anexar os arquivos. Use o botão de anexo (+) e tente novamente.", "Could not attach the files. Use the attach button (+) and try again."));
+      nativeNotify("whatRust", L("Não foi possível anexar os arquivos. Use o botão de anexo (+) e tente novamente.", "Could not attach the files. Use the attach button (+) and try again.", "Dosyalar eklenemedi. Ekle (+) düğmesini kullanıp tekrar deneyin."));
     };
     // Decode one base64 stanza to bytes. Modern WebKit (18.4+) has
     // Uint8Array.fromBase64 — ~10x faster than atob + a char loop on multi-MB

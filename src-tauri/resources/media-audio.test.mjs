@@ -227,6 +227,14 @@ test('an alert plays from a copy in a hidden iframe that is removed when it ends
   assert.deepEqual(seen, ['play', 'playing', 'ended']);
 });
 
+test('an alert copy takes the mute and volume bridge.js sets just before it plays', async () => {
+  const { window, copies } = harness({ top: true });
+  window.__whatrustTuneAlert = el => { el.volume = 0.3; el.muted = true; };
+  await new window.Audio(NOTIFICATION).play();
+  assert.equal(copies[0].volume, 0.3);
+  assert.equal(copies[0].muted, true);
+});
+
 test('a new alert restarts the sound and never leaves an iframe behind', async () => {
   const { window, body, copies } = harness({ top: true });
   const a = new window.Audio(NOTIFICATION);

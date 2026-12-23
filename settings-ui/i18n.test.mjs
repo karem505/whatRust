@@ -16,7 +16,7 @@ function check(name, fn) {
 }
 
 // Text that is the same in both languages, or a proper name.
-const SAME = new Set(["whatRust", "WhatsApp", "OK", "Português (Brasil)", "English", "Español", "العربية", "Bahasa Indonesia", "⇄", "⋮", "⚙",
+const SAME = new Set(["whatRust", "WhatsApp", "OK", "Português (Brasil)", "English", "Español", "العربية", "Bahasa Indonesia", "Türkçe", "⇄", "⋮", "⚙",
   "CmdOrCtrl+Shift+W", "CmdOrCtrl+Shift+B", "Cmd/Ctrl+Shift+W", "Cmd/Ctrl+Shift+B", "whatrust --toggle", "Esc", "SOCKS5", "HTTP", "127.0.0.1", "1080"]);
 
 function visibleTexts(html) {
@@ -89,11 +89,12 @@ check("every language option is offered", () => {
   assert.match(html, /<option value="es">/);
   assert.match(html, /<option value="ar">/);
   assert.match(html, /<option value="id">/);
+  assert.match(html, /<option value="tr">/);
 });
 
 // English is mandatory; the other languages may lag behind (a missing key falls
 // back to English) but must not carry stale keys or broken placeholders.
-for (const [name, table] of [["Spanish", I18n.ES], ["Arabic", I18n.AR], ["Indonesian", I18n.ID]]) {
+for (const [name, table] of [["Spanish", I18n.ES], ["Arabic", I18n.AR], ["Indonesian", I18n.ID], ["Turkish", I18n.TR]]) {
   check(`${name} has no stale keys and keeps the placeholders`, () => {
     const extra = Object.keys(table).filter((k) => !(k in EN));
     assert.deepEqual(extra, [], `${name} entry with no English one`);
@@ -105,12 +106,15 @@ for (const [name, table] of [["Spanish", I18n.ES], ["Arabic", I18n.AR], ["Indone
   });
 }
 
-check("Arabic and Indonesian are present, translate and fall back to English", () => {
-  const { AR, ID } = I18n;
+check("Arabic, Indonesian and Turkish are present, translate and fall back to English", () => {
+  const { AR, ID, TR } = I18n;
   assert.ok(Object.keys(AR).length > 200 && Object.keys(ID).length > 200);
+  assert.equal(Object.keys(TR).length, Object.keys(EN).length);
   assert.equal(AR["Cancelar"], "إلغاء");
   assert.equal(ID["Cancelar"], "Batal");
+  assert.equal(TR["Cancelar"], "İptal");
   assert.equal(AR["Configurações"], "الإعدادات");
+  assert.equal(TR["Configurações"], "Ayarlar");
 });
 
 check("only Arabic is right to left", () => {

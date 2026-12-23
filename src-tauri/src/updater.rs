@@ -392,7 +392,10 @@ pub fn find_asset(release: &Release, kind: AssetKind, arch: Arch) -> Option<&Ass
         AssetKind::AppImage => (".appimage", token("_amd64", "_aarch64")?),
         AssetKind::Deb => (".deb", token("_amd64", "_arm64")?),
         AssetKind::Flatpak => (".flatpak", token("_x86_64", "_aarch64")?),
-        AssetKind::Nsis => ("-setup.exe", token("_x64", "_arm64")?),
+        // Match the arch token right before `-setup.exe` so variant installers
+        // (such as `*_x64-setup-offline.exe` or `*_x64-offline-setup.exe`) never
+        // hijack the lightweight in-app update download.
+        AssetKind::Nsis => (token("_x64-setup.exe", "_arm64-setup.exe")?, ""),
         AssetKind::Msi => (".msi", token("_x64", "_arm64")?),
         AssetKind::MacTar => (".app.tar.gz", token("_x64", "_aarch64")?),
         AssetKind::MacDmg => (".dmg", token("_x64", "_aarch64")?),
@@ -484,7 +487,7 @@ fn net_err(e: impl std::fmt::Display) -> UErr {
     err(Kind::Network, trf("Falha de rede: {0}", &[&e]))
 }
 
-fn fetch_text(net: &Net, url: &str) -> Res<String> {
+pub(crate) fn fetch_text(net: &Net, url: &str) -> Res<String> {
     if let Some(p) = local_path(url) {
         return std::fs::read_to_string(&p)
             .map_err(|e| err(Kind::Io, format!("{}: {e}", p.display())));
@@ -1216,6 +1219,7 @@ mod tests {
     /// The asset names of a real release (v0.6.10), for one version.
     fn real_assets(v: &str) -> Vec<(String, String)> {
         [
+            format!("whatRust_{v}_x64-setup-offline.exe"),
             format!("whatRust_{v}_x64-setup.exe"),
             format!("whatRust_{v}_x64_en-US.msi"),
             format!("whatRust_{v}_aarch64.dmg"),
@@ -1356,6 +1360,47 @@ mod tests {
             find_asset(&r, AssetKind::Deb, Arch::X64).unwrap().name,
             "whatRust_1.2.3_amd64.deb"
         );
+        // Offline NSIS installers sort before `*_x64-setup.exe` in GitHub's
+        // release asset listing; the in-app updater must still pick the small
+        // online setup regardless of naming or order.
+        r.assets.insert(
+            0,
+            Asset {
+                name: "whatRust_1.2.3_x64-offline-setup.exe".into(),
+                url: "u".into(),
+                size: 0,
+            },
+        );
+        r.assets.insert(
+            0,
+            Asset {
+                name: "whatRust_1.2.3_x64-setup-offline.exe".into(),
+                url: "u".into(),
+                size: 0,
+            },
+        );
+        assert_eq!(
+            find_asset(&r, AssetKind::Nsis, Arch::X64).unwrap().name,
+            "whatRust_1.2.3_x64-setup.exe"
+        );
+    }
+
+    #[test]
+    fn windows_offline_installer_config_enables_webview2_offline_mode() {
+        let base: Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json must be valid JSON");
+        let offline: Value = serde_json::from_str(include_str!("../tauri.offline.conf.json"))
+            .expect("tauri.offline.conf.json must be valid JSON");
+
+        // Keep the default config on Tauri's lightweight online bootstrapper.
+        assert!(base["bundle"]["windows"]["webviewInstallMode"].is_null());
+        assert_eq!(
+            offline["bundle"]["windows"]["webviewInstallMode"]["type"].as_str(),
+            Some("offlineInstaller")
+        );
+        // The custom NSIS template must keep the offlineInstaller branch active.
+        let nsi = include_str!("../windows/installer.nsi");
+        assert!(nsi.contains(r#"!if "${INSTALLWEBVIEW2MODE}" == "offlineInstaller""#));
     }
 
     #[test]

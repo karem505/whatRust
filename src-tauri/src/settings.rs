@@ -18,6 +18,12 @@ pub struct Settings {
     /// Play WhatsApp's own message alert tones and give the native toasts a
     /// sound. Off silences both; calls still ring. On by default.
     pub notification_sound: bool,
+    /// Volume of those sounds, 0 to 100 percent of the system's. Calls, voice
+    /// notes and videos are not affected. 100 by default.
+    pub notification_volume: u32,
+    /// Volume of WhatsApp's call ringtone, 0 to 100 percent. The voices in a
+    /// call are not affected. 100 by default.
+    pub call_volume: u32,
     /// Windows: a sound file (WAV, MP3, M4A, WMA…) played instead of Windows'
     /// own toast sound. `None` keeps Windows' sound. Toasts of an unpackaged
     /// app cannot point at a file, so the toast goes silent and whatRust plays
@@ -47,13 +53,16 @@ pub struct Settings {
     /// Dock icon brings a hidden window back. Windows and Linux always show the
     /// tray icon, since there it is the only way back to a hidden window.
     pub menu_bar_icon: bool,
-    /// Interface language: `en`, `pt-BR`, `es`, `ar` or `id`. Defaults to the OS language
-    /// (Portuguese, Spanish, Arabic or Indonesian for such a system, English otherwise).
+    /// Interface language: `en`, `pt-BR`, `es`, `ar`, `id` or `tr`. Defaults to the OS language
+    /// (Portuguese, Spanish, Arabic, Indonesian or Turkish for such a system, English otherwise).
     pub language: String,
     /// Folder downloads are saved to (issue #40). `None` keeps the OS Downloads
     /// folder. Checked when saved and again before each download; a folder that
     /// has gone away or is no longer writable falls back to Downloads.
     pub download_dir: Option<String>,
+    /// Extract a finished `.zip` download into the download folder and delete
+    /// the archive (issue #160). Off by default.
+    pub auto_extract_zips: bool,
     /// Use the PNG copied into the config dir as the app icon (issue #54).
     pub custom_icon: bool,
     /// Network proxy for the WhatsApp webviews: `off`, `socks5` or `http`
@@ -89,6 +98,11 @@ pub struct Settings {
     /// Read when an account page is created, so a change applies after a
     /// restart. On by default.
     pub page_overlays: bool,
+    /// A draggable divider between WhatsApp's chat list and the open chat
+    /// (PR #229). Off by default: it adds an element and a stylesheet to the
+    /// page. Read when an account page is created, so a change applies after a
+    /// restart.
+    pub sidebar_resize: bool,
     /// Show unread counts: on the tray icon, the dock/taskbar badge, the window
     /// title and in the app's own account lists (issue #100). Notifications are
     /// unaffected. On by default.
@@ -120,6 +134,8 @@ impl Default for Settings {
             blur_hotkey: "CmdOrCtrl+Shift+B".to_string(),
             notifications: true,
             notification_sound: true,
+            notification_volume: 100,
+            call_volume: 100,
             notification_sound_file: None,
             notify_when_focused: true,
             notify_active_chat: true,
@@ -132,6 +148,7 @@ impl Default for Settings {
             menu_bar_icon: true,
             language: crate::i18n::system_default().to_string(),
             download_dir: None,
+            auto_extract_zips: false,
             custom_icon: false,
             proxy_mode: crate::proxy::MODE_OFF.to_string(),
             proxy_host: String::new(),
@@ -143,6 +160,7 @@ impl Default for Settings {
             rendering: RENDERING_AUTO.to_string(),
             hide_app_banner: true,
             page_overlays: true,
+            sidebar_resize: false,
             show_unread_counts: true,
             show_profile_picker: false,
             sleep_idle_hours: 0,
@@ -306,6 +324,8 @@ impl Settings {
         self.notification_sound_file = self
             .notification_sound_file
             .filter(|f| !f.trim().is_empty());
+        self.notification_volume = self.notification_volume.min(100);
+        self.call_volume = self.call_volume.min(100);
         self.title_bar = crate::decorations::sanitize(&self.title_bar);
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
@@ -439,7 +459,7 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
     if crate::unread::set_show(s.show_unread_counts) {
         refresh_unread_display(app);
     }
-    crate::window::apply_notification_sound(app, s.notification_sound);
+    crate::window::apply_notification_sound(app, s);
     crate::appicon::apply(app, s.custom_icon, false);
     crate::decorations::apply_all(app, &s.title_bar);
     crate::theme::apply(app, &s.theme);
@@ -581,6 +601,8 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
         assert_eq!(s.download_dir, None);
         assert!(!s.custom_icon);
+        assert!(!s.auto_extract_zips);
+        assert!(!s.sidebar_resize, "the chat list divider is opt-in");
         let blank = Settings {
             download_dir: Some("  ".into()),
             ..Settings::default()
@@ -614,6 +636,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
         assert!(!s.notifications);
         assert!(s.notification_sound);
+        assert_eq!((s.notification_volume, s.call_volume), (100, 100));
         assert!(s.notify_when_focused && s.notify_active_chat && s.respect_muted);
         assert!(!s.suppress_web_notification_sounds);
     }
@@ -638,6 +661,20 @@ mod tests {
         assert!(entry.contains("Icon=io.github.karem505.whatRust"));
         assert!(entry.contains("X-Flatpak=io.github.karem505.whatRust"));
         assert!(!entry.contains("Exec=/app/bin/whatrust"));
+    }
+
+    #[test]
+    fn volumes_are_capped_at_full() {
+        let load = |json: &str| {
+            let s: Settings = serde_json::from_str(json).unwrap();
+            let s = s.sanitized();
+            (s.notification_volume, s.call_volume)
+        };
+        assert_eq!(
+            load(r#"{"notification_volume":250,"call_volume":101}"#),
+            (100, 100)
+        );
+        assert_eq!(load(r#"{"notification_volume":0,"call_volume":5}"#), (0, 5));
     }
 
     #[test]

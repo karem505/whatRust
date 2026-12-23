@@ -88,9 +88,12 @@ The official WhatsApp Desktop app is built on Electron, which packs an entire Ch
 - **System tray** icon with **close-to-tray** and an **unread message badge**
 - **Native OS notifications** for new messages
 - **Notification sound toggle** — silence WhatsApp's message alert tones and the native toast sound in Settings → Notifications; calls still ring
+- **Notification and call volume** — two sliders in Settings → Notifications, one for message sounds and one for the call ringtone; voice messages, voices in a call and the rest of the system keep their volume
 - **Do not disturb** — no whatRust notifications between a start and an end time you choose (it may cross midnight); messages still arrive (Settings → Notifications)
 - **Display size** — a Smaller / Small / Default / Big page zoom in Settings, so the chat list stops crowding out the conversation on a high-DPI screen
 - **Custom download folder** — pick where downloads are saved in Settings → Appearance, or reset to the system Downloads folder. A folder that disappears or stops being writable falls back to Downloads. On Windows the Save As dialog opens in that folder. In the Flatpak the folder is chosen through the desktop portal (needs `xdg-desktop-portal`)
+- **Extract media ZIPs** (off by default) — Settings → Appearance, next to the download folder: when WhatsApp hands you a ZIP of photos, videos or documents, whatRust unpacks it into the download folder and deletes the ZIP. A ZIP that holds anything it will not open directly (programs, scripts, HTML), a path that leaves the folder, or an unreasonable size is left untouched
+- **Chat list width** (off by default) — Settings → Appearance: a draggable divider between the chat list and the open chat; double-click it to reset. Applies after a restart
 - **Custom app icon** — choose a square PNG (32–1024 px, up to 5 MB) as the app icon in Settings → Appearance: Dock icon on macOS (the unread badge still shows on top), window and taskbar icons on Windows, window icon on Linux X11 (Wayland compositors use the `.desktop` icon, so it does not change there). The tray / menu-bar icon stays as is, and the icon is app-wide, not per account
 - **Persistent login** — scan the QR code once, stay signed in across restarts
 - **Voice messages** everywhere, plus **voice & video calls** on macOS and Windows (whatRust's Linux builds can't place calls — see the FAQ)
@@ -208,7 +211,7 @@ Installs the AppImage to `~/.local/bin` on Linux (with an application-menu entry
 ```powershell
 irm https://raw.githubusercontent.com/karem505/whatRust/master/install.ps1 | iex
 ```
-Downloads and runs the latest NSIS installer (`.exe`); an `.msi` is also available on the release page.
+Downloads and runs the latest NSIS installer (`.exe`); an `.msi` and an x64 offline installer (`*_x64-setup-offline.exe`, bundling WebView2) are also available on the release page.
 
 **Manual download** — grab a `.flatpak`, `.AppImage`/`.deb`/`.rpm`, `.dmg`, `.exe`, or `.msi` from the [latest release](https://github.com/karem505/whatRust/releases/latest). The `.rpm` (Fedora, openSUSE; since 0.6.17) is updated by your package manager from a newer `.rpm`: whatRust tells you about a new version but does not install it itself.
 
