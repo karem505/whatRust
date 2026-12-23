@@ -269,10 +269,10 @@
       }, function () {});
     } catch (e) {}
   }
-  function nativeNotify(title, body, icon) {
+  function nativeNotify(title, body, icon, id) {
     if(window.__whatrustLocked)return false;
     var epoch=window.__whatrustNotificationEpoch||0;
-    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;invoke("notify",args);}
+    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;if(id)args.id=id;invoke("notify",args);}
     title = String(title || "WhatsApp");
     body = String(body || "");
     var now = Date.now();
@@ -434,6 +434,8 @@
         notePath("browser permission " + (permission === "granted" ? "granted" : "not granted; page fallback"));
       }).catch(function(){notePath("browser permission unavailable; page fallback");});
     }
+    var notifSeq = 0;
+    var activeNotifs = typeof Map === "function" ? new Map() : null;
     function ShimNotification(title, options) {
       var masked = privacyMask(title, options);
       title = masked.title; options = masked.options;
@@ -447,20 +449,53 @@
         } catch (e) { notePath("native constructor refused; page fallback"); }
       }
       options = options || {};
+      var id = "n" + (++notifSeq);
+      this._id = id;
+      this._listeners = { click: [], close: [] };
       this.title = title;
       this.body = options.body || "";
       this.onclick = null;
       this.onclose = null;
       this.onerror = null;
       this.onshow = null;
+      if (activeNotifs) {
+        activeNotifs.set(id, this);
+        while (activeNotifs.size > 100) activeNotifs.delete(activeNotifs.keys().next().value);
+      }
       notePath("page Notification()");
-      nativeNotify(title, options.body, options.icon);
+      nativeNotify(title, options.body, options.icon, id);
     }
     ShimNotification.prototype.close = function () {
+      if (activeNotifs && this._id) activeNotifs.delete(this._id);
       if (typeof this.onclose === "function") this.onclose();
+      var list = this._listeners && this._listeners.close ? this._listeners.close.slice() : [];
+      for (var i = 0; i < list.length; i++) {
+        try { list[i].call(this); } catch (e) {}
+      }
     };
-    ShimNotification.prototype.addEventListener = function () {};
-    ShimNotification.prototype.removeEventListener = function () {};
+    ShimNotification.prototype.addEventListener = function (type, fn) {
+      if (this._listeners && this._listeners[type] && typeof fn === "function") {
+        this._listeners[type].push(fn);
+      }
+    };
+    ShimNotification.prototype.removeEventListener = function (type, fn) {
+      if (this._listeners && this._listeners[type]) {
+        this._listeners[type] = this._listeners[type].filter(function (f) { return f !== fn; });
+      }
+    };
+    window.__whatrustNotifClick = function (id) {
+      if (!activeNotifs || !activeNotifs.has(id)) return false;
+      var n = activeNotifs.get(id);
+      activeNotifs.delete(id);
+      if (typeof n.onclick === "function") {
+        try { n.onclick(); } catch (e) {}
+      }
+      var list = n._listeners && n._listeners.click ? n._listeners.click.slice() : [];
+      for (var i = 0; i < list.length; i++) {
+        try { list[i].call(n); } catch (e) {}
+      }
+      return true;
+    };
     ShimNotification.permission = "granted";
     ShimNotification.requestPermission = function (cb) {
       if (typeof cb === "function") cb("granted");

@@ -390,6 +390,7 @@ static EN_TABLE: &[(&str, &str)] = &[
     // window titles
     ("whatRust — Configurações", "whatRust — Settings"),
     ("whatRust — Conta destacada", "whatRust — Detached account"),
+    ("Abrir", "Open"),
 ];
 
 /// Spanish text for each Portuguese source string (same keys as `EN_TABLE`).
@@ -543,6 +544,7 @@ static ES_TABLE: &[(&str, &str)] = &[
     ("Atualizar para {0}", "Actualizar a {0}"),
     ("whatRust — Configurações", "whatRust — Configuración"),
     ("whatRust — Conta destacada", "whatRust — Cuenta separada"),
+    ("Abrir", "Abrir"),
 ];
 
 /// Arabic text for each Portuguese source string. A key missing here falls back to English.
@@ -695,6 +697,7 @@ static AR_TABLE: &[(&str, &str)] = &[
     ("Atualizar para {0}", "التحديث إلى {0}"),
     ("whatRust — Configurações", "whatRust — الإعدادات"),
     ("whatRust — Conta destacada", "whatRust — حساب منفصل"),
+    ("Abrir", "فتح"),
 ];
 
 /// Indonesian text for each Portuguese source string. A key missing here falls back to English.
@@ -847,6 +850,7 @@ static ID_TABLE: &[(&str, &str)] = &[
     ("Atualizar para {0}", "Perbarui ke {0}"),
     ("whatRust — Configurações", "whatRust — Pengaturan"),
     ("whatRust — Conta destacada", "whatRust — Akun terpisah"),
+    ("Abrir", "Buka"),
 ];
 
 /// Turkish text for each Portuguese source string. A key missing here falls back to English.
