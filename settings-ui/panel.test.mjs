@@ -395,3 +395,16 @@ await check("unsaved edit prompts before closing panel", async () => {
 });
 
 if (failures) process.exit(1);
+
+// Every settings section in the sidebar needs an icon: a missing one leaves a blank gap (seen with Issues).
+{
+  const fs = await import("node:fs");
+  const html = fs.readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const js = fs.readFileSync(new URL("./panel.js", import.meta.url), "utf8");
+  const nav = html.slice(html.indexOf('class="settings-nav"'), html.indexOf("</nav>"));
+  const icons = js.slice(js.indexOf("const paths={"), js.indexOf("function showSection"));
+  const keys = [...nav.matchAll(/href="#sec-([a-z]+)"/g)].map((m) => m[1]);
+  if (keys.length < 9) throw new Error("sidebar links not found");
+  for (const key of keys) if (!icons.includes(`${key}:'M`)) throw new Error(`no sidebar icon for ${key}`);
+  console.log("ok - every settings section has an icon");
+}

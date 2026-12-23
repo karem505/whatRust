@@ -62,6 +62,12 @@
   </screenshots>
 
   <releases>
+    <release type="stable" version="0.7.2" date="2026-12-24">
+      <url type="details">https://github.com/karem505/whatRust/releases/tag/v0.7.2</url>
+      <description>
+        <p>Paste and drag-and-drop work in every WhatsApp language, and Settings no longer asks to save changes that are already saved. On Linux, clicking a notification opens that chat. New: Turkish, volume sliders for message sounds and calls, optional extraction of media ZIPs, an optional chat list width, and checks when a settings backup is restored. Fixes for downloads on Windows and for the menu bar on macOS.</p>
+      </description>
+    </release>
     <release type="stable" version="0.7.1" date="2026-11-26">
       <url type="details">https://github.com/karem505/whatRust/releases/tag/v0.7.1</url>
       <description>
