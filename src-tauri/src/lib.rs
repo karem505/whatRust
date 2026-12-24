@@ -230,6 +230,7 @@ pub fn run() {
             integration::clear_activity_log,
             integration::open_notification_settings,
             commands::notify,
+            commands::dismiss_notifications,
             commands::notification_icon,
             commands::set_unread,
             commands::dlog,

@@ -1,0 +1,15 @@
+feat(macos): open the chat when a notification is clicked
+
+A notification on macOS could not be clicked at all: the banner went out
+through tauri-plugin-notification, which drops the handle, and on macOS
+dropping the handle is what sends it. Nothing was left waiting for the click.
+
+Send the banner through notify-rust directly on macOS, which needs 4.19: before
+that the wrapper never asked mac-notification-sys to wait for a click, so
+wait_for_response returned immediately. Keep the handle on a thread and, on a
+click, activate the app and bring that account's window forward (an accessory
+app never became active, so the window stayed behind), then send the page's
+notification id back so its own handler opens the conversation.
+
+At most 8 banners wait at once; past that they are shown without waiting.
+Windows is untouched; Linux keeps its path with the two added arguments.

@@ -272,7 +272,7 @@
   function nativeNotify(title, body, icon, notifId) {
     if(window.__whatrustLocked)return false;
     var epoch=window.__whatrustNotificationEpoch||0;
-    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;if(notifId!==undefined)args.notif_id=notifId;invoke("notify",args);}
+    function deliver(args){if(window.__WHATRUST_WINDOWS__)args.epoch=epoch;if(notifId!==undefined)args.notifId=notifId;invoke("notify",args);}
     title = String(title || "WhatsApp");
     body = String(body || "");
     var now = Date.now();
@@ -282,6 +282,7 @@
     var key = title + " " + body;
     if (!window.__WHATRUST_WINDOWS__ && recentNotif[key] && now - recentNotif[key] <= DEDUP_MS) return false;
     recentNotif[key] = now;
+    noteNotified(title, now);
     var scheme = typeof icon === "string" && (/^(blob|data|https):/.exec(icon) || [])[1];
     if (!scheme) {
       deliver({ title: title, body: body });
@@ -476,6 +477,9 @@
       if (bag) for (var i = 0; i < bag.length; i++) { try { bag[i].call(this, { type: "close", target: this }); } catch (e) {} }
       if (typeof this.onclose === "function") this.onclose();
       if (this.__whatrustId) delete liveNotifications[this.__whatrustId];
+      // The page is done with this alert; its banner has to be removed
+      // from Notification Center too (2f).
+      dismissBanner(this.title);
     };
     ShimNotification.prototype.addEventListener = function (type, fn) {
       if (typeof fn !== "function") return;
@@ -503,6 +507,9 @@
   window.__whatrustNotifClick = function (id) {
     var n = liveNotifications[id];
     if (!n) return false;
+    // A click is retried once while the page wakes up; run the handler once.
+    if (n.__whatrustClicked) return false;
+    n.__whatrustClicked = true;
     try {
       var event = { type: "click", target: n, currentTarget: n };
       var handled = false;
@@ -520,6 +527,68 @@
       return false;
     }
   };
+
+
+  // 2f) Reading in the app. macOS keeps a delivered banner until it is removed:
+  //     the page's own Notification.close() only runs the page's handlers, so a
+  //     banner outlived the chat it was about. A banner is only removed for a
+  //     chat the page is done with, and never within 3 s of being posted.
+  var notifiedAt = Object.create(null);
+  function noteNotified(title, when) {
+    try { notifiedAt[String(title)] = when; } catch (e) {}
+  }
+  var dismissedAt = Object.create(null);
+  function dismissBanner(title) {
+    try {
+      var key = title ? String(title) : "";
+      var now = Date.now();
+      var posted = notifiedAt[key] || 0;
+      if (posted && now - posted < 3000) {
+        // A banner keeps its three seconds on screen, then goes.
+        setTimeout(function () { dismissBanner(title); }, 3000 - (now - posted));
+        return;
+      }
+      if (dismissedAt[key] && now - dismissedAt[key] < 1000) return;
+      dismissedAt[key] = now;
+      invoke("dismiss_notifications", key ? { title: key } : {});
+    } catch (e) {}
+  }
+  function openChatTitle() {
+    try {
+      var el = document.querySelector("#main header span[title]");
+      var name = el && el.getAttribute("title");
+      return name ? String(name) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  var lastOpenChat = null;
+  function noteReading() {
+    var name = openChatTitle();
+    if (!name) {
+      lastOpenChat = null;
+      return;
+    }
+    // Only a change from one chat to another: never the first chat seen after
+    // load, and never the chat a notification has just come from.
+    if (name === lastOpenChat) return;
+    var previous = lastOpenChat;
+    lastOpenChat = name;
+    if (!previous) return;
+    dismissBanner(name);
+  }
+  function dismissOpenChat() {
+    var name = openChatTitle();
+    if (!name || !lastOpenChat || name !== lastOpenChat) return;
+    dismissBanner(name);
+  }
+  try {
+    setInterval(noteReading, 1000);
+    window.addEventListener("focus", dismissOpenChat);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") dismissOpenChat();
+    });
+  } catch (e) {}
 
   // 2a) Permissions API. The shim above reports Notification.permission
   //     "granted", but navigator.permissions.query({name:"notifications"}) still

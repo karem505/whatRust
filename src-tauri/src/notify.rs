@@ -578,12 +578,273 @@ fn os_notify(
     }
 }
 
-/// macOS: send the banner ourselves, through notify-rust, so the click can be
-/// answered. The notification plugin shows it and drops the handle, and on macOS
-/// dropping the handle is what sends it, so a click reached nothing. Here the
-/// handle is kept on a thread: a click brings that account's window forward and
-/// asks the page to run the notification's own click handler, which is what
-/// opens the conversation the message came from.
+
+/// The app handle, so the delegate below can reach the windows. Set on the first
+/// banner; it never changes after that.
+#[cfg(target_os = "macos")]
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// The one delegate for the process. NSUserNotificationCenter holds its delegate
+/// weakly and mac-notification-sys puts a fresh one on every send, so the pointer
+/// is kept here and put back after each banner. Never released: it has to outlive
+/// every notification.
+#[cfg(target_os = "macos")]
+static DELEGATE: std::sync::atomic::AtomicPtr<objc2::runtime::NSObject> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// One line per step, appended to ~/Library/Logs/whatRust-notif.log. Control
+/// flow and ids only - never a message title or body.
+#[cfg(target_os = "macos")]
+pub fn notif_log(line: &str) {
+    use std::io::Write;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(home).join("Library/Logs/whatRust-notif.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{stamp} {line}");
+    }
+}
+
+/// The banner's own identifier: the window it belongs to and the page's
+/// notification id. Written when the banner is created, read back on the click.
+#[cfg(target_os = "macos")]
+fn click_id(label: Option<&str>, notif: Option<u32>) -> String {
+    match (label, notif) {
+        (Some(label), Some(id)) => format!("whatrust:{label}:{id}"),
+        (Some(label), None) => format!("whatrust:{label}:"),
+        _ => String::new(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn parse_click_id(identifier: &str) -> Option<(String, Option<u32>)> {
+    let rest = identifier.strip_prefix("whatrust:")?;
+    let (label, notif) = rest.split_once(':')?;
+    if label.is_empty() {
+        return None;
+    }
+    Some((label.to_string(), notif.parse::<u32>().ok()))
+}
+
+/// The identifier string of a notification AppKit handed us.
+#[cfg(target_os = "macos")]
+unsafe fn notification_identifier(banner: *mut objc2::runtime::NSObject) -> Option<String> {
+    if banner.is_null() {
+        return None;
+    }
+    let raw: *mut objc2::runtime::NSObject = objc2::msg_send![banner, identifier];
+    if raw.is_null() {
+        return None;
+    }
+    let bytes: *const std::ffi::c_char = objc2::msg_send![raw, UTF8String];
+    if bytes.is_null() {
+        return None;
+    }
+    Some(std::ffi::CStr::from_ptr(bytes).to_string_lossy().into_owned())
+}
+
+/// The WhatsApp chime when it is installed, the system default otherwise.
+#[cfg(target_os = "macos")]
+fn chime_sound_name() -> String {
+    let chime = std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join("Library/Sounds/whatrust-chime.aiff"))
+        .filter(|path| path.is_file());
+    chime
+        .as_deref()
+        .and_then(std::path::Path::file_stem)
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| "default".to_string())
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn ns_image(path: &std::path::Path) -> Option<*mut objc2::runtime::NSObject> {
+    use objc2::runtime::{AnyClass, NSObject};
+    use objc2_foundation::NSString;
+    let cls = AnyClass::get(c"NSImage")?;
+    let file = NSString::from_str(&path.to_string_lossy());
+    let allocated: *mut NSObject = objc2::msg_send![cls, alloc];
+    if allocated.is_null() {
+        return None;
+    }
+    let image: *mut NSObject = objc2::msg_send![allocated, initWithContentsOfFile: &*file];
+    if image.is_null() {
+        None
+    } else {
+        Some(image)
+    }
+}
+
+#[cfg(target_os = "macos")]
+objc2::define_class!(
+    // SAFETY: a plain NSObject subclass with no ivars. Both methods only read the
+    // statics above and AppKit calls them on the main thread.
+    #[unsafe(super(objc2::runtime::NSObject))]
+    #[name = "WhatrustNotificationDelegate"]
+    struct NotificationDelegate;
+
+    impl NotificationDelegate {
+        #[unsafe(method(userNotificationCenter:didActivateNotification:))]
+        fn did_activate(
+            &self,
+            center: *mut objc2::runtime::NSObject,
+            notification: *mut objc2::runtime::NSObject,
+        ) {
+            notif_log("activation received");
+            let kind: isize = unsafe { objc2::msg_send![notification, activationType] };
+            notif_log(&format!("activation type {kind}"));
+            let identifier = unsafe { notification_identifier(notification) };
+            notif_log(&format!("identifier {identifier:?}"));
+            // 1 is a click on the banner itself (contents clicked); 2 would be
+            // an action button, which these banners never carry.
+            if kind == 1 {
+                match identifier.as_deref().and_then(parse_click_id) {
+                    Some((label, notif)) => {
+                        if let Some(app) = APP.get().cloned() {
+                            // The window first: a hidden WKWebView is throttled, so
+                            // the page has to be on screen and awake before its own
+                            // click handler can run. Then the hook, twice, 400 ms
+                            // apart in case the page was still waking up.
+                            crate::window::show_for_notification(&app, &label);
+                            std::thread::spawn(move || {
+                                let script = match notif {
+                                    Some(id) => format!(
+                                        "window.__whatrustNotifClick&&window.__whatrustNotifClick({id});"
+                                    ),
+                                    None => "window.__whatrustNotifClick&&window.__whatrustNotifClick();"
+                                        .to_string(),
+                                };
+                                for attempt in 1..=2 {
+                                    std::thread::sleep(Duration::from_millis(400));
+                                    match app.get_webview(&label) {
+                                        Some(view) => match view.eval(&script) {
+                                            Ok(()) => notif_log(&format!("hook evaluated (try {attempt})")),
+                                            Err(error) => {
+                                                notif_log(&format!("hook failed (try {attempt}): {error}"))
+                                            }
+                                        },
+                                        None => notif_log("no webview for that window"),
+                                    }
+                                }
+                            });
+                        } else {
+                            notif_log("no app handle");
+                        }
+                    }
+                    None => notif_log("identifier did not parse"),
+                }
+            }
+            // SAFETY: both objects are the ones AppKit handed this callback;
+            // removing the banner is what mac-notification-sys did on activation.
+            let _: () = unsafe { objc2::msg_send![center, removeDeliveredNotification: notification] };
+            notif_log("activation handled");
+        }
+
+        #[unsafe(method(userNotificationCenter:didDismissAlert:))]
+        fn did_dismiss(
+            &self,
+            center: *mut objc2::runtime::NSObject,
+            notification: *mut objc2::runtime::NSObject,
+        ) {
+            notif_log("dismissed");
+            let _: () = unsafe { objc2::msg_send![center, removeDeliveredNotification: notification] };
+        }
+    }
+);
+
+/// Put our delegate back on the notification centre. mac-notification-sys sets
+/// its own on every send, so this runs after each banner.
+#[cfg(target_os = "macos")]
+fn install_delegate() {
+    use objc2::runtime::NSObject;
+    use objc2::ClassType;
+    use std::sync::atomic::Ordering;
+    // SAFETY: the centre is a process-wide singleton; the delegate pointer is
+    // either null or the object created below, which is never released.
+    unsafe {
+        let mut delegate = DELEGATE.load(Ordering::Acquire);
+        if delegate.is_null() {
+            let created: *mut NSObject = objc2::msg_send![NotificationDelegate::class(), new];
+            if created.is_null() {
+                return;
+            }
+            DELEGATE.store(created, Ordering::Release);
+            delegate = created;
+        }
+        let Some(cls) = objc2::runtime::AnyClass::get(c"NSUserNotificationCenter") else {
+            return;
+        };
+        let center: *mut NSObject = objc2::msg_send![cls, defaultUserNotificationCenter];
+        if center.is_null() {
+            return;
+        }
+        let _: () = objc2::msg_send![center, setDelegate: delegate];
+    }
+}
+
+
+/// macOS only: take banners back out of Notification Center. `title` is the chat
+/// a banner was about; `None` removes every banner this app delivered. A banner
+/// outlives the page's own `close()`, which only runs the page's handlers, so
+/// the page asks for this when a chat is read or opened.
+#[cfg(target_os = "macos")]
+pub fn dismiss_delivered(app: &AppHandle, title: Option<String>) {
+    let _ = app.run_on_main_thread(move || {
+        use objc2::runtime::{AnyClass, AnyObject};
+        use objc2_foundation::NSString;
+        // SAFETY: NSUserNotificationCenter is a process-wide singleton and every
+        // object below belongs to it. These calls run on the main thread, which
+        // is where AppKit wants them.
+        unsafe {
+            let Some(cls) = AnyClass::get(c"NSUserNotificationCenter") else {
+                return;
+            };
+            let center: *mut AnyObject = objc2::msg_send![cls, defaultUserNotificationCenter];
+            if center.is_null() {
+                return;
+            }
+            let Some(wanted) = title.as_deref().map(NSString::from_str) else {
+                let _: () = objc2::msg_send![center, removeAllDeliveredNotifications];
+                return;
+            };
+            let list: *mut AnyObject = objc2::msg_send![center, deliveredNotifications];
+            if list.is_null() {
+                return;
+            }
+            let count: usize = objc2::msg_send![list, count];
+            for index in 0..count {
+                let banner: *mut AnyObject = objc2::msg_send![list, objectAtIndex: index];
+                if banner.is_null() {
+                    continue;
+                }
+                let banner_title: *mut AnyObject = objc2::msg_send![banner, title];
+                if banner_title.is_null() {
+                    continue;
+                }
+                let same: bool = objc2::msg_send![banner_title, isEqualToString: &*wanted];
+                if same {
+                    let _: () = objc2::msg_send![center, removeDeliveredNotification: banner];
+                }
+            }
+        }
+    });
+}
+
+/// Linux and Windows drop a banner themselves once the page is done with it, so
+/// there is nothing left to remove there.
+#[cfg(not(target_os = "macos"))]
+pub fn dismiss_delivered(_app: &AppHandle, _title: Option<String>) {}
+
+/// macOS: send the banner ourselves, through notify-rust, and answer the click
+/// from the delegate above. The notification plugin drops the handle, and on
+/// macOS dropping the handle is what sends the banner, so nothing was left to
+/// answer. Here the banner is built here with our own identifier and a click
+/// comes back through the one delegate this process keeps.
 #[cfg(target_os = "macos")]
 fn os_notify(
     app: &AppHandle,
@@ -593,60 +854,60 @@ fn os_notify(
     body: &str,
     icon: Option<&Path>,
 ) -> bool {
-    use notify_rust::Notification;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    // One blocked thread per banner is only fine while they are clicked. Past
-    // the cap, banners are sent without waiting, so a night of messages cannot
-    // leave hundreds of threads parked on notifications nobody touched.
-    static WAITING: AtomicUsize = AtomicUsize::new(0);
-    const MAX_WAITING: usize = 8;
+    use objc2::runtime::{AnyClass, NSObject};
+    use objc2_foundation::NSString;
 
-    let mut n = Notification::new();
-    n.appname("whatRust").summary(title).body(body);
-    match icon {
-        Some(p) => n.icon(&p.to_string_lossy()),
-        None => n.auto_icon(),
-    };
-    if crate::settings::load(app).notification_sound {
-        // notify-rust sends a silent banner unless a sound is named, which is
-        // what the notification plugin did for us before.
-        n.sound_name("default");
-    }
+    let identifier = click_id(label, notif);
+    notif_log(&format!("send {identifier}"));
     // Ties the banner to whatRust in Notification Center, as the plugin did.
     let _ = notify_rust::set_application(&app.config().identifier);
+    let _ = APP.set(app.clone());
 
-    let waiting = WAITING.load(Ordering::Relaxed) < MAX_WAITING;
-    if waiting {
-        WAITING.fetch_add(1, Ordering::Relaxed);
-    }
-    let app = app.clone();
-    let label = label.map(str::to_string);
-    std::thread::spawn(move || {
-        if !waiting {
-            // Dropping the handle sends the banner without waiting for a click.
-            let _ = n.show();
-            return;
-        }
-        let Ok(handle) = n.show() else {
-            WAITING.fetch_sub(1, Ordering::Relaxed);
-            return;
+    // SAFETY: every object below is created here and only messaged on this
+    // thread. NSUserNotification is the class mac-notification-sys used; owning
+    // it is what lets the identifier be ours.
+    unsafe {
+        let Some(cls) = AnyClass::get(c"NSUserNotification") else {
+            notif_log("no NSUserNotification class");
+            return false;
         };
-        let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
-            if !matches!(response, notify_rust::NotificationResponse::Default) {
-                return;
+        let allocated: *mut NSObject = objc2::msg_send![cls, alloc];
+        if allocated.is_null() {
+            return false;
+        }
+        let note: *mut NSObject = objc2::msg_send![allocated, init];
+        if note.is_null() {
+            return false;
+        }
+        let summary = NSString::from_str(title);
+        let text = NSString::from_str(body);
+        let name = NSString::from_str(&identifier);
+        let _: () = objc2::msg_send![note, setTitle: &*summary];
+        let _: () = objc2::msg_send![note, setInformativeText: &*text];
+        let _: () = objc2::msg_send![note, setIdentifier: &*name];
+        if crate::settings::load(app).notification_sound {
+            let sound = NSString::from_str(&chime_sound_name());
+            let _: () = objc2::msg_send![note, setSoundName: &*sound];
+        }
+        if let Some(path) = icon {
+            if let Some(image) = ns_image(path) {
+                let key = NSString::from_str("_identityImage");
+                let _: () = objc2::msg_send![note, setValue: image, forKey: &*key];
             }
-            let Some(label) = label.as_deref() else {
-                return;
-            };
-            crate::window::show_for_notification(&app, label);
-            if let (Some(id), Some(view)) = (notif, app.get_webview(label)) {
-                let _ = view.eval(&format!(
-                    "window.__whatrustNotifClick&&window.__whatrustNotifClick({id});"
-                ));
-            }
-        });
-        WAITING.fetch_sub(1, Ordering::Relaxed);
-    });
+        }
+        let Some(centre_cls) = AnyClass::get(c"NSUserNotificationCenter") else {
+            notif_log("no NSUserNotificationCenter class");
+            return false;
+        };
+        let centre: *mut NSObject = objc2::msg_send![centre_cls, defaultUserNotificationCenter];
+        if centre.is_null() {
+            return false;
+        }
+        let _: () = objc2::msg_send![centre, deliverNotification: note];
+        let _: () = objc2::msg_send![note, release];
+        install_delegate();
+    }
+    notif_log("send delivered");
     true
 }
 #[derive(Clone)]

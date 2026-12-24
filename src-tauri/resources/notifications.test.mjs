@@ -95,9 +95,47 @@ test('clicking a banner runs the page click handler for that notification', () =
   let fired = 0;
   n.addEventListener('click', () => { fired++; });
   n.onclick = () => { fired++; };
-  const id = calls.filter(c => c.cmd === 'notify')[0].args.notif_id;
+  const id = calls.filter(c => c.cmd === 'notify')[0].args.notifId;
   assert.equal(typeof id, 'number');
   assert.equal(window.__whatrustNotifClick(id), true);
   assert.equal(fired, 2);
   assert.equal(window.__whatrustNotifClick(id + 100), false);
+});
+
+test('closing a page notification never removes its banner inside 3 s', () => {
+  const { window, calls } = harness();
+  const n = new window.Notification('Alice', { body: 'hi' });
+  n.close();
+  // Deferred, not sent: the banner gets its three seconds first.
+  assert.equal(calls.filter(c => c.cmd === 'dismiss_notifications').length, 0);
+});
+
+test('switching to another chat clears its banner, once', () => {
+  const { window, document, calls, intervals } = harness();
+  let open = 'Alice';
+  document.querySelector = selector =>
+    selector === '#main header span[title]' ? { getAttribute: () => open } : null;
+  const tick = intervals.find(i => i.delay === 1000);
+  tick.callback(); // first chat after load: never dismissed
+  assert.equal(calls.filter(c => c.cmd === 'dismiss_notifications').length, 0);
+  open = 'Bob';
+  tick.callback();
+  const dismissed = calls.filter(c => c.cmd === 'dismiss_notifications');
+  assert.equal(dismissed.length, 1);
+  assert.equal(dismissed[0].args.title, 'Bob');
+  tick.callback();
+  assert.equal(calls.filter(c => c.cmd === 'dismiss_notifications').length, 1);
+});
+
+test('a chat that just posted a notification keeps its banner for 3 s', () => {
+  const { window, document, calls, intervals } = harness();
+  let open = 'Alice';
+  document.querySelector = selector =>
+    selector === '#main header span[title]' ? { getAttribute: () => open } : null;
+  const tick = intervals.find(i => i.delay === 1000);
+  tick.callback();
+  new window.Notification('Bob', { body: 'hi' });
+  open = 'Bob';
+  tick.callback();
+  assert.equal(calls.filter(c => c.cmd === 'dismiss_notifications').length, 0);
 });

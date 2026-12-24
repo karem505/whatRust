@@ -9,6 +9,7 @@
   },
   "permissions": [
     "allow-notify",
+    "allow-dismiss-notifications",
     "allow-notification-icon",
     "allow-set-unread",
     "allow-dlog",

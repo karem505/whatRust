@@ -41,6 +41,9 @@ pub fn notify(
     // issue #3 diagnostics: confirm the command is actually reached from the
     // injected bridge. No message content is logged (PII).
     crate::dlog::log("commands::notify invoked");
+    // The id the page sent, so the notification log shows whether it arrives.
+    #[cfg(target_os = "macos")]
+    crate::notify::notif_log(&format!("command notify id {notif_id:?}"));
     crate::notify::from_page(
         &app,
         window.label(),
@@ -50,6 +53,22 @@ pub fn notify(
         epoch,
         notif_id,
     );
+}
+
+/// The page is done with a chat's alert: the message was read, or the chat was
+/// opened, so the banner should not sit in Notification Center. `title` is the
+/// chat name the banner carried; without it every banner this app delivered is
+/// removed. Only macOS needs it - see `notify::dismiss_delivered`.
+#[tauri::command(async)]
+pub fn dismiss_notifications(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    title: Option<String>,
+) {
+    if crate::integration::remote(&window).is_err() {
+        return;
+    }
+    crate::notify::dismiss_delivered(&app, title);
 }
 
 /// The sender's picture for a notification WebView2 raised itself (Windows

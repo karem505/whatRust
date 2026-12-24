@@ -22,6 +22,7 @@ fn main() {
             "clear_activity_log",
             "open_notification_settings",
             "notify",
+            "dismiss_notifications",
             "notification_icon",
             "set_unread",
             "dlog",
