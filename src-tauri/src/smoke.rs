@@ -38,6 +38,16 @@ fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(40));
     }
 }
+fn wait_for(limit: Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < deadline {
+        if condition() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
 fn fills_client(app: &AppHandle, label: &str) -> bool {
     let handle = app.clone();
     let label = label.to_string();
@@ -559,6 +569,22 @@ pub fn start_popup(app: &AppHandle) {
         if !ready {
             report(false, checks);
             std::process::exit(1);
+        }
+        // External mode: a script outside the app (CDP, with a real user
+        // gesture) opens the pop-out; this side only reports readiness and
+        // keeps the app alive long enough.
+        if std::env::var("WHATRUST_SMOKE_POPUP_EXTERNAL").as_deref() == Ok("1") {
+            if let Some(path) = std::env::var_os("WHATRUST_SMOKE_REPORT") {
+                let _ = std::fs::write(std::path::PathBuf::from(path).with_extension("ready"), "1");
+            }
+            let popup_label = format!("callpopup-{label}");
+            wait_for(Duration::from_secs(90), || {
+                app.get_webview_window(&popup_label).is_some()
+            });
+            std::thread::sleep(Duration::from_secs(5));
+            crate::dlog::log("smoke: popup external run finished");
+            app.exit(0);
+            return;
         }
         crate::dlog::log("smoke: popup window.open begin");
         let opened = eval(
