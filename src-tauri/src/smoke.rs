@@ -584,6 +584,19 @@ pub fn start_popup(app: &AppHandle) {
         checks.push(json!({"test":"popup_window_exists","pass":exists}));
         let page = alive && eval(&app, &label, "1+1").is_ok_and(|v| v == "2");
         checks.push(json!({"test":"opener_page_responsive_after_popup","pass":page}));
+        // Issue #250: the chat list divider, with the real script, real hit
+        // testing and real pointer input in WebView2 (synthetic layout, since
+        // the logged-out page has no chat list).
+        match sidebar_drag(&app, &label) {
+            Ok(v) => {
+                crate::dlog::log(&format!("smoke: sidebar drag {v}"));
+                checks.push(json!({"test":"sidebar_divider_drag","pass":v.contains("\"ok\":true"),"detail":v}));
+            }
+            Err(e) => {
+                crate::dlog::log(&format!("smoke: sidebar drag error {e}"));
+                checks.push(json!({"test":"sidebar_divider_drag","pass":false,"detail":e}));
+            }
+        }
         let passed = checks.iter().all(|c| c["pass"] == true);
         report(passed, checks);
         if passed {
@@ -597,7 +610,19 @@ pub fn start_popup(app: &AppHandle) {
 /// `window.open` through the DevTools protocol with `userGesture: true`, run
 /// inside the app so no debugging port is needed.
 fn cdp_open_popup(app: &AppHandle, label: &str) -> Result<String, String> {
+    cdp_call(
+        app,
+        label,
+        "Runtime.evaluate",
+        r#"{"expression":"window.open('about:blank','calltest','popup,width=900,height=600');1","userGesture":true}"#,
+    )
+}
+
+/// One DevTools protocol call on the account's WebView2, answered on the UI thread.
+fn cdp_call(app: &AppHandle, label: &str, method: &str, params: &str) -> Result<String, String> {
     let v = app.get_webview(label).ok_or("missing webview")?;
+    let method = method.to_string();
+    let params = params.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     v.with_webview(move |platform| {
         use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
@@ -619,10 +644,8 @@ fn cdp_open_popup(app: &AppHandle, label: &str) -> Result<String, String> {
                 },
             ));
             core.CallDevToolsProtocolMethod(
-                &HSTRING::from("Runtime.evaluate"),
-                &HSTRING::from(
-                    r#"{"expression":"window.open('about:blank','calltest','popup,width=900,height=600');1","userGesture":true}"#,
-                ),
+                &HSTRING::from(method.as_str()),
+                &HSTRING::from(params.as_str()),
                 &handler,
             )
         };
@@ -633,4 +656,49 @@ fn cdp_open_popup(app: &AppHandle, label: &str) -> Result<String, String> {
     .map_err(|e| e.to_string())?;
     rx.recv_timeout(Duration::from_secs(20))
         .map_err(|e| format!("window.open did not return: {e}"))?
+}
+
+fn sidebar_drag(app: &AppHandle, label: &str) -> Result<String, String> {
+    let script = include_str!("../resources/sidebar-resize.js");
+    eval(
+        app,
+        label,
+        "document.body.innerHTML='<div id=\"app\" style=\"display:flex;width:100vw;height:100vh\"><div id=\"side\" style=\"flex:0 0 30%;height:100%\"><div id=\"pane-side\" style=\"height:100%\"></div></div><div id=\"main\" style=\"flex:1;height:100%\"></div></div>';true",
+    )?;
+    eval(app, label, script)?;
+    std::thread::sleep(Duration::from_millis(500));
+    eval(app, label, "window.__whatrustSidebarResize.sync();true")?;
+    let probe = "(function(){var s=document.getElementById('side').getBoundingClientRect();var x=Math.round(s.right),y=Math.round(s.top+s.height/2);var hit=document.elementFromPoint(x,y);return JSON.stringify({x:x,y:y,w:Math.round(s.width),hit:hit&&(hit.id||hit.tagName)})})()";
+    let before = eval(app, label, probe)?;
+    let seam: Value = serde_json::from_str::<String>(&before)
+        .and_then(|inner| serde_json::from_str(&inner))
+        .map_err(|e| format!("probe parse {e}: {before}"))?;
+    let (x, y) = (
+        seam["x"].as_f64().unwrap_or(0.),
+        seam["y"].as_f64().unwrap_or(0.),
+    );
+    for (kind, px, buttons) in [
+        ("mouseMoved", x, 0),
+        ("mousePressed", x, 1),
+        ("mouseMoved", x + 60., 1),
+        ("mouseMoved", x + 120., 1),
+        ("mouseReleased", x + 120., 0),
+    ] {
+        cdp_call(
+            app,
+            label,
+            "Input.dispatchMouseEvent",
+            &format!(
+                r#"{{"type":"{kind}","x":{px},"y":{y},"button":"left","buttons":{buttons},"clickCount":1,"pointerType":"mouse"}}"#
+            ),
+        )?;
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let after = eval(app, label, "JSON.stringify({w:Math.round(document.getElementById('side').getBoundingClientRect().width),pref:window.__whatrustSidebarResize.getWidth()})")?;
+    let after_v: Value = serde_json::from_str::<String>(&after)
+        .and_then(|inner| serde_json::from_str(&inner))
+        .map_err(|e| format!("after parse {e}: {after}"))?;
+    let w0 = seam["w"].as_f64().unwrap_or(0.);
+    let w1 = after_v["w"].as_f64().unwrap_or(0.);
+    Ok(json!({"ok": w1 >= w0 + 100., "before": seam, "after": after_v}).to_string())
 }
