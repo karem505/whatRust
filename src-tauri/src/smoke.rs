@@ -658,7 +658,25 @@ fn cdp_call(app: &AppHandle, label: &str, method: &str, params: &str) -> Result<
         .map_err(|e| format!("window.open did not return: {e}"))?
 }
 
+/// The logged-out page redirects to /login/ after it loads and that wipes
+/// anything added earlier, so retry on a clean slate.
 fn sidebar_drag(app: &AppHandle, label: &str) -> Result<String, String> {
+    let mut last = Err("not run".to_string());
+    for _ in 0..3 {
+        last = sidebar_drag_once(app, label);
+        if last.as_ref().is_ok_and(|v| v.contains("\"ok\":true")) {
+            break;
+        }
+        let _ = eval(
+            app,
+            label,
+            "['wr-fake-layout','__whatrust_sidebar_resizer','__whatrust_sidebar_resize_style'].forEach(function(i){var e=document.getElementById(i);e&&e.remove()});delete window.__whatrustSidebarResize;true",
+        );
+    }
+    last
+}
+
+fn sidebar_drag_once(app: &AppHandle, label: &str) -> Result<String, String> {
     let script = include_str!("../resources/sidebar-resize.js");
     let mut state = String::new();
     for _ in 0..120 {
@@ -668,7 +686,7 @@ fn sidebar_drag(app: &AppHandle, label: &str) -> Result<String, String> {
             "document.readyState+' body='+!!document.body+' '+location.href.slice(0,40)",
         )
         .unwrap_or_default();
-        if state.contains("complete body=true") {
+        if state.contains("complete body=true") && state.contains("/login") {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
