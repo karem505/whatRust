@@ -305,6 +305,8 @@ test('leaves default layout untouched and places handle without covering scrollb
   assert.equal(host.style.left, '423px');
   assert.equal(host.style.top, '0px');
   assert.equal(host.style.height, '800px');
+  // WhatsApp's own layers use z-index 100 and more; the seam must stay on top (#250).
+  assert.equal(host.style.zIndex, '2147483647');
 });
 
 test('running twice installs only one host and one stylesheet', () => {

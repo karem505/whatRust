@@ -26,6 +26,8 @@
   var MIN_SIDE_PX = 260;
   var MIN_MAIN_PX = 260;
   var MAX_RATIO = 0.65;
+  // z-index is the maximum: WhatsApp has full-size layers at z-index 100 that otherwise
+  // swallow the pointer at the seam (found with a real WebView2 hit test, #250).
   // 7px hit area placed 1px inside the sidebar and 6px into the main pane so
   // #pane-side's 8px scrollbar on the sidebar's inner edge stays unobstructed.
   var HANDLE_W = 7;
@@ -38,7 +40,7 @@
   ].join("\n");
 
   var HANDLE_CSS = [
-    ":host{position:fixed;width:" + HANDLE_W + "px;z-index:20;touch-action:none;cursor:col-resize;user-select:none;-webkit-user-select:none}",
+    ":host{position:fixed;width:" + HANDLE_W + "px;z-index:2147483647;touch-action:none;cursor:col-resize;user-select:none;-webkit-user-select:none}",
     ":host([hidden]){display:none!important}",
     ".handle{position:relative;width:100%;height:100%;cursor:col-resize}",
     ".line{position:absolute;top:0;bottom:0;left:1px;width:2px;background:transparent;transition:background-color .12s ease;pointer-events:none}",
@@ -240,7 +242,7 @@
       host.setAttribute("data-whatrust", "sidebar-resizer");
       host.hidden = true;
       host.style.position = "fixed";
-      host.style.zIndex = "20";
+      host.style.zIndex = "2147483647";
       host.style.width = HANDLE_W + "px";
       host.style.touchAction = "none";
       host.style.cursor = "col-resize";
