@@ -663,8 +663,15 @@ fn sidebar_drag(app: &AppHandle, label: &str) -> Result<String, String> {
     eval(
         app,
         label,
-        "(function(){var c=document.createElement('div');c.id='wr-fake-layout';c.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;display:flex;z-index:5;background:#fff';c.innerHTML='<div id=\"side\" style=\"flex:0 0 30%;height:100%\"><div id=\"pane-side\" style=\"height:100%\"></div></div><div id=\"main\" style=\"flex:1;height:100%\"></div>';document.body.appendChild(c);return 'ok'})()",
-    )?;
+        "(function(){try{var m=function(id,css){var e=document.createElement('div');e.id=id;e.style.cssText=css;return e};var c=m('wr-fake-layout','position:fixed;left:0;top:0;width:100vw;height:100vh;display:flex;z-index:5;background:#fff');var side=m('side','flex:0 0 30%;height:100%');side.appendChild(m('pane-side','height:100%'));c.appendChild(side);c.appendChild(m('main','flex:1;height:100%'));document.body.appendChild(c);return 'ok'}catch(e){return 'ERR '+e}})()",
+    )
+    .and_then(|r| {
+        if r.contains("ok") {
+            Ok(())
+        } else {
+            Err(format!("layout setup: {r}"))
+        }
+    })?;
     eval(app, label, script)?;
     std::thread::sleep(Duration::from_millis(500));
     eval(app, label, "window.__whatrustSidebarResize.sync();true")?;
