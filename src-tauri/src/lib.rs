@@ -469,7 +469,11 @@ pub fn run() {
 
             #[cfg(all(windows, debug_assertions))]
             if smoke_mode {
-                smoke::start(handle);
+                if std::env::var("WHATRUST_SMOKE_POPUP").as_deref() == Ok("1") {
+                    smoke::start_popup(handle);
+                } else {
+                    smoke::start(handle);
+                }
             }
             Ok(())
         })

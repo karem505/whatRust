@@ -522,3 +522,71 @@ pub fn start(app: &AppHandle) {
         app.exit(if passed { 0 } else { 1 });
     });
 }
+
+/// Issue #249: the call pop-out (`window.open` accepted by `is_call_popup`)
+/// must not freeze the app. Opens one from the first account's page, then
+/// requires the window, the main thread and a second page to stay responsive.
+/// A hang is reported through the report file and a hard exit, because the
+/// event loop can no longer be asked to exit.
+pub fn start_popup(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let report = |passed: bool, checks: Vec<Value>| {
+            if let Some(path) = std::env::var_os("WHATRUST_SMOKE_REPORT") {
+                let _ = std::fs::write(
+                    path,
+                    serde_json::to_string_pretty(&json!({"passed":passed,"checks":checks}))
+                        .unwrap(),
+                );
+            }
+        };
+        let mut checks: Vec<Value> = vec![];
+        let f = crate::accounts::load(&app);
+        let label = crate::accounts::window_label(&f.accounts[0].id);
+        // Wait for WhatsApp Web itself, the opener the real call uses.
+        let mut ready = false;
+        for _ in 0..120 {
+            if eval(&app, &label, "location.origin")
+                .is_ok_and(|v| v.contains("https://web.whatsapp.com"))
+            {
+                ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        crate::dlog::log(&format!("smoke: popup opener ready={ready}"));
+        checks.push(json!({"test":"opener_page_loaded","pass":ready}));
+        if !ready {
+            report(false, checks);
+            std::process::exit(1);
+        }
+        crate::dlog::log("smoke: popup window.open begin");
+        let opened = eval(
+            &app,
+            &label,
+            "(function(){var w=window.open('about:blank','calltest','popup,width=900,height=600');return String(!!w)})()",
+        );
+        crate::dlog::log(&format!("smoke: popup window.open returned {opened:?}"));
+        checks.push(json!({"test":"window_open_returns","pass":opened.is_ok(),"detail":format!("{opened:?}")}));
+        // The main thread must still run queued work.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = app.run_on_main_thread(move || {
+            let _ = tx.send(());
+        });
+        let alive = rx.recv_timeout(Duration::from_secs(15)).is_ok();
+        crate::dlog::log(&format!("smoke: popup main thread alive={alive}"));
+        checks.push(json!({"test":"main_thread_responsive_after_popup","pass":alive}));
+        let popup_label = format!("callpopup-{label}");
+        let exists = wait_until(|| app.get_webview_window(&popup_label).is_some());
+        checks.push(json!({"test":"popup_window_exists","pass":exists}));
+        let page = alive && eval(&app, &label, "1+1").is_ok_and(|v| v == "2");
+        checks.push(json!({"test":"opener_page_responsive_after_popup","pass":page}));
+        let passed = checks.iter().all(|c| c["pass"] == true);
+        report(passed, checks);
+        if passed {
+            app.exit(0);
+        } else {
+            std::process::exit(1);
+        }
+    });
+}

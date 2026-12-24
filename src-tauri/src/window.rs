@@ -788,6 +788,7 @@ fn open_call_popup(
     opener_label: &str,
     features: tauri::webview::NewWindowFeatures,
 ) -> tauri::Result<WebviewWindow> {
+    crate::dlog::log("call popup: begin");
     let label = format!("callpopup-{opener_label}");
     if let Some(existing) = app.get_webview_window(&label) {
         let _ = existing.destroy();
@@ -830,7 +831,9 @@ fn open_call_popup(
         }
         PopupNav::Deny => false,
     });
+    crate::dlog::log("call popup: building");
     let win = builder.build()?;
+    crate::dlog::log("call popup: built");
     crate::appicon::set_taskbar_icon(&win.as_ref().window(), &crate::appicon::current(app));
     // Close the pop-out together with the opener's window.
     if let Some(opener) = app.get_webview(opener_label) {
@@ -844,6 +847,7 @@ fn open_call_popup(
             }
         });
     }
+    crate::dlog::log("call popup: hooks attached");
     let handle = app.clone();
     win.as_ref()
         .with_webview(move |platform| enable_popup_media_windows(platform, handle))?;

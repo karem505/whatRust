@@ -1,0 +1,48 @@
+name: popup-smoke-windows
+
+# Issue #249: window.open() from WhatsApp Web (the call "bigger view" pop-out)
+# must not freeze the app on Windows. Builds the debug app, starts it in smoke
+# mode with synthetic accounts and opens the pop-out from the real page.
+# Needs network access to web.whatsapp.com (the QR page is enough).
+on:
+  push:
+    branches: ["fix/**"]
+    paths:
+      - src-tauri/**
+      - .github/workflows/popup-smoke-windows.yml
+  workflow_dispatch:
+
+jobs:
+  popup:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Build (debug)
+        working-directory: src-tauri
+        run: cargo build --locked
+
+      - name: Open the call pop-out and check the app stays responsive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Resolve-Path 'src-tauri\target\debug\whatrust.exe'
+          $env:WHATRUST_SMOKE = '1'
+          $env:WHATRUST_SMOKE_POPUP = '1'
+          $env:WHATRUST_SMOKE_REPORT = Join-Path $env:RUNNER_TEMP 'popup.json'
+          $log = Join-Path $env:RUNNER_TEMP 'popup.log'
+          $p = Start-Process $exe -PassThru
+          $done = $p.WaitForExit(240000)
+          if (-not $done) { 'TIMEOUT: app did not finish in 240s'; $p.Kill() }
+          '--- log ---'
+          if (Test-Path $log) { Get-Content $log }
+          '--- report ---'
+          if (Test-Path $env:WHATRUST_SMOKE_REPORT) { Get-Content $env:WHATRUST_SMOKE_REPORT }
+          if (-not $done) { exit 1 }
+          "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
