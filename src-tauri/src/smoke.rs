@@ -660,6 +660,20 @@ fn cdp_call(app: &AppHandle, label: &str, method: &str, params: &str) -> Result<
 
 fn sidebar_drag(app: &AppHandle, label: &str) -> Result<String, String> {
     let script = include_str!("../resources/sidebar-resize.js");
+    let mut state = String::new();
+    for _ in 0..120 {
+        state = eval(
+            app,
+            label,
+            "document.readyState+' body='+!!document.body+' '+location.href.slice(0,40)",
+        )
+        .unwrap_or_default();
+        if state.contains("complete body=true") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    crate::dlog::log(&format!("smoke: sidebar drag page state {state}"));
     eval(
         app,
         label,
