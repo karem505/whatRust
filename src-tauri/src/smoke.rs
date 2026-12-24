@@ -686,11 +686,12 @@ fn sidebar_drag_once(app: &AppHandle, label: &str) -> Result<String, String> {
             "document.readyState+' body='+!!document.body+' '+location.href.slice(0,40)",
         )
         .unwrap_or_default();
-        if state.contains("complete body=true") && state.contains("/login") {
+        if state.contains("complete body=true") {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+    std::thread::sleep(Duration::from_secs(4));
     crate::dlog::log(&format!("smoke: sidebar drag page state {state}"));
     eval(
         app,
