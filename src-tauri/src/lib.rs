@@ -315,7 +315,9 @@ pub fn run() {
             // Failure aborts startup before reading accounts or creating a view.
             applock::complete_pending_reset(handle).map_err(std::io::Error::other)?;
             i18n::set(i18n::Lang::from_code(&s.language));
-            if smoke_mode {
+            // The pop-out smoke runs with a visible, focused main window like
+            // a real session; the other smoke starts hidden.
+            if smoke_mode && std::env::var("WHATRUST_SMOKE_POPUP").as_deref() != Ok("1") {
                 s.start_minimized = true;
                 settings::save(handle, &s)?;
             }

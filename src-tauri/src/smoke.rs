@@ -555,6 +555,12 @@ pub fn start_popup(app: &AppHandle) {
             std::thread::sleep(Duration::from_millis(500));
         }
         crate::dlog::log(&format!("smoke: popup opener ready={ready}"));
+        crate::dlog::log(&format!(
+            "smoke: popup main window visible={}",
+            app.get_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false)
+        ));
         checks.push(json!({"test":"opener_page_loaded","pass":ready}));
         if !ready {
             report(false, checks);
