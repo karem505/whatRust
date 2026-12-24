@@ -663,12 +663,12 @@ fn sidebar_drag(app: &AppHandle, label: &str) -> Result<String, String> {
     eval(
         app,
         label,
-        "document.body.innerHTML='<div id=\"app\" style=\"display:flex;width:100vw;height:100vh\"><div id=\"side\" style=\"flex:0 0 30%;height:100%\"><div id=\"pane-side\" style=\"height:100%\"></div></div><div id=\"main\" style=\"flex:1;height:100%\"></div></div>';true",
+        "(function(){var c=document.createElement('div');c.id='wr-fake-layout';c.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;display:flex;z-index:5;background:#fff';c.innerHTML='<div id=\"side\" style=\"flex:0 0 30%;height:100%\"><div id=\"pane-side\" style=\"height:100%\"></div></div><div id=\"main\" style=\"flex:1;height:100%\"></div>';document.body.appendChild(c);return 'ok'})()",
     )?;
     eval(app, label, script)?;
     std::thread::sleep(Duration::from_millis(500));
     eval(app, label, "window.__whatrustSidebarResize.sync();true")?;
-    let probe = "(function(){var s=document.getElementById('side').getBoundingClientRect();var x=Math.round(s.right),y=Math.round(s.top+s.height/2);var hit=document.elementFromPoint(x,y);return JSON.stringify({x:x,y:y,w:Math.round(s.width),hit:hit&&(hit.id||hit.tagName)})})()";
+    let probe = "(function(){try{var s=document.getElementById('side').getBoundingClientRect();var x=Math.round(s.right),y=Math.round(s.top+s.height/2);var hit=document.elementFromPoint(x,y);return JSON.stringify({x:x,y:y,w:Math.round(s.width),hit:hit&&(hit.id||hit.tagName)})}catch(e){return 'ERR '+e}})()";
     let before = eval(app, label, probe)?;
     let seam: Value = serde_json::from_str::<String>(&before)
         .and_then(|inner| serde_json::from_str(&inner))
