@@ -689,7 +689,7 @@ fn sidebar_drag(app: &AppHandle, label: &str) -> Result<String, String> {
     eval(app, label, script)?;
     std::thread::sleep(Duration::from_millis(500));
     eval(app, label, "window.__whatrustSidebarResize.sync();true")?;
-    let probe = "(function(){try{var s=document.getElementById('side').getBoundingClientRect();var x=Math.round(s.right),y=Math.round(s.top+s.height/2);var hit=document.elementFromPoint(x,y);return JSON.stringify({x:x,y:y,w:Math.round(s.width),hit:hit&&(hit.id||hit.tagName)})}catch(e){return 'ERR '+e}})()";
+    let probe = "(function(){try{var s=document.getElementById('side').getBoundingClientRect();var x=Math.round(s.right),y=Math.round(s.top+s.height/2);var hit=document.elementFromPoint(x,y);return JSON.stringify({x:x,y:y,w:Math.round(s.width),hit:hit&&(hit.id||hit.tagName),hostHidden:(document.getElementById('__whatrust_sidebar_resizer')||{}).hidden,dialogs:Array.prototype.map.call(document.querySelectorAll('[role=dialog],[data-animate-media-viewer]'),function(d){var r=d.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}),hitHtml:hit&&hit.outerHTML.slice(0,120)})}catch(e){return 'ERR '+e}})()";
     let before = eval(app, label, probe)?;
     let seam: Value = serde_json::from_str::<String>(&before)
         .and_then(|inner| serde_json::from_str(&inner))
