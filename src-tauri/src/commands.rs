@@ -611,12 +611,40 @@ pub fn get_issues(
     app: tauri::AppHandle,
     state: String,
     refresh: bool,
-) -> Result<Vec<crate::issues::Issue>, String> {
+) -> Result<crate::issues::IssueList, String> {
     if is_remote(&window) {
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
     crate::issues::list(&app, &state, refresh)
+}
+
+/// Drop the Issues list/detail caches when the user leaves Settings → Problems,
+/// so issue bodies and comment threads are not kept in memory.
+#[tauri::command]
+pub fn clear_issues_cache(window: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::clear_cache();
+    Ok(())
+}
+
+/// Full issue body and comment thread for the in-app detail view. Like the
+/// list, this is a read-only GitHub request made only when the user opens an
+/// issue; the page keeps the result for the session.
+#[tauri::command]
+pub fn get_issue_details(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    number: u64,
+) -> Result<crate::issues::IssueDetail, String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::details(&app, number)
 }
 
 /// Open an issue from the list. The address is built here from the number, so
@@ -636,8 +664,39 @@ pub fn open_issue(
     Ok(())
 }
 
+/// Open this repository's issue list on github.com. Shown next to the rate-limit
+/// message so the user can still read issues when the API quota is exhausted.
+#[tauri::command]
+pub fn open_issues_page(window: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let url = crate::issues::issues_url()?;
+    crate::opener::open_url(&app, url);
+    Ok(())
+}
+
+/// Create an issue without leaving the app. The relay holds the GitHub token;
+/// whatRust only sends the title, body and label names. The returned issue is
+/// already in the Open cache so the list updates immediately.
+#[tauri::command]
+pub fn create_issue(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    labels: String,
+) -> Result<crate::issues::Issue, String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::create(&app, &title, &body, &labels)
+}
+
 /// Open GitHub's new-issue form with the title, body and labels prefilled. The
-/// user confirms there; whatRust never handles a GitHub token.
+/// fallback when no relay is configured; whatRust never handles a GitHub token.
 #[tauri::command]
 pub fn open_new_issue(
     window: tauri::Webview,
