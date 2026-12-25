@@ -25,6 +25,7 @@
   background: transparent; color: inherit;
 }
 .dlg-input:focus { outline: 2px solid #25d36688; outline-offset: 1px; }
+select.dlg-input { cursor: pointer; color-scheme: light dark; }
 .dlg-error { color: #f15c6d; font-size: 13px; margin: 8px 0 0; }
 .dlg-error[hidden] { display: none; }
 .dlg-actions { display:flex;flex-wrap:wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
