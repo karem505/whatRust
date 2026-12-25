@@ -1,8 +1,26 @@
 const invoke = window.__TAURI__.core.invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id", "tr"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "disable_css", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
+const OVERLAYS_SUBTITLE = "Mostra o seletor de contas e a engrenagem dentro do cabeçalho do WhatsApp (Windows e janela única). Desative para não alterar a página. Vale ao reiniciar o whatRust.";
+const BANNER_SUBTITLE = "Esconde os convites para baixar o WhatsApp para Windows ou Mac. Vale ao reiniciar o whatRust.";
+
+// The master no-CSS switch disables the in-page header controls and the app
+// banner patch, the other CSS/DOM injections in this section. Their saved
+// values are left untouched, so turning the switch back off restores them.
+function syncCssRows() {
+  const off = document.getElementById("disable_css").checked;
+  document.getElementById("page_overlays").disabled = off;
+  document.getElementById("page_overlays_subtitle").textContent = off
+    ? t("Desativado pelo modo sem CSS personalizado; os controles aparecem na barra da janela.")
+    : t(OVERLAYS_SUBTITLE);
+  document.getElementById("hide_app_banner").disabled = off;
+  document.getElementById("hide_app_banner_subtitle").textContent = off
+    ? t("Desativado pelo modo sem CSS personalizado.")
+    : t(BANNER_SUBTITLE);
+  document.getElementById("sidebar_resize").disabled = off;
+}
 
 // The menu-bar rows are macOS-only. get_settings reports the OS this build targets
 // in `platform`; the rows start hidden and appear here once it is known.
@@ -205,6 +223,7 @@ async function load() {
     const el = document.getElementById(f);
     if (el) el.checked = !!s[f];
   }
+  syncCssRows();
   const sleep = document.getElementById("sleep_idle_hours");
   sleep.value = String(s.sleep_idle_hours || 0);
   if (sleep.value === "") sleep.value = "0";
@@ -629,6 +648,7 @@ window.addEventListener("DOMContentLoaded", () => {
   // The macOS rows stay hidden until load() knows the platform.
   document.getElementById("menubar_only").addEventListener("change", syncMenuBarIconRow);
   document.getElementById("hide_dock_icon").addEventListener("change", syncMenuBarIconRow);
+  document.getElementById("disable_css").addEventListener("change", syncCssRows);
   load();
   loadAccounts();
   loadLock();
