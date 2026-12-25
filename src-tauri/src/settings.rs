@@ -103,6 +103,17 @@ pub struct Settings {
     /// page. Read when an account page is created, so a change applies after a
     /// restart.
     pub sidebar_resize: bool,
+    /// Master switch (issue #242): inject no custom CSS into WhatsApp Web and
+    /// use the system/native fallbacks instead. This suppresses the scrollbar
+    /// restyle and the in-page header controls without overwriting their saved
+    /// settings, so turning it back off restores the previous appearance.
+    /// Read when an account page is created, so a change applies after a restart.
+    #[serde(
+        alias = "no_css",
+        alias = "disable_custom_css",
+        alias = "use_native_styles"
+    )]
+    pub disable_css: bool,
     /// Show unread counts: on the tray icon, the dock/taskbar badge, the window
     /// title and in the app's own account lists (issue #100). Notifications are
     /// unaffected. On by default.
@@ -161,6 +172,7 @@ impl Default for Settings {
             hide_app_banner: true,
             page_overlays: true,
             sidebar_resize: false,
+            disable_css: false,
             show_unread_counts: true,
             show_profile_picker: false,
             sleep_idle_hours: 0,
@@ -316,6 +328,21 @@ pub fn sanitize_zoom(zoom: f64) -> f64 {
 }
 
 impl Settings {
+    /// Whether the in-page header controls should be injected. The master
+    /// no-CSS switch wins over the saved `page_overlays` value without
+    /// overwriting it, so turning the switch back off restores the previous
+    /// choice.
+    pub fn effective_page_overlays(&self) -> bool {
+        self.page_overlays && !self.disable_css
+    }
+
+    /// Whether the app-promotion patch should be injected. Like the header
+    /// controls, the master no-CSS switch suppresses it without erasing the
+    /// saved choice.
+    pub fn effective_hide_app_banner(&self) -> bool {
+        self.hide_app_banner && !self.disable_css
+    }
+
     /// Repair values an older or hand-edited settings.json can carry.
     pub fn sanitized(mut self) -> Self {
         self.zoom = sanitize_zoom(self.zoom);
@@ -407,6 +434,34 @@ fn settings_path(app: &AppHandle) -> tauri::Result<PathBuf> {
     let dir = app.path().app_config_dir()?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join("settings.json"))
+}
+
+/// Read the master no-CSS switch straight from settings.json before the app
+/// handle exists (needed for process-level macOS scrollbars at startup).
+pub fn disable_css_setting(identifier: &str) -> bool {
+    #[derive(Deserialize, Default)]
+    struct CssFlag {
+        #[serde(
+            default,
+            alias = "no_css",
+            alias = "disable_custom_css",
+            alias = "use_native_styles"
+        )]
+        disable_css: bool,
+    }
+    let base = if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    base.and_then(|b| std::fs::read_to_string(b.join(identifier).join("settings.json")).ok())
+        .and_then(|text| serde_json::from_str::<CssFlag>(&text).ok())
+        .is_some_and(|f| f.disable_css)
 }
 
 pub fn load(app: &AppHandle) -> Settings {
@@ -629,6 +684,58 @@ mod tests {
         let off: Settings = serde_json::from_str(r#"{"page_overlays":false}"#).unwrap();
         assert!(!off.page_overlays);
         assert!(!off.sanitized().page_overlays);
+    }
+
+    #[test]
+    fn disable_css_defaults_off_and_round_trips() {
+        let s: Settings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
+        assert!(!s.disable_css);
+        let off: Settings = serde_json::from_str(r#"{"disable_css":true}"#).unwrap();
+        assert!(off.sanitized().disable_css);
+        // Older/alternate field names still read as the master switch.
+        let alias: Settings = serde_json::from_str(r#"{"no_css":true}"#).unwrap();
+        assert!(alias.disable_css);
+    }
+
+    #[test]
+    fn disable_css_overrides_overlays_without_erasing_them() {
+        let saved = Settings {
+            page_overlays: true,
+            disable_css: true,
+            ..Settings::default()
+        };
+        assert!(!saved.effective_page_overlays());
+        // Turning the master switch back off restores the saved choice.
+        let restored = Settings {
+            disable_css: false,
+            ..saved
+        };
+        assert!(restored.effective_page_overlays());
+        let off = Settings {
+            page_overlays: false,
+            ..Settings::default()
+        };
+        assert!(!off.effective_page_overlays());
+    }
+
+    #[test]
+    fn disable_css_overrides_app_banner_without_erasing_it() {
+        let saved = Settings {
+            hide_app_banner: true,
+            disable_css: true,
+            ..Settings::default()
+        };
+        assert!(!saved.effective_hide_app_banner());
+        let restored = Settings {
+            disable_css: false,
+            ..saved
+        };
+        assert!(restored.effective_hide_app_banner());
+        let off = Settings {
+            hide_app_banner: false,
+            ..Settings::default()
+        };
+        assert!(!off.effective_hide_app_banner());
     }
 
     #[test]
