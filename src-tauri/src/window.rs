@@ -148,12 +148,14 @@ macro_rules! account_webview {
             } else {
                 String::new()
             })
-            .initialization_script(if crate::settings::load($app).page_overlays {
-                ""
-            } else {
-                // Issue #95: keep the page's header untouched.
-                "window.__WHATRUST_NO_OVERLAY=true;"
-            })
+            .initialization_script(
+                if crate::settings::load($app).header_mode == crate::settings::HEADER_TOPBAR {
+                    // Issue #95/#219: top bar mode keeps the page's header untouched.
+                    "window.__WHATRUST_NO_OVERLAY=true;"
+                } else {
+                    ""
+                },
+            )
             // bridge.js mutes WhatsApp's own alert tones and reads this before
             // the page's sound modules create their Audio elements.
             .initialization_script(format!(
