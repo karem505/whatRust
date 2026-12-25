@@ -482,9 +482,9 @@ async function addAccount() {
 }
 
 // --- Problems (GitHub issues) ---
-// Never fetched on startup: the first request happens when #sec-problemas is
-// shown (nav click or a direct #sec-problemas hash). Switching tabs reuses the
-// short in-memory cache, so only an explicit Refresh contacts GitHub again.
+// Loaded strictly on demand: nothing is fetched on startup or tab navigation.
+// Leaving the Problems section clears the rendered list, detail view, and every
+// in-memory cache so issues and comment threads do not linger in RAM.
 
 const ISSUE_CACHE_MS = 120000;
 const RATE_LIMIT_PREFIX = "rate-limit:";
@@ -500,7 +500,7 @@ let currentIssueState = "open";
 let currentIssueNumber = null;
 let issueRequest = 0;
 let issueDetailRequest = 0;
-let issuesLoaded = false;
+let loadingIssueState = null;
 
 function cachedIssueList(state) {
   if (!issueCache[state]) return null;
@@ -544,10 +544,39 @@ function renderIssueSync() {
   el.textContent = when ? t("Sincronizado em {0}", [when]) : "";
 }
 
-function ensureIssuesLoaded() {
-  if (issuesLoaded) return;
-  issuesLoaded = true;
-  loadIssues(false);
+function clearIssues() {
+  issueRequest++;
+  issueDetailRequest++;
+  resetIssueCache();
+  issueDetailCache.clear();
+  optimisticIssues.clear();
+  currentIssueState = "open";
+  currentIssueNumber = null;
+  loadingIssueState = null;
+  for (const [name, button] of [["open", "issues_tab_open"], ["closed", "issues_tab_closed"]]) {
+    document.getElementById(button).setAttribute("aria-selected", String(name === "open"));
+  }
+  const filter = document.getElementById("issues_filter");
+  if (filter) filter.value = "";
+  for (const id of ["issues_list", "issue_detail_comments", "issue_detail_body", "issue_detail_labels",
+    "issue_detail_meta", "issue_detail_title"]) {
+    const el = document.getElementById(id);
+    if (el) el.replaceChildren();
+  }
+  for (const id of ["issues_note", "issues_sync", "issue_detail_note"]) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = "";
+  }
+  const detail = document.getElementById("issue_detail");
+  if (detail) detail.hidden = true;
+  const commentsTitle = document.getElementById("issue_detail_comments_title");
+  if (commentsTitle) commentsTitle.hidden = true;
+  const form = document.getElementById("issues_form");
+  if (form) form.hidden = true;
+  for (const id of ["issue_title", "issue_body", "issue_labels"]) {
+    const field = document.getElementById(id);
+    if (field) field.value = "";
+  }
 }
 
 function issueDate(iso) {
@@ -753,7 +782,7 @@ function renderIssues(error) {
   }
   const items = issueCache[currentIssueState];
   if (items === null) {
-    note.textContent = t("Carregando issues…");
+    note.textContent = loadingIssueState === currentIssueState ? t("Carregando issues…") : "";
     return;
   }
   const shown = items.filter((issue) =>
@@ -921,18 +950,16 @@ async function loadIssues(refresh) {
   const request = ++issueRequest;
   if (refresh) {
     resetIssueCache();
-  } else if (cachedIssueList(state)) {
-    renderIssueSync();
-    renderIssues();
-    return;
   }
   issueCache[state] = null;
-  if (refresh) issueSyncAt[state] = "";
+  issueSyncAt[state] = "";
+  loadingIssueState = state;
   renderIssueSync();
   renderIssues();
   try {
     const result = await invoke("get_issues", { state, refresh: Boolean(refresh) });
     if (request !== issueRequest) return;
+    loadingIssueState = null;
     const rawItems = Array.isArray(result) ? result : (result && result.items) || [];
     const items = mergeOptimisticIssues(rawItems, state, result && result.synced_at);
     issueCache[state] = items;
@@ -942,6 +969,7 @@ async function loadIssues(refresh) {
     renderIssues();
   } catch (e) {
     if (request !== issueRequest) return;
+    loadingIssueState = null;
     issueCache[state] = [];
     issueCacheAt[state] = 0;
     issueSyncAt[state] = "";
@@ -957,7 +985,8 @@ function setIssuesTab(state) {
     document.getElementById(button).setAttribute("aria-selected", String(name === state));
   }
   document.getElementById("issues_filter").value = "";
-  loadIssues(false);
+  renderIssueSync();
+  renderIssues();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -1056,13 +1085,25 @@ window.addEventListener("DOMContentLoaded", () => {
       submit.disabled = false;
     }
   });
-  // Problems is lazy: no GitHub request until the section is actually shown.
-  const problemsLink = document.querySelector('.settings-nav a[href="#sec-problemas"]');
-  if (problemsLink) problemsLink.addEventListener("click", ensureIssuesLoaded);
-  window.addEventListener("hashchange", () => {
-    if (location.hash === "#sec-problemas") ensureIssuesLoaded();
+  // Problems loads only when Refresh is clicked; leaving its section frees the
+  // rendered list, open detail thread, and cached data.
+  document.querySelectorAll(".settings-nav a").forEach((link) => {
+    link.addEventListener("click", () => {
+      if (link.hash !== "#sec-problemas") clearIssues();
+    });
   });
-  if (location.hash === "#sec-problemas") ensureIssuesLoaded();
+  window.addEventListener("hashchange", () => {
+    if (location.hash !== "#sec-problemas") clearIssues();
+  });
+  const backToChat = document.getElementById("back-to-chat");
+  if (backToChat) backToChat.addEventListener("click", clearIssues);
+  window.addEventListener("pagehide", clearIssues);
+  const problemsSection = document.getElementById("sec-problemas");
+  if (problemsSection && typeof MutationObserver !== "undefined") {
+    new MutationObserver(() => {
+      if (problemsSection.hidden) clearIssues();
+    }).observe(problemsSection, { attributes: true, attributeFilter: ["hidden"] });
+  }
   document.getElementById('startup_account').addEventListener('change', event => {
     const id = event.target.value;
     accountAction(() => invoke('set_default_account', { id }));
