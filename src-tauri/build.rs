@@ -64,6 +64,7 @@ fn main() {
             "restart_to_update",
             "open_release_page",
             "get_issues",
+            "clear_issues_cache",
             "get_issue_details",
             "open_issue",
             "open_issues_page",

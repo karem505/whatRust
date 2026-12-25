@@ -361,6 +361,20 @@ fn mark_snapshot_failed() {
     crate::lock::guard(snapshot_cache()).failed_at = Some(Instant::now());
 }
 
+/// Drop every cached issue list and the full snapshot (bodies and comment
+/// threads) when the Problems section is left. The next Refresh fetches fresh
+/// data instead of keeping issue content resident in memory.
+pub fn clear_cache() {
+    {
+        let mut c = crate::lock::guard(cache());
+        c.open = None;
+        c.closed = None;
+    }
+    let mut s = crate::lock::guard(snapshot_cache());
+    s.current = None;
+    s.failed_at = None;
+}
+
 /// A snapshot outage must not add a timeout to every subsequent request, but an
 /// explicit Refresh (or a short wait) tries the CDN again.
 fn snapshot_may_retry() -> bool {

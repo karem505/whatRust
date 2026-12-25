@@ -554,7 +554,8 @@ function clearIssues() {
   currentIssueNumber = null;
   loadingIssueState = null;
   for (const [name, button] of [["open", "issues_tab_open"], ["closed", "issues_tab_closed"]]) {
-    document.getElementById(button).setAttribute("aria-selected", String(name === "open"));
+    const el = document.getElementById(button);
+    if (el) el.setAttribute("aria-selected", String(name === "open"));
   }
   const filter = document.getElementById("issues_filter");
   if (filter) filter.value = "";
@@ -567,6 +568,12 @@ function clearIssues() {
     const el = document.getElementById(id);
     if (el) el.textContent = "";
   }
+  const list = document.getElementById("issues_list");
+  if (list) list.hidden = true;
+  for (const id of ["issues_tabs", "issues_filter", "issues_note", "issues_sync"]) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = false;
+  }
   const detail = document.getElementById("issue_detail");
   if (detail) detail.hidden = true;
   const commentsTitle = document.getElementById("issue_detail_comments_title");
@@ -577,7 +584,9 @@ function clearIssues() {
     const field = document.getElementById(id);
     if (field) field.value = "";
   }
+  invoke("clear_issues_cache").catch(() => {});
 }
+window.__whatrustClearIssues = clearIssues;
 
 function issueDate(iso) {
   const d = new Date(iso);
@@ -776,6 +785,7 @@ function renderIssues(error) {
   const note = document.getElementById("issues_note");
   if (!list || !note) return;
   list.replaceChildren();
+  list.hidden = true;
   if (error) {
     renderIssueError(note, error, "Não foi possível carregar as issues: {0}");
     return;
@@ -785,6 +795,7 @@ function renderIssues(error) {
     note.textContent = loadingIssueState === currentIssueState ? t("Carregando issues…") : "";
     return;
   }
+  list.hidden = false;
   const shown = items.filter((issue) =>
     issueMatches(issue, document.getElementById("issues_filter").value));
   note.textContent = shown.length ? "" : t("Nenhuma issue encontrada.");
@@ -1098,6 +1109,10 @@ window.addEventListener("DOMContentLoaded", () => {
   const backToChat = document.getElementById("back-to-chat");
   if (backToChat) backToChat.addEventListener("click", clearIssues);
   window.addEventListener("pagehide", clearIssues);
+  window.addEventListener("beforeunload", clearIssues);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearIssues();
+  });
   const problemsSection = document.getElementById("sec-problemas");
   if (problemsSection && typeof MutationObserver !== "undefined") {
     new MutationObserver(() => {

@@ -510,6 +510,18 @@ pub fn get_issues(
     crate::issues::list(&app, &state, refresh)
 }
 
+/// Drop the Issues list/detail caches when the user leaves Settings → Problems,
+/// so issue bodies and comment threads are not kept in memory.
+#[tauri::command]
+pub fn clear_issues_cache(window: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    crate::issues::clear_cache();
+    Ok(())
+}
+
 /// Full issue body and comment thread for the in-app detail view. Like the
 /// list, this is a read-only GitHub request made only when the user opens an
 /// issue; the page keeps the result for the session.
