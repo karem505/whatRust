@@ -78,11 +78,26 @@
 
     var input = null;
     if (kind === "prompt") {
-      input = el("input", "dlg-input");
-      input.type = opts.password ? "password" : "text";
-      input.value = opts.value || "";
-      if (opts.password) input.autocomplete = "off";
-      if (opts.placeholder) input.placeholder = opts.placeholder;
+      if (opts.options) {
+        // Native <select>: for fixed choices (e.g. an account's theme) a text
+        // box asks users to memorise the allowed values and invites typos.
+        input = el("select", "dlg-input");
+        for (const pair of opts.options) {
+          const option = el("option", null, pair[1]);
+          option.value = pair[0];
+          input.appendChild(option);
+        }
+        input.value = String(opts.value == null ? "" : opts.value);
+      } else {
+        input = el("input", "dlg-input");
+        input.type = opts.inputType || (opts.password ? "password" : "text");
+        input.value = opts.value || "";
+        if (opts.password) input.autocomplete = "off";
+        if (opts.placeholder) input.placeholder = opts.placeholder;
+        if (opts.inputType === "color" && !/^#[0-9a-f]{6}$/i.test(input.value)) {
+          input.value = "#1DAA61";
+        }
+      }
       box.appendChild(input);
     }
 
@@ -137,7 +152,8 @@
 
       document.body.appendChild(backdrop);
       (input || ok).focus();
-      if (input) input.select();
+      // HTMLSelectElement has no select(); only text-like inputs do.
+      if (input && input.tagName !== "SELECT" && input.select) input.select();
     });
   }
 
@@ -146,7 +162,8 @@
     alert: function (message, opts) { return show("alert", message, opts); },
     /** Resolves true only if confirmed. */
     confirm: function (message, opts) { return show("confirm", message, opts); },
-    /** Resolves to the entered text (trimmed unless `password`), or null if cancelled. */
+    /** Resolves to the chosen value, or null if cancelled. `inputType: "color"`
+     *  uses the native colour picker; `options: [[value, label], …]` a <select>. */
     prompt: function (message, opts) { return show("prompt", message, opts); },
   };
 })();
