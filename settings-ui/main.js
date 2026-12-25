@@ -564,6 +564,8 @@ function clearIssues() {
     const el = document.getElementById(id);
     if (el) el.replaceChildren();
   }
+  const detailLabels = document.getElementById("issue_detail_labels");
+  if (detailLabels) detailLabels.hidden = true;
   for (const id of ["issues_note", "issues_sync", "issue_detail_note"]) {
     const el = document.getElementById(id);
     if (el) el.textContent = "";
@@ -1098,6 +1100,8 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   // Problems loads only when Refresh is clicked; leaving its section frees the
   // rendered list, open detail thread, and cached data.
+  renderIssueSync();
+  renderIssues();
   document.querySelectorAll(".settings-nav a").forEach((link) => {
     link.addEventListener("click", () => {
       if (link.hash !== "#sec-problemas") clearIssues();

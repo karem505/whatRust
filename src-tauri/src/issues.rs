@@ -117,7 +117,7 @@ struct SnapshotIssue {
 
 /// The parsed `issues-snapshot.json` document.
 #[derive(Clone, Debug)]
-struct SnapshotData {
+pub(crate) struct SnapshotData {
     updated_at: String,
     issues: Vec<SnapshotIssue>,
 }
@@ -255,7 +255,6 @@ fn snapshot_url(bust: bool) -> String {
     format!("{base}?t={millis}")
 }
 
-
 fn endpoint(state: &str) -> String {
     format!(
         "https://api.github.com/repos/{}/issues?state={state}&per_page={PAGE_LEN}&sort=updated&direction=desc",
@@ -267,9 +266,7 @@ fn detail_endpoints(number: u64) -> (String, String) {
     let repo = crate::updater::REPO;
     (
         format!("https://api.github.com/repos/{repo}/issues/{number}"),
-        format!(
-            "https://api.github.com/repos/{repo}/issues/{number}/comments?per_page={PAGE_LEN}"
-        ),
+        format!("https://api.github.com/repos/{repo}/issues/{number}/comments?per_page={PAGE_LEN}"),
     )
 }
 
@@ -387,10 +384,7 @@ fn snapshot_may_retry() -> bool {
 /// Fetch and parse the CDN snapshot. `refresh` bypasses the memory TTL and asks
 /// conditionally with the previous ETag; an unchanged document comes back as a
 /// free `304 Not Modified`.
-fn snapshot_data(
-    net: &crate::updater::Net,
-    refresh: bool,
-) -> Result<SnapshotData, String> {
+fn snapshot_data(net: &crate::updater::Net, refresh: bool) -> Result<SnapshotData, String> {
     let cached = snapshot_cached();
     if !refresh {
         if let Some(c) = &cached {
@@ -486,7 +480,6 @@ fn remember(issue: Issue) {
     }
 }
 
-
 /// The status, rate-limit headers and body of one GitHub response.
 struct GitHubResponse {
     status: u16,
@@ -563,9 +556,8 @@ fn rate_limit_reset(response: &GitHubResponse) -> Option<i64> {
     if response.status != 403 && response.status != 429 {
         return None;
     }
-    let limited = response.status == 429
-        || response.remaining == Some(0)
-        || response.retry_after.is_some();
+    let limited =
+        response.status == 429 || response.remaining == Some(0) || response.retry_after.is_some();
     if !limited {
         return None;
     }
@@ -1085,7 +1077,10 @@ mod tests {
         assert_eq!(parsed.issues.len(), 1);
         assert_eq!(parsed.issues[0].issue.number, 217);
         assert_eq!(parsed.issues[0].issue.comments, 1);
-        assert_eq!(parsed.issues[0].body.as_deref(), Some("Reads from the CDN."));
+        assert_eq!(
+            parsed.issues[0].body.as_deref(),
+            Some("Reads from the CDN.")
+        );
         let detail = detail_from_snapshot(&parsed.issues[0]);
         assert_eq!(detail.number, 217);
         assert_eq!(detail.comments.len(), 1);

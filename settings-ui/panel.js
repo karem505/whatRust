@@ -3,7 +3,8 @@
   const invoke=window.__TAURI__.core.invoke, isWindows=/Win/.test(navigator.platform||navigator.userAgent);
   const back=document.getElementById("back-to-chat");const single=isWindows||!!window.__WHATRUST_SINGLE__;back.hidden=!single;
   let dirty=false, diagnosticsBusy=false, timer;
-  document.querySelector(".prefs").addEventListener("input",e=>{const problems=e.target.closest&&e.target.closest("#sec-problemas");if(e.target.id!=="new_account_name"&&e.target.id!=="activity-recording"&&!(problems&&problems.id==="sec-problemas"))dirty=true;});
+  function issuesField(target){if(!target)return false;if(["issues_filter","issue_title","issue_body","issue_labels"].includes(target.id))return true;if(typeof target.closest!=="function")return false;const section=target.closest("#sec-problemas");return !!(section&&section.id==="sec-problemas");}
+  document.querySelector(".prefs").addEventListener("input",e=>{if(e.target.id!=="new_account_name"&&e.target.id!=="activity-recording"&&!issuesField(e.target))dirty=true;});
   window.addEventListener("whatrust:settings-saved",()=>{dirty=false;});
   async function close(){if(dirty && !await Dlg.confirm("As alterações ainda não foram salvas.",{title:"Voltar sem salvar?",okLabel:"Voltar"}))return;if(typeof window.__whatrustClearIssues==="function")window.__whatrustClearIssues();await invoke("close_app_panel");}
   back.onclick=close;
