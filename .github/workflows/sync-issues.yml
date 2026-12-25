@@ -1,0 +1,107 @@
+name: sync-issues
+
+# Publishes a single JSON document with every open/closed issue and its comment
+# thread to the orphan `issues-data` branch. The desktop app reads it from
+# GitHub's CDN, which has no 60 requests/hour per-IP API quota and lets one
+# request populate the whole Settings -> Problems section.
+on:
+  issues:
+    types:
+      - opened
+      - edited
+      - deleted
+      - reopened
+      - closed
+      - labeled
+      - unlabeled
+      - assigned
+      - unassigned
+      - locked
+      - unlocked
+      - pinned
+      - unpinned
+      - transferred
+      - milestoned
+      - demilestoned
+  issue_comment:
+    types: [created, edited, deleted]
+  schedule:
+    # Fallback refresh every 6 hours in case an event run was lost.
+    - cron: "23 */6 * * *"
+  push:
+    branches:
+      - master
+    paths:
+      - .github/workflows/sync-issues.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+
+# Rapid comment bursts cancel an older in-progress run; the newest event still
+# produces a complete snapshot, so races cannot leave a partial file behind.
+concurrency:
+  group: sync-issues
+  cancel-in-progress: true
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build issues-snapshot.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          # One paginated GraphQL query fetches every issue (open + closed)
+          # together with its comment thread, replacing the old per-issue REST
+          # loop (N + 1 requests). The projection keeps only the fields the
+          # desktop app renders, shrinking the published snapshot substantially.
+          owner="${REPO%/*}"
+          name="${REPO#*/}"
+          query='query($owner: String!, $name: String!, $endCursor: String) { repository(owner: $owner, name: $name) { issues(first: 100, after: $endCursor, states: [OPEN, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) { pageInfo { hasNextPage endCursor } nodes { number title body state url createdAt updatedAt author { login } labels(first: 100) { nodes { name color } } comments(first: 100) { totalCount nodes { databaseId author { login } body createdAt } } } } } }'
+          gh api graphql --paginate --slurp \
+            -f query="$query" -F owner="$owner" -F name="$name" \
+            | jq '[.[] | .data.repository.issues.nodes[] | select(. != null) | {
+                number: .number,
+                title: .title,
+                body: (.body // ""),
+                state: (.state | ascii_downcase),
+                html_url: .url,
+                created_at: .createdAt,
+                updated_at: .updatedAt,
+                comments: .comments.totalCount,
+                labels: [.labels.nodes[] | {name: .name, color: (.color // "")}],
+                user: {login: (.author.login // "")},
+                comments_data: [.comments.nodes[] | {
+                  id: .databaseId,
+                  body: (.body // ""),
+                  created_at: .createdAt,
+                  user: {login: (.author.login // "")}
+                }]
+              }]' > "$tmp/issues.json"
+
+          jq --arg repo "$REPO" --arg updated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{repo: $repo, updated_at: $updated, issues: .}' \
+            "$tmp/issues.json" > "$tmp/issues-snapshot.json"
+
+          # Publish one fresh commit to the orphan data branch.
+          mkdir "$tmp/publish"
+          cd "$tmp/publish"
+          git init -q
+          git checkout -q --orphan issues-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp "$tmp/issues-snapshot.json" issues-snapshot.json
+          git add issues-snapshot.json
+          git commit -q -m "Update issues snapshot"
+          git push -q --force \
+            "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" \
+            HEAD:issues-data

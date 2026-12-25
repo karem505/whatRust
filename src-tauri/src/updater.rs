@@ -466,6 +466,16 @@ impl Net {
     }
 
     fn agent(&self, body_limit: Duration) -> Res<ureq::Agent> {
+        self.agent_with(body_limit, true)
+    }
+
+    /// Like [`Net::agent`], but a non-2xx response is returned instead of
+    /// becoming an error, so the caller can read GitHub's rate-limit headers.
+    pub(crate) fn agent_allow_errors(&self, body_limit: Duration) -> Res<ureq::Agent> {
+        self.agent_with(body_limit, false)
+    }
+
+    fn agent_with(&self, body_limit: Duration, status_as_error: bool) -> Res<ureq::Agent> {
         let mut b = ureq::Agent::config_builder()
             .user_agent(format!(
                 "whatRust/{} (+https://github.com/{REPO})",
@@ -473,7 +483,8 @@ impl Net {
             ))
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
-            .timeout_recv_body(Some(body_limit));
+            .timeout_recv_body(Some(body_limit))
+            .http_status_as_error(status_as_error);
         if let Some(p) = &self.proxy {
             let proxy = ureq::Proxy::new(p)
                 .map_err(|e| err(Kind::Network, trf("Proxy inválido: {0}", &[&e])))?;
@@ -498,6 +509,33 @@ pub(crate) fn fetch_text(net: &Net, url: &str) -> Res<String> {
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .call()
+        .map_err(net_err)?;
+    resp.body_mut().read_to_string().map_err(net_err)
+}
+
+/// POST a JSON body and return the response text. Used by the issue relay;
+/// the GitHub headers are harmless to another endpoint and make a relay that
+/// forwards the request to GitHub work without rewriting it.
+pub(crate) fn post_json(net: &Net, url: &str, body: &Value) -> Res<String> {
+    if local_path(url).is_some() {
+        return Err(err(
+            Kind::Network,
+            tr("O relay de issues precisa ser uma URL."),
+        ));
+    }
+    let body = serde_json::to_string(body).map_err(|e| {
+        err(
+            Kind::Network,
+            trf("Resposta inesperada do relay: {0}", &[&e]),
+        )
+    })?;
+    let mut resp = net
+        .agent(Duration::from_secs(60))?
+        .post(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("Content-Type", "application/json")
+        .send(body)
         .map_err(net_err)?;
     resp.body_mut().read_to_string().map_err(net_err)
 }

@@ -1014,6 +1014,7 @@ pub fn open_panel(app: &AppHandle, parent: Option<&str>) -> tauri::Result<()> {
 }
 
 pub fn close_panel(app: &AppHandle) {
+    crate::issues::clear_cache();
     *crate::lock::guard(&state(app).panel_parent) = None;
     if let Some(v) = app.get_webview("settings") {
         let parent = v.window();
