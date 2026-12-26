@@ -93,6 +93,9 @@ pub struct Settings {
     /// an account page is created, so a change applies after a restart. On by
     /// default: both people in the issue asked for it.
     pub hide_app_banner: bool,
+    /// Hide WhatsApp's Meta AI buttons (meta-ai.js). Read when an account page is
+    /// created, so a change applies after a restart. Off by default.
+    pub hide_meta_ai: bool,
     /// Show whatRust's own controls (account switcher, settings gear) inside
     /// WhatsApp's header (issue #95). Off leaves the page's DOM and CSS alone.
     /// Read when an account page is created, so a change applies after a
@@ -159,6 +162,7 @@ impl Default for Settings {
             theme: crate::theme::SYSTEM.to_string(),
             rendering: RENDERING_AUTO.to_string(),
             hide_app_banner: true,
+            hide_meta_ai: false,
             page_overlays: true,
             sidebar_resize: false,
             show_unread_counts: true,
@@ -603,6 +607,7 @@ mod tests {
         assert!(!s.custom_icon);
         assert!(!s.auto_extract_zips);
         assert!(!s.sidebar_resize, "the chat list divider is opt-in");
+        assert!(!s.hide_meta_ai, "hiding Meta AI is opt-in");
         let blank = Settings {
             download_dir: Some("  ".into()),
             ..Settings::default()
