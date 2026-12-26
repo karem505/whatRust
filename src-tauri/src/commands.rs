@@ -216,6 +216,7 @@ pub struct SettingsView {
     /// Whether additional accounts can be added: macOS < 14 cannot give them an
     /// isolated WKWebsiteDataStore, so the Accounts add row is disabled there.
     pub accounts_supported: bool,
+    pub portable: bool,
 }
 
 #[tauri::command]
@@ -243,6 +244,7 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         single_window_supported: !cfg!(windows)
             && crate::window::ensure_isolation_supported().is_ok(),
         accounts_supported: crate::window::ensure_isolation_supported().is_ok(),
+        portable: crate::portable::active(),
     })
 }
 

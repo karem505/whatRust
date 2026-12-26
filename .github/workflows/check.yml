@@ -1,7 +1,7 @@
 name: check
 on:
   push:
-    branches-ignore: []
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -102,3 +102,44 @@ jobs:
 
       - name: Profile picker helper tests
         run: node settings-ui/profiles.test.mjs
+
+  portable:
+    name: Portable ZIP (${{ matrix.arch }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: portable-${{ matrix.arch }}
+      - name: Build and test the extracted package on native Windows
+        shell: pwsh
+        id: package
+        run: |
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne '${{ matrix.arch }}') { throw 'Wrong runner architecture' }
+          $env:PATH += ';C:\Program Files\LLVM\bin'
+          cargo build --manifest-path src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol --bin whatrust
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = ./scripts/package-portable.ps1 -Arch '${{ matrix.arch }}' -Exe src-tauri/target/release/whatrust.exe -OutputDir $env:RUNNER_TEMP
+          ./scripts/test-portable.ps1 -Archive $zip
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tested-portable-${{ matrix.arch }}
+          path: ${{ steps.package.outputs.zip }}
+          retention-days: 7
+          if-no-files-found: error

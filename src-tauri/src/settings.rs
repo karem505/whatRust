@@ -532,7 +532,8 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
         #[cfg(not(target_os = "linux"))]
         let flatpak_autostart_handled = false;
 
-        if !flatpak_autostart_handled {
+        // Even disabling autostart would remove the installed copy's Run entry.
+        if !flatpak_autostart_handled && !crate::portable::active() {
             use tauri_plugin_autostart::ManagerExt;
             let autostart = app.autolaunch();
             let result = if s.autostart {

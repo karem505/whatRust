@@ -29,6 +29,7 @@ mod native_icon;
 mod notif_icon;
 mod notify;
 mod opener;
+mod portable;
 mod proxy;
 mod scrollbars;
 mod sessions;
@@ -95,6 +96,12 @@ pub fn run() {
     let mut context = tauri::generate_context!();
     if smoke_mode {
         context.config_mut().identifier = "com.karem.whatrust.smoke".into();
+    }
+    #[cfg(windows)]
+    if !smoke_mode {
+        if let Err(error) = portable::init(context.config_mut()) {
+            portable::startup_error(error);
+        }
     }
     // Linux (issue #87): software rendering on GPUs too old for WebKit's GPU
     // compositor (blank window after login), or when Settings → Rendering asks
@@ -309,7 +316,9 @@ pub fn run() {
             // Windows: register our AppUserModelID so WinRT toast notifications
             // actually render for the installed app (no-op elsewhere). Must run
             // before any account window can fire a notification. See aumid.rs.
-            aumid::register(handle);
+            if !portable::active() {
+                aumid::register(handle);
+            }
 
             // A reset only runs while no WebViews hold the session stores open.
             // Failure aborts startup before reading accounts or creating a view.

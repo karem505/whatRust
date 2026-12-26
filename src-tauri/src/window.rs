@@ -528,6 +528,12 @@ pub(crate) fn build_account_window(
     let builder = builder.disable_drag_drop_handler();
 
     let builder = apply_isolation(builder, account, app);
+    #[cfg(windows)]
+    let builder = if crate::portable::active() {
+        builder.data_directory(accounts::profile_dir(app, &account.id)?)
+    } else {
+        builder
+    };
     let win = builder.build()?;
     crate::appicon::set_taskbar_icon(&win.as_ref().window(), &icon);
     // Issue #73: covers windows created after startup too (no-op once done).
@@ -581,7 +587,7 @@ pub(crate) fn build_account_view(
     #[cfg(windows)]
     let builder = {
         let mut builder = builder;
-        if account.id != "default" {
+        if crate::portable::active() || account.id != "default" {
             builder = builder.data_directory(accounts::profile_dir(app, &account.id)?);
         }
         builder
