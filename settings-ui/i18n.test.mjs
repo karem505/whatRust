@@ -16,7 +16,7 @@ function check(name, fn) {
 }
 
 // Text that is the same in both languages, or a proper name.
-const SAME = new Set(["whatRust", "WhatsApp", "OK", "Português (Brasil)", "English", "Español", "العربية", "Bahasa Indonesia", "Türkçe", "⇄", "⋮", "⚙",
+const SAME = new Set(["whatRust", "WhatsApp", "OK", "Português (Brasil)", "English", "Español", "العربية", "Bahasa Indonesia", "Türkçe", "Polski", "⇄", "⋮", "⚙",
   "CmdOrCtrl+Shift+W", "CmdOrCtrl+Shift+B", "Cmd/Ctrl+Shift+W", "Cmd/Ctrl+Shift+B", "whatrust --toggle", "Esc", "SOCKS5", "HTTP", "127.0.0.1", "1080"]);
 
 function visibleTexts(html) {
@@ -90,11 +90,12 @@ check("every language option is offered", () => {
   assert.match(html, /<option value="ar">/);
   assert.match(html, /<option value="id">/);
   assert.match(html, /<option value="tr">/);
+  assert.match(html, /<option value="pl">/);
 });
 
 // English is mandatory; the other languages may lag behind (a missing key falls
 // back to English) but must not carry stale keys or broken placeholders.
-for (const [name, table] of [["Spanish", I18n.ES], ["Arabic", I18n.AR], ["Indonesian", I18n.ID], ["Turkish", I18n.TR]]) {
+for (const [name, table] of [["Spanish", I18n.ES], ["Arabic", I18n.AR], ["Indonesian", I18n.ID], ["Turkish", I18n.TR], ["Polish", I18n.PL]]) {
   check(`${name} has no stale keys and keeps the placeholders`, () => {
     const extra = Object.keys(table).filter((k) => !(k in EN));
     assert.deepEqual(extra, [], `${name} entry with no English one`);
@@ -115,6 +116,13 @@ check("Arabic, Indonesian and Turkish are present, translate and fall back to En
   assert.equal(TR["Cancelar"], "İptal");
   assert.equal(AR["Configurações"], "الإعدادات");
   assert.equal(TR["Configurações"], "Ayarlar");
+});
+
+check("Polish is complete and translates", () => {
+  const { PL } = I18n;
+  assert.equal(Object.keys(PL).length, Object.keys(EN).length);
+  assert.equal(PL["Cancelar"], "Anuluj");
+  assert.equal(PL["Configurações"], "Ustawienia");
 });
 
 check("only Arabic is right to left", () => {
