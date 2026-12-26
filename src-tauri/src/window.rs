@@ -62,6 +62,8 @@ fn safari_ua(macos_major: u64) -> String {
 const BRIDGE_JS: &str = include_str!("../resources/bridge.js");
 /// Hides WhatsApp's "get the desktop app" prompts (issue #83, upsell.js).
 const UPSELL_JS: &str = include_str!("../resources/upsell.js");
+/// Hides WhatsApp's Meta AI buttons (opt-in, meta-ai.js).
+const META_AI_JS: &str = include_str!("../resources/meta-ai.js");
 /// Draggable divider between WhatsApp's chat list and conversation pane.
 const SIDEBAR_RESIZE_JS: &str = include_str!("../resources/sidebar-resize.js");
 /// Opens (or closes) the privacy blur panel in an account page (privacy.js).
@@ -179,6 +181,11 @@ macro_rules! account_webview {
             })
             .initialization_script(if crate::settings::load($app).hide_app_banner {
                 UPSELL_JS
+            } else {
+                ""
+            })
+            .initialization_script(if crate::settings::load($app).hide_meta_ai {
+                META_AI_JS
             } else {
                 ""
             })

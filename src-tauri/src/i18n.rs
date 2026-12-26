@@ -20,6 +20,7 @@ pub enum Lang {
     Ar,
     Id,
     Tr,
+    Pl,
 }
 
 pub const PT_BR: &str = "pt-BR";
@@ -28,12 +29,14 @@ pub const ES: &str = "es";
 pub const AR: &str = "ar";
 pub const ID: &str = "id";
 pub const TR: &str = "tr";
+pub const PL: &str = "pl";
 
 impl Lang {
     /// `pt`, `pt-BR`, `pt_PT.UTF-8`... mean Portuguese; `es`, `es-CL`,
     /// `es_ES.UTF-8`... mean Spanish; `ar`, `ar-EG`... mean Arabic; `id`,
     /// `id_ID.UTF-8`... mean Indonesian; `tr`, `tr-TR`, `tr_TR.UTF-8`... mean
-    /// Turkish; anything else, including an empty or unknown code, means English.
+    /// Turkish; `pl`, `pl-PL`, `pl_PL.UTF-8`... mean Polish; anything else,
+    /// including an empty or unknown code, means English.
     pub fn from_code(code: &str) -> Lang {
         let code = code.trim().to_ascii_lowercase();
         let is = |p: &str| {
@@ -52,6 +55,8 @@ impl Lang {
             Lang::Id
         } else if is("tr") {
             Lang::Tr
+        } else if is("pl") {
+            Lang::Pl
         } else {
             Lang::En
         }
@@ -65,6 +70,7 @@ impl Lang {
             Lang::Ar => AR,
             Lang::Id => ID,
             Lang::Tr => TR,
+            Lang::Pl => PL,
         }
     }
 }
@@ -75,9 +81,9 @@ pub fn sanitize_code(code: &str) -> String {
 }
 
 /// Default for a fresh install or a settings.json written before the language
-/// setting existed: Portuguese, Spanish, Arabic, Indonesian or Turkish when the
-/// operating system is set to one of them, English otherwise. Existing users keep
-/// the language they had (English).
+/// setting existed: Portuguese, Spanish, Arabic, Indonesian, Turkish or Polish
+/// when the operating system is set to one of them, English otherwise. Existing
+/// users keep the language they had (English).
 pub fn system_default() -> &'static str {
     Lang::from_code(&os_locale()).code()
 }
@@ -134,6 +140,7 @@ pub fn current() -> Lang {
         x if x == Lang::Ar as u8 => Lang::Ar,
         x if x == Lang::Id as u8 => Lang::Id,
         x if x == Lang::Tr as u8 => Lang::Tr,
+        x if x == Lang::Pl as u8 => Lang::Pl,
         _ => Lang::PtBr,
     }
 }
@@ -158,6 +165,10 @@ fn turkish(s: &str) -> Option<&'static str> {
     TR_TABLE.iter().find(|(pt, _)| *pt == s).map(|(_, v)| *v)
 }
 
+fn polish(s: &str) -> Option<&'static str> {
+    PL_TABLE.iter().find(|(pt, _)| *pt == s).map(|(_, v)| *v)
+}
+
 /// Translate a Portuguese source string into the current language.
 pub fn tr(s: &str) -> Cow<'_, str> {
     tr_in(current(), s)
@@ -177,6 +188,9 @@ pub fn tr_in(lang: Lang, s: &str) -> Cow<'_, str> {
             .or_else(|| english(s))
             .map_or(Cow::Borrowed(s), Cow::Borrowed),
         Lang::Tr => turkish(s)
+            .or_else(|| english(s))
+            .map_or(Cow::Borrowed(s), Cow::Borrowed),
+        Lang::Pl => polish(s)
             .or_else(|| english(s))
             .map_or(Cow::Borrowed(s), Cow::Borrowed),
     }
@@ -1023,6 +1037,170 @@ static TR_TABLE: &[(&str, &str)] = &[
     ("Abrir", "Aç"),
 ];
 
+/// Polish text for each Portuguese source string. A key missing here falls back to English.
+static PL_TABLE: &[(&str, &str)] = &[
+    // download folder and app icon
+    ("A pasta não existe.", "Folder nie istnieje."),
+    ("Não é possível gravar nessa pasta.", "Nie można zapisywać w tym folderze."),
+    ("Todos os arquivos", "Wszystkie pliki"),
+    ("Salvar arquivo", "Zapisz plik"),
+    ("Pasta de downloads", "Folder pobierania"),
+    ("Som do aviso", "Dźwięk powiadomienia"),
+    ("Áudio", "Dźwięk"),
+    ("Esse arquivo de som não pode ser usado.", "Nie można użyć tego pliku dźwiękowego."),
+    ("Salvar backup do whatRust", "Zapisz kopię zapasową whatRust"),
+    ("Restaurar backup do whatRust", "Przywróć kopię zapasową whatRust"),
+    ("Este arquivo não é um backup do whatRust.", "Ten plik nie jest kopią zapasową whatRust."),
+    ("Este backup foi criado por uma versão mais nova do whatRust. Atualize o aplicativo e tente novamente.", "Ta kopia zapasowa pochodzi z nowszej wersji whatRust. Zaktualizuj aplikację i spróbuj ponownie."),
+    ("O backup foi criado por uma versão anterior do whatRust; configurações ausentes receberam os padrões atuais.", "Ta kopia zapasowa pochodzi ze starszej wersji whatRust; brakujące ustawienia otrzymały obecne wartości domyślne."),
+    ("Opções exclusivas do macOS foram ignoradas neste sistema.", "Opcje dostępne tylko w macOS zostały w tym systemie pominięte."),
+    ("O modo somente barra de menus exige macOS 14 ou superior e foi desativado.", "Tryb samego paska menu wymaga systemu macOS 14 lub nowszego i został wyłączony."),
+    ("O modo de janela única exige macOS 14 ou superior e foi desativado.", "Tryb jednego okna wymaga systemu macOS 14 lub nowszego i został wyłączony."),
+    ("O proxy exige macOS 14 (Sonoma) ou superior e foi desativado no backup restaurado.", "Proxy wymaga systemu macOS 14 (Sonoma) lub nowszego i zostało wyłączone w przywróconej kopii."),
+    ("Contas novas foram ignoradas: várias contas exigem macOS 14 ou superior.", "Nowe konta zostały pominięte: obsługa wielu kont wymaga systemu macOS 14 lub nowszego."),
+    ("Ícone do aplicativo", "Ikona aplikacji"),
+    ("A imagem tem mais de 5 MB.", "Obraz jest większy niż 5 MB."),
+    ("O arquivo não é uma imagem PNG.", "Plik nie jest obrazem PNG."),
+    ("A imagem precisa ser quadrada.", "Obraz musi być kwadratowy."),
+    ("A imagem é grande demais (máximo {0} px).", "Obraz jest za duży (maksymalnie {0} px)."),
+    ("A imagem é pequena demais (mínimo {0} px).", "Obraz jest za mały (minimalnie {0} px)."),
+    ("Não foi possível ler a imagem PNG.", "Nie udało się odczytać obrazu PNG."),
+    // accounts
+    ("Não é possível remover a última conta.", "Nie można usunąć ostatniego konta."),
+    ("Conta não encontrada: {0}", "Nie znaleziono konta: {0}"),
+    ("Conta não encontrada", "Nie znaleziono konta"),
+    ("A ordem deve conter todas as contas uma única vez", "Kolejność musi zawierać każde konto dokładnie raz"),
+    ("Conta não está aberta", "Konto nie jest otwarte"),
+    ("{0}; e não foi possível restaurar a conta: {1}", "{0}; nie udało się też przywrócić konta: {1}"),
+    // lock / password
+    ("As senhas não coincidem.", "Hasła nie są takie same."),
+    ("A senha deve ter pelo menos {0} caracteres.", "Minimalna liczba znaków w haśle: {0}."),
+    ("O bloqueio já está ativado.", "Blokada jest już włączona."),
+    ("O bloqueio não está ativado.", "Blokada nie jest włączona."),
+    ("A senha atual está incorreta.", "Obecne hasło jest nieprawidłowe."),
+    ("Defina uma senha de bloqueio primeiro.", "Najpierw ustaw hasło blokady."),
+    ("A autenticação biométrica não está disponível neste dispositivo.", "Uwierzytelnianie biometryczne nie jest dostępne na tym urządzeniu."),
+    ("Ativar desbloqueio por biometria no whatRust", "Włącz odblokowywanie biometryczne w whatRust"),
+    ("Desbloquear o whatRust", "Odblokuj whatRust"),
+    ("Não foi possível confirmar a biometria.", "Nie udało się potwierdzić biometrii."),
+    ("O desbloqueio por biometria não está ativado.", "Odblokowywanie biometryczne nie jest włączone."),
+    ("O tempo para confirmar a biometria terminou.", "Upłynął czas na potwierdzenie biometrii."),
+    ("A redefinição precisa ser confirmada.", "Reset wymaga potwierdzenia."),
+    ("Endereço do proxy inválido. Use um nome de host ou um endereço IP, sem http://, usuário ou senha.", "Nieprawidłowy adres proxy. Użyj nazwy hosta lub adresu IP, bez http://, nazwy użytkownika i hasła."),
+    ("Tipo de proxy inválido.", "Nieprawidłowy typ proxy."),
+    ("A porta do proxy deve estar entre 1 e 65535.", "Port proxy musi mieścić się w zakresie od 1 do 65535."),
+    ("Endereço do proxy inválido.", "Nieprawidłowy adres proxy."),
+    ("O proxy exige macOS 14 (Sonoma) ou superior. Desative o proxy nas configurações.", "Proxy wymaga systemu macOS 14 (Sonoma) lub nowszego. Wyłącz proxy w ustawieniach."),
+    ("O proxy exige macOS 14 (Sonoma) ou superior.", "Proxy wymaga systemu macOS 14 (Sonoma) lub nowszego."),
+    ("Não foi possível concluir a redefinição. Feche outras instâncias do whatRust e tente novamente.", "Nie udało się dokończyć resetowania. Zamknij inne uruchomione kopie whatRust i spróbuj ponownie."),
+    ("whatRust — Bloqueado", "whatRust — Zablokowano"),
+    // downloads / files
+    ("Download não encontrado", "Nie znaleziono pobranego pliku"),
+    ("Download concluído", "Pobieranie ukończone"),
+    ("Falha no download", "Błąd pobierania"),
+    ("{0} — salvo no local escolhido.", "{0} — zapisano w wybranym miejscu."),
+    ("Arquivo salvo no local escolhido.", "Plik zapisano w wybranym miejscu."),
+    ("Não foi possível baixar o arquivo. Tente novamente.", "Nie udało się pobrać pliku. Spróbuj ponownie."),
+    ("Não foi possível abrir o link", "Nie udało się otworzyć linku"),
+    ("Não foi possível iniciar o navegador. Copie o link e abra-o no navegador.", "Nie udało się uruchomić przeglądarki. Skopiuj link i otwórz go w przeglądarce."),
+    ("Não foi possível abrir o arquivo", "Nie udało się otworzyć pliku"),
+    ("Abra o arquivo pela pasta em que ele foi salvo.", "Otwórz plik z folderu, w którym został zapisany."),
+    // drag and drop
+    ("Nenhum arquivo foi anexado", "Nie załączono żadnego pliku"),
+    ("Não é possível arrastar esse item diretamente. Arraste o arquivo pelo Explorador de Arquivos ou use o botão de anexo (+).", "Tego elementu nie można przeciągnąć bezpośrednio. Przeciągnij plik z Eksploratora plików lub użyj przycisku załączania (+)."),
+    ("Arquivos não anexados", "Nie załączono plików"),
+    ("Não foi possível processar os arquivos. Tente novamente.", "Nie udało się przetworzyć plików. Spróbuj ponownie."),
+    ("Não foi possível enviar os arquivos ao WhatsApp. Tente novamente.", "Nie udało się wysłać plików do WhatsApp. Spróbuj ponownie."),
+    ("O WhatsApp ainda não estava pronto para receber os arquivos. Tente novamente.", "WhatsApp nie był jeszcze gotowy na przyjęcie plików. Spróbuj ponownie."),
+    ("Imagem não colada", "Nie wklejono obrazu"),
+    ("A imagem da área de transferência é grande demais. Salve-a e anexe o arquivo.", "Obraz w schowku jest za duży. Zapisz go i załącz jako plik."),
+    ("Alguns arquivos não foram anexados", "Niektóre pliki nie zostały załączone"),
+    ("arquivo", "plik"),
+    ("arquivos", "pliki"),
+    ("{0} {1} acima do limite de 500 MB", "{1} ponad limit 500 MB ({0})"),
+    ("{0} {1} acima do total de 500 MB por envio", "{1} ponad łączny limit 500 MB na wysyłkę ({0})"),
+    ("{0} {1} acima do limite de 200 arquivos", "{1} ponad limit 200 plików ({0})"),
+    ("pastas ou arquivos especiais: {0}", "foldery lub pliki specjalne ({0})"),
+    ("{0} {1} sem permissão de leitura", "{1} bez uprawnień do odczytu ({0})"),
+    ("{0} {1} alterados durante a leitura", "{1} ze zmianami podczas odczytu ({0})"),
+    ("Não anexados: {0}.", "Nie załączono: {0}."),
+    // notifications
+    ("Nova mensagem", "Nowa wiadomość"),
+    ("Você tem uma nova mensagem.", "Masz nową wiadomość."),
+    ("Você tem novas mensagens em {0} conversas.", "Czaty z nowymi wiadomościami: {0}."),
+    ("Você recebeu uma mensagem no WhatsApp.", "Masz nową wiadomość na WhatsApp."),
+    ("Teste do whatRust", "Test whatRust"),
+    ("Se você está vendo este aviso, o Windows exibiu o teste.", "Jeśli widzisz to powiadomienie, Windows wyświetlił test."),
+    ("Ative as notificações antes do teste.", "Przed testem włącz powiadomienia."),
+    ("Teste solicitado. Confira o banner e a central do Windows; aceitação não confirma exibição.", "Wysłano prośbę o test. Sprawdź baner i centrum powiadomień Windows; przyjęcie prośby nie potwierdza wyświetlenia."),
+    ("Não foi possível abrir as configurações do Windows", "Nie udało się otworzyć ustawień Windows"),
+    ("Disponível no Windows", "Dostępne w systemie Windows"),
+    // settings side effects
+    ("Não foi possível atualizar a inicialização automática: {0}", "Nie udało się zaktualizować automatycznego uruchamiania: {0}"),
+    ("Não foi possível registrar o atalho (ele pode estar em uso): {0}", "Nie udało się zarejestrować skrótu (może być już używany): {0}"),
+    ("O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}", "Skrót rozmycia nie może być taki sam jak skrót pokazywania i ukrywania: {0}"),
+    // tray and menus
+    ("Contas…", "Konta…"),
+    ("Contas", "Konta"),
+    ("Configurações", "Ustawienia"),
+    ("Recarregar", "Wczytaj ponownie"),
+    ("Sair", "Zakończ"),
+    ("Bloquear agora", "Zablokuj teraz"),
+    ("Bloquear", "Zablokuj"),
+    ("{0} conversas não lidas — WhatsApp", "Nieprzeczytane czaty: {0} — WhatsApp"),
+    ("Configurações do whatRust", "Ustawienia whatRust"),
+    ("Voltar ao WhatsApp", "Wróć do WhatsApp"),
+    ("Desfoque de privacidade…", "Rozmycie prywatności…"),
+    ("Recarregar conta", "Wczytaj konto ponownie"),
+    ("Sair do whatRust", "Zakończ whatRust"),
+    // updates
+    ("Instalador do Windows (NSIS)", "Instalator Windows (NSIS)"),
+    ("Instalador do Windows (MSI)", "Instalator Windows (MSI)"),
+    ("Aplicativo do macOS", "Aplikacja macOS"),
+    ("Compilado do código-fonte", "Skompilowano z kodu źródłowego"),
+    ("Outro tipo de instalação", "Inny typ instalacji"),
+    ("Compilado do código-fonte: atualize o código e compile de novo, ou instale uma versão publicada.", "Skompilowano z kodu źródłowego: pobierz najnowszy kod i skompiluj ponownie albo zainstaluj opublikowaną wersję."),
+    ("Esta instalação não pode ser atualizada pelo whatRust. Baixe a nova versão na página de lançamentos ou use o gerenciador de pacotes.", "whatRust nie może zaktualizować tej instalacji. Pobierz nową wersję ze strony wydań lub użyj menedżera pakietów."),
+    ("Proxy inválido: {0}", "Nieprawidłowe proxy: {0}"),
+    ("Falha de rede: {0}", "Błąd sieci: {0}"),
+    ("Resposta inesperada do GitHub: {0}", "Nieoczekiwana odpowiedź z GitHuba: {0}"),
+    ("Não foi possível carregar as issues.", "Nie udało się wczytać zgłoszeń."),
+    ("Nenhuma versão publicada encontrada.", "Nie znaleziono żadnej opublikowanej wersji."),
+    ("Download interrompido: {0}", "Pobieranie przerwane: {0}"),
+    ("Download incompleto ({0} de {1} bytes).", "Pobieranie niekompletne ({0} z {1} bajtów)."),
+    ("Esta versão não tem o arquivo SHA256SUMS; nada foi alterado.", "Ta wersja nie zawiera pliku SHA256SUMS; nic nie zostało zmienione."),
+    ("O SHA256SUMS não lista {0}; nada foi alterado.", "Plik SHA256SUMS nie zawiera pozycji {0}; nic nie zostało zmienione."),
+    ("Esta versão não tem um arquivo para o seu tipo de instalação ({0}).", "Ta wersja nie zawiera pliku dla Twojego typu instalacji ({0})."),
+    ("Caminho do AppImage inválido.", "Nieprawidłowa ścieżka AppImage."),
+    ("Caminho do aplicativo inválido.", "Nieprawidłowa ścieżka aplikacji."),
+    ("O endereço do arquivo não pertence às versões oficiais do whatRust.", "Adres pliku nie należy do oficjalnych wydań whatRust."),
+    ("Não foi possível criar uma pasta temporária: {0}", "Nie udało się utworzyć folderu tymczasowego: {0}"),
+    ("{0} está danificado (a soma de verificação não confere); nada foi alterado.", "Plik {0} jest uszkodzony (suma kontrolna się nie zgadza); nic nie zostało zmienione."),
+    ("Não foi possível substituir {0}: {1}", "Nie udało się zastąpić {0}: {1}"),
+    ("Não foi possível instalar a nova versão: {0}{1}", "Nie udało się zainstalować nowej wersji: {0}{1}"),
+    ("Não foi possível descompactar a atualização.", "Nie udało się rozpakować aktualizacji."),
+    ("A atualização não contém um aplicativo.", "Aktualizacja nie zawiera aplikacji."),
+    ("A atualização não contém um aplicativo válido.", "Aktualizacja nie zawiera prawidłowej aplikacji."),
+    ("A instalação foi cancelada.", "Instalacja została anulowana."),
+    ("O dpkg não conseguiu instalar o pacote ({0}).", "Program dpkg nie mógł zainstalować pakietu ({0})."),
+    ("O Flatpak não conseguiu instalar a atualização ({0}). O pacote verificado está em {1}; instale com: flatpak install {2} --reinstall {1}", "Flatpak nie mógł zainstalować aktualizacji ({0}). Sprawdzony pakiet znajduje się w {1}; zainstaluj go poleceniem: flatpak install {2} --reinstall {1}"),
+    ("O pkexec não foi encontrado. O pacote verificado está em {0}; instale com: sudo dpkg -i {0}", "Nie znaleziono programu pkexec. Sprawdzony pakiet znajduje się w {0}; zainstaluj go poleceniem: sudo dpkg -i {0}"),
+    ("Não foi possível iniciar o instalador: {0}", "Nie udało się uruchomić instalatora: {0}"),
+    ("whatRust {0} está disponível", "Dostępny jest whatRust {0}"),
+    ("Abra Configurações → Atualizações para ver as novidades e instalar.", "Otwórz Ustawienia → Aktualizacje, aby zobaczyć nowości i zainstalować."),
+    ("whatRust {0} foi instalado", "Zainstalowano whatRust {0}"),
+    ("Reinicie o whatRust para usar a nova versão (Configurações → Atualizações).", "Uruchom whatRust ponownie, aby korzystać z nowej wersji (Ustawienia → Aktualizacje)."),
+    ("whatRust {0} está pronto para instalar", "whatRust {0} jest gotowy do instalacji"),
+    ("Abra Configurações → Atualizações e clique em Reiniciar e instalar.", "Otwórz Ustawienia → Aktualizacje i kliknij „Uruchom ponownie i zainstaluj”."),
+    ("Não há atualização instalada para reiniciar.", "Brak zainstalowanej aktualizacji, która wymaga ponownego uruchomienia."),
+    ("Não foi possível reiniciar o whatRust. Abra-o manualmente.", "Nie udało się ponownie uruchomić whatRust. Otwórz aplikację ręcznie."),
+    ("Atualizar para {0}", "Zaktualizuj do {0}"),
+    // window titles
+    ("whatRust — Configurações", "whatRust — Ustawienia"),
+    ("whatRust — Conta destacada", "whatRust — Odłączone konto"),
+    ("Abrir", "Otwórz"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1053,11 +1231,12 @@ mod tests {
     /// broken placeholders.
     #[test]
     fn translation_tables_are_consistent_with_english() {
-        let tables: [(&str, &[(&str, &str)]); 4] = [
+        let tables: [(&str, &[(&str, &str)]); 5] = [
             ("Spanish", ES_TABLE),
             ("Arabic", AR_TABLE),
             ("Indonesian", ID_TABLE),
             ("Turkish", TR_TABLE),
+            ("Polish", PL_TABLE),
         ];
         for (name, table) in tables {
             for (i, (pt, text)) in table.iter().enumerate() {
@@ -1108,6 +1287,31 @@ mod tests {
         assert_eq!(Lang::from_code("tr_TR.UTF-8"), Lang::Tr);
         assert_eq!(Lang::from_code("tr"), Lang::Tr);
         assert_eq!(Lang::from_code("tru"), Lang::En);
+    }
+
+    #[test]
+    fn polish_translates_and_falls_back() {
+        assert_eq!(tr_in(Lang::Pl, "Sair"), "Zakończ");
+        assert_eq!(tr_in(Lang::Pl, "Configurações"), "Ustawienia");
+        assert_eq!(tr_in(Lang::Pl, "texto sem tradução"), "texto sem tradução");
+        assert_eq!(
+            trf_in(Lang::Pl, "Conta não encontrada: {0}", &[&"acct-1"]),
+            "Nie znaleziono konta: acct-1"
+        );
+        // The count follows the noun, so it needs no Polish plural forms.
+        assert_eq!(
+            trf_in(
+                Lang::Pl,
+                "{0} {1} acima do limite de 500 MB",
+                &[&5, &tr_in(Lang::Pl, "arquivos")]
+            ),
+            "pliki ponad limit 500 MB (5)"
+        );
+        assert_eq!(PL_TABLE.len(), EN_TABLE.len());
+        assert_eq!(sanitize_code("pl"), PL);
+        assert_eq!(sanitize_code("pl-PL"), PL);
+        assert_eq!(Lang::from_code("pl_PL.UTF-8"), Lang::Pl);
+        assert_eq!(Lang::from_code("pls"), Lang::En);
     }
 
     #[test]

@@ -62,6 +62,7 @@ function createHarness(opts = {}) {
     auto_update_check: true,
     auto_update_install: false,
     hide_app_banner: false,
+    hide_meta_ai: false,
     page_overlays: true,
     show_unread_counts: true,
     show_profile_picker: false,
@@ -290,7 +291,7 @@ async function check(name, fn) {
   }
 }
 
-for (const lang of ["id", "es", "ar", "tr", "en", "pt-BR"]) {
+for (const lang of ["id", "es", "ar", "tr", "pl", "en", "pt-BR"]) {
   await check(`saving after switching language to ${lang} clears dirty so Back does not prompt`, async () => {
     const h = createHarness({ initialLang: "en" });
     try {
