@@ -18,7 +18,7 @@ function drawCards(list,current){
     if(a.is_default)b.appendChild(el("span","card-sub","Conta inicial"));
     const count=Profiles.badgeText(a.unread);
     if(count){const badge=el("span","count",count);badge.setAttribute("aria-hidden","true");b.appendChild(badge);}
-    b.setAttribute("aria-label",a.name+(count?" · "+a.unread+" "+t("conversas não lidas"):""));
+    b.setAttribute("aria-label",a.name+(count?" · "+t("{0} conversas não lidas",[a.unread]):""));
     b.onclick=()=>invoke("open_account",{id:a.id}).catch(()=>refresh());
     li.appendChild(b);cards.appendChild(li);
   }
