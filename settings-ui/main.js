@@ -205,6 +205,11 @@ async function load() {
     const el = document.getElementById(f);
     if (el) el.checked = !!s[f];
   }
+  if (s.portable) {
+    for (const id of ["autostart", "start_minimized", "auto_update_install"]) {
+      document.getElementById(id).closest("label").hidden = true;
+    }
+  }
   const sleep = document.getElementById("sleep_idle_hours");
   sleep.value = String(s.sleep_idle_hours || 0);
   if (sleep.value === "") sleep.value = "0";

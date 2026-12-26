@@ -32,6 +32,10 @@ fn log_path() -> Option<PathBuf> {
             .map(|p| p.with_extension("log"));
     }
     #[cfg(windows)]
+    if let Some(data) = crate::portable::root() {
+        return Some(data.join("Logs/whatrust.log"));
+    }
+    #[cfg(windows)]
     let base: Option<PathBuf> = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     #[cfg(not(windows))]
     let base: Option<PathBuf> = std::env::var_os("XDG_DATA_HOME")

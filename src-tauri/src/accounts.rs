@@ -189,7 +189,48 @@ pub fn id_from_label(label: &str) -> Option<&str> {
 /// The on-disk profile directory for an account (Linux/Windows data_directory).
 #[cfg(not(target_os = "macos"))]
 pub fn profile_dir(app: &AppHandle, id: &str) -> tauri::Result<PathBuf> {
-    Ok(app.path().app_data_dir()?.join("profiles").join(id))
+    let data = app.path().app_data_dir()?;
+    #[cfg(windows)]
+    if crate::portable::active() {
+        return Ok(profile_path(data, id)?);
+    }
+    Ok(data.join("profiles").join(id))
+}
+
+#[cfg(windows)]
+fn profile_path(data: PathBuf, id: &str) -> std::io::Result<PathBuf> {
+    if id != "default"
+        && !id
+            .strip_prefix("acct-")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(std::io::Error::other("Invalid portable profile id"));
+    }
+    let path = data.join("profiles").join(id);
+    crate::portable::check_optional_dir(&path)?;
+    Ok(path)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn profile_names_cannot_escape_the_session_store() {
+    for id in ["default", "acct-1", "acct-123"] {
+        assert_eq!(
+            profile_path("web".into(), id).unwrap(),
+            PathBuf::from("web/profiles").join(id)
+        );
+    }
+    for id in [
+        "",
+        "..",
+        "../Config",
+        "C:\\other",
+        "acct-1/..",
+        "acct-1.",
+        "acct-2:stream",
+    ] {
+        assert!(profile_path("web".into(), id).is_err(), "{id:?}");
+    }
 }
 
 /// Delete an account's profile directory. No-op (and no error) when it does not

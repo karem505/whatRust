@@ -781,6 +781,10 @@ fn path_starts_with(path: &Path, base: &Path) -> bool {
 /// and the dialog runs afterwards, off that callback, when the file is complete.
 #[cfg(any(windows, test))]
 pub fn staging_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(data) = crate::portable::root() {
+        return normalize_existing_or_parent(&data.join("Cache/whatrust-downloads"));
+    }
     normalize_existing_or_parent(&std::env::temp_dir().join("whatrust-downloads"))
 }
 

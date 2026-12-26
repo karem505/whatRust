@@ -114,6 +114,7 @@ impl Arch {
 #[derive(Debug, Clone)]
 pub struct Env {
     pub os: Os,
+    pub portable: bool,
     pub exe: PathBuf,
     /// `$APPIMAGE`
     pub appimage: Option<PathBuf>,
@@ -130,6 +131,7 @@ impl Env {
         let exe = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
         Env {
             os: Os::current(),
+            portable: crate::portable::active(),
             exe,
             appimage: std::env::var_os("APPIMAGE")
                 .filter(|p| !p.is_empty())
@@ -151,6 +153,7 @@ pub enum Method {
     WindowsNsis,
     /// Windows install made by the MSI (under Program Files)
     WindowsMsi,
+    WindowsPortable,
     /// the running `.app` bundle
     MacApp(PathBuf),
     /// run from a source checkout (`target/debug|release`)
@@ -188,6 +191,10 @@ fn mac_bundle(exe: &Path) -> Option<PathBuf> {
 }
 
 pub fn detect(env: &Env) -> Method {
+    // The startup decision remains authoritative if the marker is removed at runtime.
+    if env.os == Os::Windows && env.portable {
+        return Method::WindowsPortable;
+    }
     if env.flatpak {
         return Method::Flatpak;
     }
@@ -248,6 +255,7 @@ impl Method {
             Method::Flatpak => "flatpak",
             Method::WindowsNsis => "windows-nsis",
             Method::WindowsMsi => "windows-msi",
+            Method::WindowsPortable => "windows-portable",
             Method::MacApp(_) => "macos",
             Method::Source => "source",
             Method::Other => "other",
@@ -261,6 +269,7 @@ impl Method {
             Method::Flatpak => "Flatpak".into(),
             Method::WindowsNsis => tr("Instalador do Windows (NSIS)").into_owned(),
             Method::WindowsMsi => tr("Instalador do Windows (MSI)").into_owned(),
+            Method::WindowsPortable => tr("Windows (ZIP portátil)").into_owned(),
             Method::MacApp(_) => tr("Aplicativo do macOS").into_owned(),
             Method::Source => tr("Compilado do código-fonte").into_owned(),
             Method::Other => tr("Outro tipo de instalação").into_owned(),
@@ -278,7 +287,7 @@ impl Method {
             Method::WindowsMsi => Some(AssetKind::Msi),
             Method::MacApp(_) if writable_bundle => Some(AssetKind::MacTar),
             Method::MacApp(_) => Some(AssetKind::MacDmg),
-            Method::Source | Method::Other => None,
+            Method::Source | Method::Other | Method::WindowsPortable => None,
         }
     }
 
@@ -302,6 +311,7 @@ impl Method {
     pub fn how_to(&self) -> String {
         match self {
             Method::Source => tr("Compilado do código-fonte: atualize o código e compile de novo, ou instale uma versão publicada.").into_owned(),
+            Method::WindowsPortable => tr("Feche o whatRust e extraia o novo ZIP portátil na mesma pasta. Mantenha a pasta Data.").into_owned(),
             Method::Other => tr("Esta instalação não pode ser atualizada pelo whatRust. Baixe a nova versão na página de lançamentos ou use o gerenciador de pacotes.").into_owned(),
             _ => String::new(),
         }
@@ -1440,6 +1450,7 @@ mod tests {
     fn env(os: Os, exe: &str) -> Env {
         Env {
             os,
+            portable: false,
             exe: exe.into(),
             appimage: None,
             flatpak: false,
@@ -1481,6 +1492,21 @@ mod tests {
             detect(&env(Os::Linux, "/home/u/target-practice/bin/whatrust")),
             Method::Other
         );
+    }
+
+    #[test]
+    fn portable_never_selects_an_installer() {
+        let d = tempdir("portable");
+        std::fs::write(d.join("uninstall.exe"), b"x").unwrap();
+        let exe = d.join("whatrust.exe");
+        let mut e = env(Os::Windows, &exe.to_string_lossy());
+        e.portable = true;
+        let m = detect(&e);
+        assert_eq!(m.id(), "windows-portable");
+        assert_eq!(m.asset_kind(true), None);
+        assert!(!m.auto_install_default());
+        assert!(!m.how_to().is_empty());
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

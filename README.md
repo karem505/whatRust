@@ -213,6 +213,12 @@ irm https://raw.githubusercontent.com/karem505/whatRust/master/install.ps1 | iex
 ```
 Downloads and runs the latest NSIS installer (`.exe`); an `.msi` and an x64 offline installer (`*_x64-setup-offline.exe`, bundling WebView2) are also available on the release page.
 
+**Windows portable (x64 or ARM64)** — download `whatRust_<version>_<arch>-portable.zip`, verify it against `SHA256SUMS`, extract the entire ZIP into its own writable local folder and start `whatRust.exe`. No setup or administrator rights are needed. The Microsoft WebView2 Evergreen Runtime must already be installed. Keep `portable.flag` beside the executable: without it, the normal installed profile is used.
+
+Settings, accounts, window state, WebView2 profiles, cache and logs live in `Data` beside the executable. Quit from the tray and wait for WebView2 to close before moving the folder. Treat `Data` as private: do not share, sync or run a copy from an untrusted folder. Another Windows user or computer may need to link WhatsApp again. Downloads and custom sound files can still point outside the folder. Windows and WebView2 may keep system traces; this is not a sandbox.
+
+Portable copies do not register autostart, `whatsapp://` or a Windows toast identity. Native notifications may not appear. Each folder has its own single-instance identity; global shortcuts can still conflict. A read-only folder or a forced `WEBVIEW2_USER_DATA_FOLDER` environment setting prevents portable startup rather than silently switching profiles.
+
 **Manual download** — grab a `.flatpak`, `.AppImage`/`.deb`/`.rpm`, `.dmg`, `.exe`, or `.msi` from the [latest release](https://github.com/karem505/whatRust/releases/latest). The `.rpm` (Fedora, openSUSE; since 0.6.17) is updated by your package manager from a newer `.rpm`: whatRust tells you about a new version but does not install it itself.
 
 <details>
@@ -282,6 +288,7 @@ How it installs depends on how you installed whatRust:
 | macOS `.app` | replaced in place (the old bundle is kept until the swap succeeds); if its folder is not writable the `.dmg` is saved to Downloads and opened |
 | Windows `.exe` setup | downloaded and verified in the background; the installer runs when you click **Restart and install** |
 | Windows `.msi` | the MSI runs after you click **Download and install** |
+| Windows portable ZIP | checks for updates but never runs an installer. Quit, back up `Data` and extract the verified ZIP for your architecture over the old files. The ZIP contains no `Data` folder. |
 | `.deb` | after you click **Download and install**; asks for your administrator password (`pkexec dpkg -i`) |
 | Flatpak | the verified bundle is saved to Downloads and opened in your software center (the sandbox cannot update itself), or run `curl -fsSL https://raw.githubusercontent.com/karem505/whatRust/master/install-flatpak.sh \| sh` |
 | built from source | only reported |

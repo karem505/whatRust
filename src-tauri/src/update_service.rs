@@ -520,7 +520,9 @@ fn first_delay(feed_overridden: bool) -> Duration {
 }
 
 pub fn start(app: &AppHandle) {
-    updater::clean_stale();
+    if !crate::portable::active() {
+        updater::clean_stale();
+    }
     method(); // decide while the executable is still the one we started from
     let app = app.clone();
     let _ = std::thread::Builder::new()
