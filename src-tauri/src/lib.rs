@@ -13,6 +13,8 @@ mod decorations;
 mod dlog;
 mod downloads;
 #[cfg(target_os = "linux")]
+mod fontconfig;
+#[cfg(target_os = "linux")]
 mod gpu;
 mod i18n;
 mod integration;
@@ -55,6 +57,12 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = integration::STARTED.set(std::time::Instant::now());
+    // Linux Flatpak (issue #147): a stale per-app fontconfig cache makes emoji
+    // render blank (reactions, emoji picker) in WebKitGTK. Delete it before the
+    // first webview/web process starts so fontconfig rebuilds it from the fonts
+    // actually present in the sandbox. Logged in setup once dlog::init() ran.
+    #[cfg(target_os = "linux")]
+    let fontconfig_log = fontconfig::clear_stale_flatpak_cache();
     // macOS: force overlay scrollers BEFORE any window/webview is created —
     // AppKit caches NSScroller.preferredScrollerStyle on first use, and
     // WKWebView's page scrollers are native, so web CSS cannot fix them.
@@ -299,6 +307,10 @@ pub fn run() {
             dlog::log(&gpu::describe(&gpu::drm_cards(std::path::Path::new(
                 "/sys/class/drm",
             ))));
+            #[cfg(target_os = "linux")]
+            if let Some(line) = fontconfig_log.as_deref() {
+                dlog::log(line);
+            }
             #[cfg(target_os = "macos")]
             dlog::log(if scrollers_forced {
                 "scrollers: forced overlay (AppleShowScrollBars=WhenScrolling in app domain)"
