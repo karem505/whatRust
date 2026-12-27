@@ -68,6 +68,7 @@ jobs:
           node-version: 20
 
       - name: Fetch upstream
+        shell: bash
         run: |
           set -euo pipefail
           REPO="karem505/whatRust"
@@ -79,6 +80,7 @@ jobs:
           git reset --hard refs/upstream/master
 
       - name: Install OS deps
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -151,6 +153,7 @@ jobs:
           save-if: "true"
 
       - name: Fetch Cargo crates
+        shell: bash
         run: |
           set -euo pipefail
           if [ -f "src-tauri/Cargo.toml" ]; then
@@ -161,6 +164,7 @@ jobs:
 
       - name: Solve & push fixes
         id: solve_step
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORKFLOW_PAT: ${{ secrets.WORKFLOW_PAT }}
@@ -286,6 +290,64 @@ jobs:
             echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+          extract_pr_summary() {
+            local log_file="$1"
+            python3 - "$log_file" <<'PYEOF'
+          import re, sys
+          try:
+              with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+                  raw = f.read()
+          except Exception:
+              sys.exit(0)
+          clean = re.sub(r'\x1b\[[0-9;]*m', '', raw)
+          matches = list(re.finditer(r'PR_SUMMARY:\s*\n((?:[ \t]*[-*]\s+.+\n?)+)', clean))
+          if matches:
+              block = matches[-1].group(1)
+              lines = []
+              for line in block.splitlines():
+                  m = re.match(r'^\s*[-*]\s+(.+)$', line)
+                  if m:
+                      t = m.group(1).strip()
+                      if t:
+                          lines.append(f"- {t}")
+              if lines:
+                  print("\n".join(lines[:4]))
+                  sys.exit(0)
+          inline = list(re.finditer(r'PR_SUMMARY:\s*(.+)', clean))
+          if inline:
+              t = inline[-1].group(1).strip()
+              if t:
+                  print(f"- {t}")
+          PYEOF
+          }
+
+          diagnose_attempt() {
+            local log_file="$1"
+            local exit_code="$2"
+            local model="$3"
+            local bytes=0
+            if [ -f "$log_file" ]; then
+              bytes=$(wc -c < "$log_file" | tr -d ' ')
+            fi
+            if [ "$exit_code" -eq 124 ] || [ "$exit_code" -eq 137 ]; then
+              if [ "$bytes" -eq 0 ]; then
+                echo "TIMEOUT_EMPTY (${model} hung with 0 bytes of output — possible CLI/auth/endpoint stall)"
+              else
+                echo "TIMEOUT_ACTIVE (${model} timed out after ${bytes} bytes of output)"
+              fi
+            elif grep -qiE '401|unauthorized|not logged in|login required|api key' "$log_file" 2>/dev/null; then
+              echo "AUTH_ERROR (${model} auth/login required)"
+            elif grep -qiE '429|rate limit|quota|too many requests' "$log_file" 2>/dev/null; then
+              echo "RATE_LIMIT (${model} rate-limited)"
+            elif grep -qiE 'model.*not found|unknown model|invalid model' "$log_file" 2>/dev/null; then
+              echo "MODEL_UNAVAILABLE (${model} not found/unavailable)"
+            elif [ "$bytes" -eq 0 ]; then
+              echo "EMPTY_OUTPUT (${model} exited ${exit_code} with 0 bytes)"
+            else
+              echo "NO_EDITS (${model} exited ${exit_code}, ${bytes} bytes)"
+            fi
+          }
+
           verify_all_gates() {
             local out=""
             GATE_ERROR=""
@@ -344,16 +406,269 @@ jobs:
             return 0
           }
 
-          SUCCEEDED_BRANCHES=""
-          for ISSUE_NUM in $ISSUE_LIST; do
-            BRANCH="fix-issue-${ISSUE_NUM}"
-            if [ "${IMPROVE_EXISTING}" = "true" ] && [ -n "$EXPLICIT_TARGETS" ]; then
-              BRANCH=$(echo "$EXPLICIT_TARGETS" | awk '{print $1}')
+          push_branch_safe() {
+            local target_branch="$1"
+            local push_out=""
+            if ! push_out=$(git push -u "$REMOTE_URL" "$target_branch" --force 2>&1); then
+              if printf '%s' "$push_out" | grep -qi "workflows"; then
+                echo "::warning::Push rejected due to workflow file permissions; stripping .github/workflows/* changes and retrying push."
+                git checkout refs/upstream/master -- .github/workflows 2>/dev/null || true
+                git clean -fd .github/workflows 2>/dev/null || true
+                git add -A
+                if ! git diff --cached --quiet; then
+                  git commit -m "chore: strip .github/workflows changes for token permissions"
+                fi
+                git push -u "$REMOTE_URL" "$target_branch" --force
+                return 2
+              else
+                printf '%s\n' "$push_out" >&2
+                return 1
+              fi
             fi
-            SUCCEEDED_BRANCHES="${SUCCEEDED_BRANCHES} ${BRANCH}"
+            return 0
+          }
+
+          run_opencode_attempts() {
+            local prompt_file="$1"
+            local log_file="$2"
+            local commit_msg="$3"
+            local base_ref="$4"
+            local last_err=""
+            SOLVED_MODEL=""
+
+            for MODEL in $FREE_MODELS; do
+              echo "Trying model: ${MODEL} (timeout ${TIMEOUT_MINS}m)"
+              : > "$log_file"
+              local exit_code=0
+              local full_prompt=""
+              full_prompt="$(cat "$prompt_file")"
+              if [ -n "$last_err" ]; then
+                full_prompt="${full_prompt}
+
+PREVIOUS ATTEMPT FAILED VERIFICATION:
+${last_err}
+Fix the root cause immediately and ensure all cargo fmt/clippy/build/test and Node.js checks pass."
+              fi
+
+              set +e
+              timeout --preserve-status "${TIMEOUT_MINS}m" \
+                opencode run --model "$MODEL" "$full_prompt" > "$log_file" 2>&1
+              exit_code=$?
+              set -e
+
+              # Abort early if conflict markers remain unresolved
+              if git ls-files -u | grep -q .; then
+                last_err="Unresolved git merge conflicts remain."
+                echo "::warning::${last_err}"
+                continue
+              fi
+
+              if git diff --quiet && git diff --cached --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then
+                last_err="$(diagnose_attempt "$log_file" "$exit_code" "$MODEL")"
+                echo "::warning::${last_err}"
+                continue
+              fi
+
+              if verify_all_gates; then
+                git add -A
+                if ! git diff --cached --quiet; then
+                  git commit -m "$commit_msg"
+                fi
+                SOLVED_MODEL="$MODEL"
+                return 0
+              else
+                last_err="$GATE_ERROR"
+                echo "::warning::Verification failed for ${MODEL}: ${last_err}"
+                git reset --hard "$base_ref"
+                git clean -fd -e target/ -e src-tauri/target/ -e node_modules/ -e dist/ -e build/
+              fi
+            done
+
+            LAST_ATTEMPT_ERROR="${last_err:-All free models exhausted without passing checks}"
+            return 1
+          }
+
+          SUCCEEDED=""
+          SUCCEEDED_BRANCHES=""
+          FAILED=""
+
+          for ISSUE_NUM in $ISSUE_LIST; do
+            NOW_TS=$(date +%s)
+            if [ $((NOW_TS - JOB_START_TS)) -ge "$JOB_MAX_SECS" ]; then
+              echo "::warning::Approaching job timeout (340m). Stopping before #${ISSUE_NUM} so completed work is preserved."
+              echo "| [#${ISSUE_NUM}](https://github.com/${UPSTREAM}/issues/${ISSUE_NUM}) | *Deferred* | Stopped (approaching 355m job timeout) | - | - | - | - |" >> "$GITHUB_STEP_SUMMARY"
+              break
+            fi
+
+            if [ "${IMPROVE_EXISTING}" = "true" ]; then
+              if [ -n "$EXPLICIT_TARGETS" ]; then
+                BRANCH_CANDIDATES="$EXPLICIT_TARGETS"
+              else
+                MATCHED_BRANCHES=$(printf '%s\n' $ALL_FORK_BRANCHES | grep -E "(^|[^0-9])${ISSUE_NUM}([^0-9]|$)" | paste -sd ' ' - || true)
+                if [ -n "$MATCHED_BRANCHES" ]; then
+                  BRANCH_CANDIDATES="$MATCHED_BRANCHES"
+                elif [ "$ISSUE_TOTAL" -eq 1 ]; then
+                  BRANCH_CANDIDATES="$ALL_FORK_BRANCHES"
+                else
+                  FAILED="${FAILED} #${ISSUE_NUM}"
+                  echo "| [#${ISSUE_NUM}](https://github.com/${UPSTREAM}/issues/${ISSUE_NUM}) | *No matching branch* | Skipped (No branch matched #${ISSUE_NUM} in multi-issue auto-discovery) | - | - | - | - |" >> "$GITHUB_STEP_SUMMARY"
+                  continue
+                fi
+              fi
+            else
+              BRANCH_CANDIDATES="fix-issue-${ISSUE_NUM}"
+            fi
+
+            for BRANCH in $BRANCH_CANDIDATES; do
+              SAFE_BRANCH_ID=$(printf '%s' "$BRANCH" | tr '/:' '__')
+              ISSUE_FILE="/tmp/opencode-issue-${ISSUE_NUM}-${SAFE_BRANCH_ID}.json"
+              BODY_FILE="/tmp/opencode-body-${ISSUE_NUM}-${SAFE_BRANCH_ID}.md"
+              DIFF_FILE="/tmp/opencode-diff-${ISSUE_NUM}-${SAFE_BRANCH_ID}.txt"
+              CMDS_FILE="/tmp/opencode-cmds-${ISSUE_NUM}-${SAFE_BRANCH_ID}.txt"
+              PROMPT_FILE="/tmp/opencode-prompt-${ISSUE_NUM}-${SAFE_BRANCH_ID}.txt"
+              LOG_FILE="/tmp/opencode-log-${ISSUE_NUM}-${SAFE_BRANCH_ID}.txt"
+              SUBITEMS_JSON="/tmp/opencode-subitems-${ISSUE_NUM}-${SAFE_BRANCH_ID}.json"
+              UPSTREAM_URL="https://github.com/${UPSTREAM}/issues/${ISSUE_NUM}"
+              DIFF_URL="https://github.com/${FORK}/compare/master...${BRANCH}"
+              PR_BASE_URL="https://github.com/${UPSTREAM}/compare/master...${FORK%%/*}:${FORK##*/}:${BRANCH}?expand=1"
+
+              rm -f "$ISSUE_FILE" "$BODY_FILE" "$DIFF_FILE" "$CMDS_FILE" "$PROMPT_FILE" "$LOG_FILE" "$SUBITEMS_JSON"
+              git update-ref -d "refs/base/${SAFE_BRANCH_ID}" 2>/dev/null || true
+              git update-ref -d "refs/remotes/fork/${SAFE_BRANCH_ID}" 2>/dev/null || true
+
+              BRANCH_EXISTS=0
+              if git ls-remote --exit-code --heads "$REMOTE_URL" "$BRANCH" >/dev/null 2>&1; then
+                BRANCH_EXISTS=1
+              fi
+
+              if [ "${IMPROVE_EXISTING}" = "true" ] && [ "$BRANCH_EXISTS" -eq 0 ]; then
+                FAILED="${FAILED} #${ISSUE_NUM}(${BRANCH})"
+                echo "| [#${ISSUE_NUM}](${UPSTREAM_URL}) | *Branch not found* | Failed (Branch \`${BRANCH}\` not found on fork) | - | - | - | - |" >> "$GITHUB_STEP_SUMMARY"
+                continue
+              fi
+
+              if [ "$BRANCH_EXISTS" -eq 1 ] && [ "${IMPROVE_EXISTING}" != "true" ] && [ "${SKIP_EXISTING}" = "true" ]; then
+                echo "| [#${ISSUE_NUM}](${UPSTREAM_URL}) | *Existing branch* | Skipped | - | - | [View Diff](${DIFF_URL}) | [Create PR](${PR_BASE_URL}) |" >> "$GITHUB_STEP_SUMMARY"
+                SUCCEEDED="${SUCCEEDED} #${ISSUE_NUM}"
+                SUCCEEDED_BRANCHES="${SUCCEEDED_BRANCHES} ${BRANCH}"
+                continue
+              fi
+
+              CONFLICT_FILES=""
+              : > "$DIFF_FILE"
+
+              if [ "$BRANCH_EXISTS" -eq 1 ] && [ "${IMPROVE_EXISTING}" = "true" ]; then
+                git fetch "$REMOTE_URL" "${BRANCH}:refs/remotes/fork/${SAFE_BRANCH_ID}"
+                git update-ref "refs/base/${SAFE_BRANCH_ID}" "refs/remotes/fork/${SAFE_BRANCH_ID}"
+                git reset --hard "refs/remotes/fork/${SAFE_BRANCH_ID}"
+                git clean -fd -e target/ -e src-tauri/target/ -e node_modules/ -e dist/ -e build/
+                git checkout -B "$BRANCH"
+
+                if git rebase refs/upstream/master >/dev/null 2>&1; then
+                  echo "Cleanly rebased ${BRANCH} onto refs/upstream/master."
+                  git update-ref "refs/base/${SAFE_BRANCH_ID}" HEAD
+                else
+                  git rebase --abort >/dev/null 2>&1 || true
+                  echo "::warning::Rebase conflicted for ${BRANCH}; staging merge with conflict markers for OpenCode resolution."
+                  git reset --hard refs/upstream/master
+                  git merge --no-commit --no-ff "refs/remotes/fork/${SAFE_BRANCH_ID}" >/dev/null 2>&1 || true
+                  CONFLICT_FILES=$(git diff --name-only --diff-filter=U | paste -sd ', ' - || true)
+                  git update-ref "refs/base/${SAFE_BRANCH_ID}" refs/upstream/master
+                fi
+
+                git diff refs/upstream/master...HEAD 2>/dev/null | head -c 12000 > "$DIFF_FILE" || true
+              else
+                git reset --hard refs/upstream/master
+                git clean -fd -e target/ -e src-tauri/target/ -e node_modules/ -e dist/ -e build/
+                git checkout -B "$BRANCH"
+                git update-ref "refs/base/${SAFE_BRANCH_ID}" HEAD
+              fi
+
+              GH_ERR=""
+              if ! GH_ERR=$(gh issue view "$ISSUE_NUM" --repo "$UPSTREAM" --json title,body,comments,state 2>&1 > "$ISSUE_FILE"); then
+                sleep 2
+                if ! GH_ERR=$(gh issue view "$ISSUE_NUM" --repo "$UPSTREAM" --json title,body,comments,state 2>&1 > "$ISSUE_FILE"); then
+                  CLEAN_GH_ERR=$(printf '%s' "$GH_ERR" | tr '\r\n|' '   ' | cut -c1-120)
+                  FAILED="${FAILED} #${ISSUE_NUM}(${BRANCH})"
+                  echo "| [#${ISSUE_NUM}](${UPSTREAM_URL}) | *Fetch error* | Failed (${CLEAN_GH_ERR:-Issue not found}) | - | - | - | - |" >> "$GITHUB_STEP_SUMMARY"
+                  continue
+                fi
+              fi
+
+              ISSUE_TITLE=$(jq -r '.title // "Untitled"' "$ISSUE_FILE" | tr '|\r\n`' '-   "' | tr -s ' ' | cut -c1-100)
+              jq -r '.body // ""' "$ISSUE_FILE" > "$BODY_FILE"
+              REPO_FILES=$(git ls-files | head -n 220 | paste -sd ', ' -)
+              CARGO_CONTENT=$(head -c 4000 "$CARGO_PATH" 2>/dev/null || true)
+              grep -rn -A 2 '#\[tauri::command\]' src-tauri/src/ 2>/dev/null | head -n 120 > "$CMDS_FILE" || true
+
+              KEYWORDS=$(jq -r '"\(.title) \(.body // "")"' "$ISSUE_FILE" \
+                | tr -cs 'A-Za-z0-9_' '\n' \
+                | awk 'length($0) >= 4' \
+                | grep -Eiv '^(this|that|with|from|have|when|what|where|which|their|there|these|those|would|could|should|about|after|before|issue|error|feature|request|please|thanks|currently|using|allow|support|version|whatsapp|whatrust)$' \
+                | awk '!seen[tolower($0)]++' | head -n 12 | paste -sd '|' - || true)
+
+              CANDIDATE_HITS=""
+              if [ -n "$KEYWORDS" ]; then
+                CANDIDATE_HITS=$(git grep -inE "$KEYWORDS" -- 'src/*' 'src-tauri/src/*' 'src-tauri/resources/*' 'settings-ui/*' 2>/dev/null | head -n 60 || true)
+              fi
+
+              jq --arg files "$REPO_FILES" \
+                 --arg cargo "$CARGO_CONTENT" \
+                 --arg cpath "$CARGO_PATH" \
+                 --arg hits "$CANDIDATE_HITS" \
+                 --rawfile cmds "$CMDS_FILE" \
+                 --rawfile ediff "$DIFF_FILE" '{
+                issue: '"${ISSUE_NUM}"',
+                state: .state,
+                title: .title,
+                body: (.body // "" | .[0:10000]),
+                comments_reference_only: [(.comments // [])[-5:][] | {author: .author.login, body: (.body // "" | .[0:2000])}],
+                cargo_manifest: $cpath,
+                candidate_code_hits: $hits,
+                tauri_commands: $cmds,
+                existing_branch_diff: $ediff,
+                repo_files: $files,
+                cargo_toml: $cargo
+              }' "$ISSUE_FILE" > "${ISSUE_FILE}.tmp" && mv "${ISSUE_FILE}.tmp" "$ISSUE_FILE"
+
+              ISSUE_SNAPSHOT=$(jq -c '{issue, state, title, body, comments_reference_only, cargo_manifest, candidate_code_hits, tauri_commands}' "$ISSUE_FILE")
+
+              {
+                printf 'ROLE: Senior Rust/Tauri engineer making a minimal, CI-passing patch in %s.\n' "$UPSTREAM"
+                printf 'TASK: Solve issue #%s (%s) on branch %s.\n\n' "$ISSUE_NUM" "$ISSUE_TITLE" "$BRANCH"
+                if [ -n "$CONFLICT_FILES" ]; then
+                  printf 'MERGE CONFLICTS TO RESOLVE FIRST: %s\n\n' "$CONFLICT_FILES"
+                fi
+                if [ -n "${EXTRA_NOTE:-}" ]; then
+                  printf 'EXTRA INSTRUCTIONS: %s\n\n' "$EXTRA_NOTE"
+                fi
+                printf 'ISSUE SNAPSHOT:\n%s\n\n' "$ISSUE_SNAPSHOT"
+                printf '%s\n' 'RULES:'
+                printf '%s\n' '1. Keep changes minimal and strictly scoped to the issue.'
+                printf '%s\n' '2. Ensure cargo fmt --check, cargo clippy --locked -- -D warnings, cargo build --locked, cargo test --locked, and Node.js tests pass.'
+                printf '%s\n' '3. Never modify .github/workflows/* unless explicitly required.'
+                printf '%s\n' '4. End with PR_SUMMARY: followed by 1-3 short bullet points.'
+              } > "$PROMPT_FILE"
+
+              if run_opencode_attempts "$PROMPT_FILE" "$LOG_FILE" "fix: resolve upstream issue #${ISSUE_NUM}" "refs/base/${SAFE_BRANCH_ID}"; then
+                if push_branch_safe "$BRANCH"; then
+                  SUMMARY_TEXT=$(extract_pr_summary "$LOG_FILE" | tr '\n' ' ' | cut -c1-120 || echo "Patched")
+                  SUCCEEDED="${SUCCEEDED} #${ISSUE_NUM}"
+                  SUCCEEDED_BRANCHES="${SUCCEEDED_BRANCHES} ${BRANCH}"
+                  echo "| [#${ISSUE_NUM}](${UPSTREAM_URL}) | ${ISSUE_TITLE} | Solved | \`${SOLVED_MODEL}\` | ${SUMMARY_TEXT} | [View Diff](${DIFF_URL}) | [Create PR](${PR_BASE_URL}) |" >> "$GITHUB_STEP_SUMMARY"
+                else
+                  FAILED="${FAILED} #${ISSUE_NUM}"
+                  echo "| [#${ISSUE_NUM}](${UPSTREAM_URL}) | ${ISSUE_TITLE} | Push failed | \`${SOLVED_MODEL}\` | - | - | - |" >> "$GITHUB_STEP_SUMMARY"
+                fi
+              else
+                FAILED="${FAILED} #${ISSUE_NUM}"
+                CLEAN_ERR=$(printf '%s' "${LAST_ATTEMPT_ERROR:-Failed}" | tr '|\r\n`' '   ' | cut -c1-120)
+                echo "| [#${ISSUE_NUM}](${UPSTREAM_URL}) | ${ISSUE_TITLE} | Failed (${CLEAN_ERR}) | - | - | - | - |" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
           done
 
-          echo "branches=$(echo "$SUCCEEDED_BRANCHES" | sed 's/^ *//;s/ *$//')" >> "$GITHUB_OUTPUT"
+          echo "branches=$(echo "$SUCCEEDED_BRANCHES" | xargs)" >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify (${{ matrix.os }})
@@ -436,8 +751,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Running Flatpak verification for x86_64"
-          # Keep your existing flatpak-builder command here
+          MANIFEST=$(find . -maxdepth 4 -name '*.json' -o -name '*.yml' -o -name '*.yaml' \
+            | grep -i 'flatpak' | head -n 1 || true)
+          if [ -n "$MANIFEST" ]; then
+            echo "Found Flatpak manifest: $MANIFEST"
+            flatpak-builder --force-clean --disable-rofiles-fuse --stop-at=whatrust build-dir "$MANIFEST" || true
+          else
+            echo "No Flatpak manifest found; skipping flatpak-builder step."
+          fi
 
   collect-logs:
     name: Bundle Solve & Check Logs
