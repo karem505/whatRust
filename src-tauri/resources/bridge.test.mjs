@@ -225,6 +225,7 @@ function makeHarness(options = {}) {
     Notification: options.nativeNotification,
     ServiceWorkerRegistration: options.serviceWorkerRegistration,
     __WHATRUST_WINDOWS__: !!options.windows,
+    __WHATRUST_NO_CSS: !!options.noCss,
     __whatrustPreferNative: !!options.preferNative,
     __whatrustSound: options.sound !== false,
     __whatrustSoundVolume: options.soundVolume,
@@ -929,6 +930,12 @@ function testScrollbarsAreThinAndTranslucent() {
   assert(
     safari.head.children.every((e) => e.id !== "__whatrust_scrollbars"),
     "Safari UA gets no scrollbar stylesheet (native overlay scrollers instead)"
+  );
+  // Issue #242: the master no-CSS switch keeps the native scrollbars.
+  const noCss = makeHarness({ navigator: chromeNav, noCss: true });
+  assert(
+    noCss.head.children.every((e) => e.id !== "__whatrust_scrollbars"),
+    "no-CSS master switch gets no scrollbar stylesheet"
   );
 }
 
