@@ -721,12 +721,20 @@ jobs:
             done
           done
 
-          echo "branches=$(echo "$SUCCEEDED_BRANCHES" | xargs)" >> "$GITHUB_OUTPUT"
+          VERIFIED_BRANCHES=""
+          for b in $SUCCEEDED_BRANCHES; do
+            if git ls-remote --exit-code --heads "$REMOTE_URL" "$b" >/dev/null 2>&1; then
+              VERIFIED_BRANCHES="${VERIFIED_BRANCHES} ${b}"
+            else
+              echo "::warning::Skipping ${b} from verify output — not found on ${FORK}."
+            fi
+          done
+          echo "branches=$(echo "$VERIFIED_BRANCHES" | xargs)" >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify (${{ matrix.os }})
     needs: [solve]
-    if: always() && needs.solve.outputs.branches != ''
+    if: needs.solve.result == 'success' && needs.solve.outputs.branches != ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -744,8 +752,18 @@ jobs:
         run: |
           set -euo pipefail
           FIRST_BRANCH=$(echo "${{ needs.solve.outputs.branches }}" | awk '{print $1}')
-          git fetch origin "$FIRST_BRANCH"
-          git checkout "$FIRST_BRANCH"
+          if [ -z "$FIRST_BRANCH" ]; then
+            echo "::notice::No branch output from solve job; skipping checkout."
+            exit 0
+          fi
+
+          if ! git ls-remote --exit-code --heads origin "$FIRST_BRANCH" >/dev/null 2>&1; then
+            echo "::error::Remote branch '${FIRST_BRANCH}' was not found on origin. Check the Solve Issues step log to see why push was skipped or failed."
+            exit 1
+          fi
+
+          git fetch origin "${FIRST_BRANCH}:refs/remotes/origin/${FIRST_BRANCH}"
+          git checkout -B "$FIRST_BRANCH" "refs/remotes/origin/${FIRST_BRANCH}"
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -779,7 +797,7 @@ jobs:
   verify-flatpak:
     name: Verify Flatpak (x86_64)
     needs: [solve]
-    if: always() && needs.solve.outputs.branches != ''
+    if: needs.solve.result == 'success' && needs.solve.outputs.branches != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -797,8 +815,18 @@ jobs:
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           FIRST_BRANCH=$(echo "${{ needs.solve.outputs.branches }}" | awk '{print $1}')
-          git fetch origin "$FIRST_BRANCH"
-          git checkout "$FIRST_BRANCH"
+          if [ -z "$FIRST_BRANCH" ]; then
+            echo "::notice::No branch output from solve job; skipping checkout."
+            exit 0
+          fi
+
+          if ! git ls-remote --exit-code --heads origin "$FIRST_BRANCH" >/dev/null 2>&1; then
+            echo "::error::Remote branch '${FIRST_BRANCH}' was not found on origin. Check the Solve Issues step log to see why push was skipped or failed."
+            exit 1
+          fi
+
+          git fetch origin "${FIRST_BRANCH}:refs/remotes/origin/${FIRST_BRANCH}"
+          git checkout -B "$FIRST_BRANCH" "refs/remotes/origin/${FIRST_BRANCH}"
 
       - name: Verify Flatpak manifest
         shell: bash
