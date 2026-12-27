@@ -1,6 +1,7 @@
 // Linux only (WebKitGTK): make attaching a video work, keep WhatsApp's sounds
-// to one audio stream (sections 5 and 6), and keep its alert sounds from
-// leaving a media player in the desktop's media controls (section 7).
+// to one audio stream (sections 5 and 6), keep its alert sounds from
+// leaving a media player in the desktop's media controls (section 7), and
+// pause visual animations while the page is hidden or unfocused (section 8).
 //
 // whatRust presents itself to WhatsApp Web as Chrome on Linux, so WhatsApp runs
 // its Chromium code paths on WebKitGTK, where three engine behaviours differ.
@@ -626,5 +627,111 @@
     }
   } catch (e) {
     note("alert sounds not installed: " + e);
+  }
+
+  // -- 8. pause animations while hidden or unfocused (#121) ----------------
+  // WebKitGTK keeps ticking CSS animations and decoding muted looping <video>
+  // elements (WhatsApp's GIFs and stickers) while a webview is hidden,
+  // minimized or unfocused, which can keep the web process at high CPU.
+  // Pause CSS animations (plus Web Animations API animations), pause looping
+  // muted videos, and restore them when the page is visible and focused again.
+  // Audio, calls, unmuted videos and WhatsApp's network/timers are untouched.
+  try {
+    var STYLE8 = "__whatrust_asleep_style";
+    var ATTR8 = "data-whatrust-asleep";
+    var CSS8 = "[" + ATTR8 + "='on'],[" + ATTR8 + "='on'] *," +
+      "[" + ATTR8 + "='on'] *::before,[" + ATTR8 + "='on'] *::after{animation-play-state:paused!important}";
+    var pageHidden8 = !!document.hidden;
+    var focused8 = true;
+    var root8 = null, style8 = null;
+    var held8 = [];
+    var pausedAnims8 = [];
+    var sleeping8 = function () { return pageHidden8 || !focused8; };
+    var isLoop8 = function (v) { return v instanceof HTMLVideoElement && v.muted && v.loop && !v.srcObject; };
+    var remember8 = function (v) {
+      var u = v.currentSrc || v.src || "";
+      for (var i = 0; i < held8.length; i++) {
+        if (held8[i].el === v) { held8[i].src = u; return; }
+      }
+      held8.push({ el: v, src: u });
+    };
+    var pauseLoop8 = function (v) {
+      if (!sleeping8() || !isLoop8(v) || v.paused) return;
+      remember8(v);
+      try { v.pause(); } catch (e) {}
+    };
+    var sync8 = function () {
+      var s = sleeping8();
+      if (root8) {
+        if (s) { if (typeof root8.setAttribute === "function") root8.setAttribute(ATTR8, "on"); }
+        else if (typeof root8.removeAttribute === "function") root8.removeAttribute(ATTR8);
+      }
+      if (s) {
+        if (document.querySelectorAll) {
+          var vids = document.querySelectorAll("video");
+          for (var i = 0; i < vids.length; i++) pauseLoop8(vids[i]);
+        }
+        if (typeof document.getAnimations === "function") {
+          var anims = document.getAnimations();
+          for (var j = 0; j < anims.length; j++) {
+            try {
+              if (anims[j].playState === "running") {
+                anims[j].pause();
+                pausedAnims8.push(anims[j]);
+              }
+            } catch (e) {}
+          }
+        }
+      } else {
+        var pending = held8;
+        held8 = [];
+        for (var k = 0; k < pending.length; k++) {
+          var it = pending[k], v = it.el;
+          try {
+            if (!v || !v.isConnected || !v.paused || !isLoop8(v)) continue;
+            if ((v.currentSrc || v.src || "") !== it.src) continue;
+            var r = v.play();
+            if (r && typeof r.catch === "function") r.catch(function () {});
+          } catch (e) {}
+        }
+        var anims2 = pausedAnims8;
+        pausedAnims8 = [];
+        for (var m = 0; m < anims2.length; m++) {
+          try { if (anims2[m].playState === "paused") anims2[m].play(); } catch (e) {}
+        }
+      }
+    };
+    var install8 = function () {
+      root8 = document.documentElement || document.body;
+      if (!root8) return false;
+      if (!style8) {
+        style8 = document.createElement("style");
+        style8.id = STYLE8;
+        style8.textContent = CSS8;
+        var parent = document.head || root8;
+        parent.appendChild(style8);
+      }
+      sync8();
+      return true;
+    };
+    if (document.addEventListener) {
+      document.addEventListener("visibilitychange", function () {
+        pageHidden8 = !!document.hidden;
+        sync8();
+      });
+      document.addEventListener("play", function (e) {
+        try { if (sleeping8()) pauseLoop8(e.target); } catch (err) {}
+      }, true);
+    }
+    if (window.addEventListener) {
+      window.addEventListener("blur", function () { focused8 = false; sync8(); });
+      window.addEventListener("focus", function () { focused8 = true; sync8(); });
+    }
+    if (!install8() && document.addEventListener) {
+      document.addEventListener("DOMContentLoaded", install8);
+    }
+    note("hidden animation pause installed");
+  } catch (e) {
+    note("hidden animation pause not installed: " + e);
   }
 })();
