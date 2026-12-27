@@ -443,11 +443,7 @@ jobs:
               local full_prompt=""
               full_prompt="$(cat "$prompt_file")"
               if [ -n "$last_err" ]; then
-                full_prompt="${full_prompt}
-
-PREVIOUS ATTEMPT FAILED VERIFICATION:
-${last_err}
-Fix the root cause immediately and ensure all cargo fmt/clippy/build/test and Node.js checks pass."
+                full_prompt="$(printf '%s\n\nPREVIOUS ATTEMPT FAILED VERIFICATION:\n%s\nFix the root cause immediately and ensure all cargo fmt/clippy/build/test and Node.js checks pass.' "$full_prompt" "$last_err")"
               fi
 
               set +e
@@ -456,7 +452,6 @@ Fix the root cause immediately and ensure all cargo fmt/clippy/build/test and No
               exit_code=$?
               set -e
 
-              # Abort early if conflict markers remain unresolved
               if git ls-files -u | grep -q .; then
                 last_err="Unresolved git merge conflicts remain."
                 echo "::warning::${last_err}"
