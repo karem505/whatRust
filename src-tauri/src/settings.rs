@@ -56,6 +56,10 @@ pub struct Settings {
     /// Interface language: `en`, `pt-BR`, `es`, `ar`, `id` or `tr`. Defaults to the OS language
     /// (Portuguese, Spanish, Arabic, Indonesian or Turkish for such a system, English otherwise).
     pub language: String,
+    /// User-facing display name shown instead of `whatRust` in titles, menus and
+    /// interface text. Technical identifiers (binary, package and config paths)
+    /// are not changed. Defaults to `whatRust`.
+    pub app_name: String,
     /// Folder downloads are saved to (issue #40). `None` keeps the OS Downloads
     /// folder. Checked when saved and again before each download; a folder that
     /// has gone away or is no longer writable falls back to Downloads.
@@ -147,6 +151,7 @@ impl Default for Settings {
             zoom: 1.0,
             menu_bar_icon: true,
             language: crate::i18n::system_default().to_string(),
+            app_name: crate::i18n::DEFAULT_APP_NAME.to_string(),
             download_dir: None,
             auto_extract_zips: false,
             custom_icon: false,
@@ -320,6 +325,7 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.zoom = sanitize_zoom(self.zoom);
         self.language = crate::i18n::sanitize_code(&self.language);
+        self.app_name = crate::i18n::sanitize_app_name(&self.app_name);
         self.download_dir = self.download_dir.filter(|d| !d.trim().is_empty());
         self.notification_sound_file = self
             .notification_sound_file
@@ -451,8 +457,16 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
     // Zoom is a webview property, so it applies on every platform and takes
     // effect on the open account windows without a reload.
     let lang = crate::i18n::Lang::from_code(&s.language);
-    if lang != crate::i18n::current() {
+    let app_name = crate::i18n::sanitize_app_name(&s.app_name);
+    let lang_changed = lang != crate::i18n::current();
+    let name_changed = app_name != crate::i18n::app_name();
+    if lang_changed {
         crate::i18n::set(lang);
+    }
+    if name_changed {
+        crate::i18n::set_app_name(&app_name);
+    }
+    if lang_changed || name_changed {
         crate::i18n::refresh(app);
     }
     crate::window::apply_zoom_all(app, s.zoom);
@@ -765,6 +779,16 @@ mod tests {
         assert_eq!(s.hotkey, "CmdOrCtrl+Shift+W");
         // Absent in a settings.json written before issue #44: keep the icon.
         assert!(s.menu_bar_icon);
+    }
+
+    #[test]
+    fn app_name_is_trimmed_and_never_empty() {
+        let s: Settings = serde_json::from_str(r#"{"app_name":"  WhatsApp  "}"#).unwrap();
+        assert_eq!(s.sanitized().app_name, "WhatsApp");
+        let blank: Settings = serde_json::from_str(r#"{"app_name":"   "}"#).unwrap();
+        assert_eq!(blank.sanitized().app_name, "whatRust");
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.sanitized().app_name, "whatRust");
     }
 
     #[test]

@@ -1,6 +1,8 @@
 (function () {
   "use strict";
-  function L(pt, en, tr) { return window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt; }
+  function appName() { return window.__WR_APP_NAME || "whatRust"; }
+  function brand(s) { var name = appName(); return name === "whatRust" ? s : String(s).split("whatRust").join(name); }
+  function L(pt, en, tr) { return brand(window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt); }
   if (!(window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) || location.origin !== "https://web.whatsapp.com") return;
   var state = { accounts: [], current_id: "", native_notifications: false };
   var misses = 0, host, root, menu, gear, accountButton, accountName, accountBadge, status, lastReport = "", observer, scheduled, resizeObserver, resizeTarget, themeObserver;

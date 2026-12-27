@@ -1,8 +1,10 @@
 (function () {
   "use strict";
   if (window.location.origin !== "https://web.whatsapp.com") return;
-  // Interface language, injected by Rust and re-set live on a language change.
-  function L(pt, en, tr) { return window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt; }
+  // Interface language and display name, injected by Rust and re-set live on a change.
+  function appName() { return window.__WR_APP_NAME || "whatRust"; }
+  function brand(s) { var name = appName(); return name === "whatRust" ? s : String(s).split("whatRust").join(name); }
+  function L(pt, en, tr) { return brand(window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt); }
 
   // 0a) Scrollbars (WebView2 / WebKitGTK only). WhatsApp Web's chat list and
   //     conversation panes have no scrollbar styling of their own, so the
@@ -188,6 +190,17 @@
       });
     });
     header.appendChild(trigger);
+    if (!document.getElementById("__whatrust_settings")) {
+      var gear = document.createElement("button");
+      gear.id = "__whatrust_settings";
+      gear.type = "button";
+      gear.textContent = "⚙";
+      gear.title = L("Configurações do whatRust", "whatRust settings", "whatRust ayarları");
+      gear.setAttribute("aria-label", gear.title);
+      gear.style.cssText = "position:static;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px;align-self:center;width:36px;height:36px;margin-inline-start:6px;padding:0;border:1px solid #00806966;border-radius:50%;background:#00806922;color:inherit;font:400 20px system-ui;line-height:1;cursor:pointer;outline-offset:3px";
+      gear.addEventListener("click", function (event) { event.stopPropagation(); invoke("open_app_panel"); });
+      header.appendChild(gear);
+    }
     document.body.appendChild(dialog);
   }
   // React can replace the header when navigating or reconnecting.
@@ -922,7 +935,7 @@
       try { invoke("dlog", { msg: String(m).slice(0, 280) }); } catch (e) {}
     };
     drop.attachFailed = function () {
-      nativeNotify("whatRust", L("Não foi possível anexar os arquivos. Use o botão de anexo (+) e tente novamente.", "Could not attach the files. Use the attach button (+) and try again.", "Dosyalar eklenemedi. Ekle (+) düğmesini kullanıp tekrar deneyin."));
+      nativeNotify(appName(), L("Não foi possível anexar os arquivos. Use o botão de anexo (+) e tente novamente.", "Could not attach the files. Use the attach button (+) and try again.", "Dosyalar eklenemedi. Ekle (+) düğmesini kullanıp tekrar deneyin."));
     };
     // Decode one base64 stanza to bytes. Modern WebKit (18.4+) has
     // Uint8Array.fromBase64 — ~10x faster than atob + a char loop on multi-MB

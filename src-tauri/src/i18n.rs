@@ -11,6 +11,7 @@
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -123,6 +124,52 @@ fn env_locale() -> String {
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
+/// Fallback brand used whenever the user has not chosen another display name.
+pub const DEFAULT_APP_NAME: &str = "whatRust";
+static APP_NAME: Mutex<Option<String>> = Mutex::new(None);
+
+/// Trim and cap a display name; an empty result means the default brand.
+pub fn sanitize_app_name(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        DEFAULT_APP_NAME.to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+/// The user-facing name shown in titles, menus and localized text.
+pub fn app_name() -> String {
+    APP_NAME
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .unwrap_or_else(|| DEFAULT_APP_NAME.to_string())
+}
+
+pub fn set_app_name(name: &str) {
+    let name = sanitize_app_name(name);
+    let mut slot = APP_NAME.lock().unwrap_or_else(|e| e.into_inner());
+    *slot = if name == DEFAULT_APP_NAME {
+        None
+    } else {
+        Some(name)
+    };
+}
+
+fn brand_with<'a>(name: &str, text: Cow<'a, str>) -> Cow<'a, str> {
+    if name == DEFAULT_APP_NAME || !text.contains(DEFAULT_APP_NAME) {
+        return text;
+    }
+    Cow::Owned(text.replace(DEFAULT_APP_NAME, name))
+}
+
 pub fn set(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
@@ -164,7 +211,7 @@ pub fn tr(s: &str) -> Cow<'_, str> {
 }
 
 pub fn tr_in(lang: Lang, s: &str) -> Cow<'_, str> {
-    match lang {
+    let translated = match lang {
         Lang::PtBr => Cow::Borrowed(s),
         Lang::En => english(s).map_or(Cow::Borrowed(s), Cow::Borrowed),
         Lang::Es => spanish(s)
@@ -179,7 +226,8 @@ pub fn tr_in(lang: Lang, s: &str) -> Cow<'_, str> {
         Lang::Tr => turkish(s)
             .or_else(|| english(s))
             .map_or(Cow::Borrowed(s), Cow::Borrowed),
-    }
+    };
+    brand_with(&app_name(), translated)
 }
 
 /// Translate a pattern containing `{0}`, `{1}`... placeholders, then fill them.
@@ -205,6 +253,10 @@ pub fn refresh(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.set_title(&tr("whatRust — Configurações"));
     }
+    if let Some(w) = app.get_webview_window("lock") {
+        let _ = w.set_title(&tr("whatRust — Bloqueado"));
+    }
+    crate::sessions::refresh_titles(app);
     crate::tray::rebuild_menu(app);
     let total = app
         .try_state::<crate::accounts::UnreadMap>()
@@ -220,15 +272,20 @@ pub fn refresh(app: &tauri::AppHandle) {
 /// Script run in every local page before its own scripts: tells `i18n.js` the
 /// language to start in.
 pub fn init_script() -> String {
-    format!("window.__WR_LANG={:?};", current().code())
+    format!(
+        "window.__WR_LANG={:?};window.__WR_APP_NAME={:?};",
+        current().code(),
+        app_name()
+    )
 }
 
 /// Script that switches an already-open page.
 pub fn switch_script() -> String {
+    let lang = current().code();
+    let app_name = app_name();
     format!(
-        "window.__WR_LANG={:?};window.I18n&&I18n.setLang({:?});window.__wrRelang&&window.__wrRelang();",
-        current().code(),
-        current().code()
+        "window.__WR_LANG={:?};window.__WR_APP_NAME={:?};window.I18n&&I18n.setAppName({:?});window.I18n&&I18n.setLang({:?});window.__wrRelang&&window.__wrRelang();",
+        lang, app_name, app_name, lang
     )
 }
 
@@ -1030,6 +1087,25 @@ mod tests {
     #[test]
     fn portuguese_is_the_identity() {
         assert_eq!(tr_in(Lang::PtBr, "Sair"), "Sair");
+    }
+
+    #[test]
+    fn app_name_replaces_the_brand_in_translations() {
+        assert_eq!(
+            brand_with("WhatsApp", Cow::Borrowed("whatRust settings")),
+            "WhatsApp settings"
+        );
+        assert_eq!(
+            brand_with("WhatsApp", Cow::Borrowed("whatrust --toggle")),
+            "whatrust --toggle"
+        );
+        assert_eq!(
+            brand_with("whatRust", Cow::Borrowed("whatRust settings")),
+            "whatRust settings"
+        );
+        assert_eq!(sanitize_app_name("  WhatsApp  "), "WhatsApp");
+        assert_eq!(sanitize_app_name("   "), DEFAULT_APP_NAME);
+        assert_eq!(sanitize_app_name("a\nb"), "ab");
     }
 
     #[test]

@@ -217,6 +217,8 @@
     "Mantém a janela principal; o ícone da barra de menus passa a ser a forma de reabrir o whatRust": "Keeps the main window; the menu bar icon becomes the way to reopen whatRust",
     "Idioma": "Language",
     "Idioma da interface do whatRust.": "Language of the whatRust interface.",
+    "Nome do aplicativo": "App name",
+    "Nome mostrado nos textos da interface. Não altera o nome do aplicativo nem dos arquivos.": "Name shown in the interface text. Does not change the app or file names.",
     // shortcuts
     "Atalho para mostrar ou ocultar": "Shortcut to show or hide",
     "Uma combinação de teclas para mostrar ou ocultar o aplicativo": "A key combination to show or hide the app",
@@ -570,6 +572,8 @@
     "Ocultar ícone do Dock": "Ocultar icono del Dock",
     "Mantém a janela principal; o ícone da barra de menus passa a ser a forma de reabrir o whatRust": "Mantiene la ventana principal; el icono de la barra de menús pasa a ser la forma de volver a abrir whatRust",
     "Idioma": "Idioma",
+    "Nome do aplicativo": "Nombre de la aplicación",
+    "Nome mostrado nos textos da interface. Não altera o nome do aplicativo nem dos arquivos.": "Nombre que se muestra en los textos de la interfaz. No cambia el nombre de la aplicación ni de los archivos.",
     "Idioma da interface do whatRust.": "Idioma de la interfaz de whatRust.",
     "Atalho para mostrar ou ocultar": "Atajo para mostrar u ocultar",
     "Uma combinação de teclas para mostrar ou ocultar o aplicativo": "Una combinación de teclas para mostrar u ocultar la aplicación",
@@ -914,6 +918,8 @@
     "Ocultar ícone do Dock": "إخفاء أيقونة Dock",
     "Mantém a janela principal; o ícone da barra de menus passa a ser a forma de reabrir o whatRust": "يُبقي النافذة الرئيسية؛ وتصبح أيقونة شريط القوائم وسيلة إعادة فتح whatRust",
     "Idioma": "اللغة",
+    "Nome do aplicativo": "اسم التطبيق",
+    "Nome mostrado nos textos da interface. Não altera o nome do aplicativo nem dos arquivos.": "الاسم المعروض في نصوص الواجهة. لا يغيّر اسم التطبيق أو الملفات.",
     "Idioma da interface do whatRust.": "لغة واجهة whatRust.",
     "Atalho para mostrar ou ocultar": "اختصار الإظهار أو الإخفاء",
     "Uma combinação de teclas para mostrar ou ocultar o aplicativo": "تركيبة مفاتيح لإظهار التطبيق أو إخفائه",
@@ -1250,6 +1256,8 @@
     "Ocultar ícone do Dock": "Sembunyikan ikon Dock",
     "Mantém a janela principal; o ícone da barra de menus passa a ser a forma de reabrir o whatRust": "Mempertahankan jendela utama; ikon bilah menu menjadi cara membuka whatRust kembali",
     "Idioma": "Bahasa",
+    "Nome do aplicativo": "Nama aplikasi",
+    "Nome mostrado nos textos da interface. Não altera o nome do aplicativo nem dos arquivos.": "Nama yang ditampilkan dalam teks antarmuka. Tidak mengubah nama aplikasi atau file.",
     "Idioma da interface do whatRust.": "Bahasa antarmuka whatRust.",
     "Atalho para mostrar ou ocultar": "Pintasan untuk menampilkan atau menyembunyikan",
     "Uma combinação de teclas para mostrar ou ocultar o aplicativo": "Kombinasi tombol untuk menampilkan atau menyembunyikan aplikasi",
@@ -1596,6 +1604,8 @@
     "Ocultar ícone do Dock": "Dock simgesini gizle",
     "Mantém a janela principal; o ícone da barra de menus passa a ser a forma de reabrir o whatRust": "Ana pencereyi korur; menü çubuğu simgesi whatRust'ı yeniden açma yolu olur",
     "Idioma": "Dil",
+    "Nome do aplicativo": "Uygulama adı",
+    "Nome mostrado nos textos da interface. Não altera o nome do aplicativo nem dos arquivos.": "Arayüz metinlerinde gösterilen ad. Uygulama veya dosya adlarını değiştirmez.",
     "Idioma da interface do whatRust.": "whatRust arayüz dili.",
     // shortcuts
     "Atalho para mostrar ou ocultar": "Göster veya gizle kısayolu",
@@ -1729,8 +1739,21 @@
   // Right-to-left languages mirror the page layout.
   function dir(c) { return c === "ar" ? "rtl" : "ltr"; }
   var lang = code(root.__WR_LANG);
+  function sanitizeAppName(value) {
+    var s = value == null ? "" : String(value);
+    s = s.trim().replace(/[\u0000-\u001F\u007F-\u009F]/g, "");
+    s = Array.from(s).slice(0, 40).join("").trim();
+    return s || "whatRust";
+  }
+  var appName = sanitizeAppName(root.__WR_APP_NAME);
+  root.__WR_APP_NAME = appName;
 
   function norm(s) { return String(s).replace(/\s+/g, " ").trim(); }
+  function brand(s) {
+    var text = String(s);
+    if (appName === "whatRust" || text.indexOf("whatRust") < 0) return text;
+    return text.split("whatRust").join(appName);
+  }
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   // Text for a normalised key in the current language, or undefined to keep
   // the Portuguese source. Other languages fall back to English, then Portuguese.
@@ -1750,7 +1773,7 @@
     var key = norm(s);
     var tr = lookup(key);
     var out = tr === undefined ? s : tr;
-    return fill(out, args);
+    return fill(brand(out), args);
   }
 
   var api = {
@@ -1764,7 +1787,23 @@
     t: t,
     lang: function () { return lang; },
     locale: function () { return LOCALES[lang]; },
-    setLang: function () {},
+    appName: function () { return appName; },
+    setAppName: function (next) {
+      appName = sanitizeAppName(next);
+      root.__WR_APP_NAME = appName;
+      if (typeof document === "undefined" || !document.documentElement) return;
+      translateAll();
+      if (typeof root.dispatchEvent === "function") root.dispatchEvent(new Event("i18n"));
+    },
+    setLang: function (next) {
+      lang = code(next);
+      root.__WR_LANG = lang;
+      if (typeof document === "undefined" || !document.documentElement) return;
+      document.documentElement.lang = lang;
+      document.documentElement.dir = dir(lang);
+      translateAll();
+      if (typeof root.dispatchEvent === "function") root.dispatchEvent(new Event("i18n"));
+    },
   };
   root.I18n = api;
   root.t = t;
@@ -1784,7 +1823,9 @@
     var tr = lookup(key);
     if (tr !== undefined) {
       var m = /^(\s*)[\s\S]*?(\s*)$/.exec(rec.src);
-      out = m[1] + tr + m[2];
+      out = m[1] + brand(tr) + m[2];
+    } else {
+      out = brand(rec.src);
     }
     rec.out = out;
     text.set(node, rec);
@@ -1797,7 +1838,7 @@
       if (!el.hasAttribute || !el.hasAttribute(name)) return;
       var value = el.getAttribute(name), rec = recs[name];
       if (!rec || value !== rec.out) rec = { src: value, out: value };
-      var key = norm(rec.src), tr = lookup(key), out = tr === undefined ? rec.src : tr;
+      var key = norm(rec.src), tr = lookup(key), out = brand(tr === undefined ? rec.src : tr);
       rec.out = out;
       recs[name] = rec;
       if (value !== out) el.setAttribute(name, out);
@@ -1836,15 +1877,6 @@
       attributes: true, attributeFilter: ATTRS,
     });
   }
-
-  api.setLang = function (next) {
-    lang = code(next);
-    root.__WR_LANG = lang;
-    document.documentElement.lang = lang;
-    document.documentElement.dir = dir(lang);
-    translateAll();
-    root.dispatchEvent(new Event("i18n"));
-  };
 
   function start() { document.documentElement.lang = lang; document.documentElement.dir = dir(lang); translateAll(); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
