@@ -7,9 +7,9 @@ const OVERLAYS_SUBTITLE = "Mostra o seletor de contas e a engrenagem dentro do c
 const BANNER_SUBTITLE = "Esconde os convites para baixar o WhatsApp para Windows ou Mac. Vale ao reiniciar o whatRust.";
 
 // The master no-CSS switch disables the in-page header controls, the app
-// banner patch and the chat-list divider, the other CSS/DOM injections in this
-// section. Their saved values are left untouched, so turning the switch back off
-// restores them.
+// banner patch, the chat-list divider and the privacy-blur shortcut, the other
+// CSS/DOM injections. Their saved values are left untouched, so turning the
+// switch back off restores them.
 function syncCssRows() {
   const off = document.getElementById("disable_css").checked;
   document.getElementById("page_overlays").disabled = off;
@@ -21,6 +21,10 @@ function syncCssRows() {
     ? t("Desativado pelo modo sem CSS personalizado.")
     : t(BANNER_SUBTITLE);
   document.getElementById("sidebar_resize").disabled = off;
+  for (const id of ["blur_hotkey_enabled", "blur_hotkey", "record_blur_hotkey"]) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = off;
+  }
 }
 
 // The menu-bar rows are macOS-only. get_settings reports the OS this build targets
@@ -737,6 +741,7 @@ window.addEventListener("DOMContentLoaded", () => {
   // Language applies at once, like zoom.
   document.getElementById("language").addEventListener("change", async () => {
     I18n.setLang(document.getElementById("language").value);
+    syncCssRows();
     await save();
   });
 });

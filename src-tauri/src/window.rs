@@ -180,8 +180,13 @@ macro_rules! account_webview {
                 ""
             })
             .initialization_script(MEDIA_JS)
-            .initialization_script(include_str!("../resources/privacy.js"))
-            .initialization_script(if settings.sidebar_resize && !settings.disable_css {
+            .initialization_script(if settings.disable_css {
+                // Issue #242/#263: privacy blur is a stylesheet injection too.
+                ""
+            } else {
+                include_str!("../resources/privacy.js")
+            })
+            .initialization_script(if settings.effective_sidebar_resize() {
                 SIDEBAR_RESIZE_JS
             } else {
                 ""

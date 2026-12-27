@@ -20,7 +20,7 @@ function node(tag) {
   };
 }
 
-function harness({ stored = null, documentElement = true } = {}) {
+function harness({ stored = null, documentElement = true, noCss = false } = {}) {
   const listeners = {}, docListeners = {};
   const store = new Map(stored ? [['whatrust.privacy', JSON.stringify(stored)]] : []);
   const html = node('html');
@@ -30,7 +30,7 @@ function harness({ stored = null, documentElement = true } = {}) {
     createElement: node,
     addEventListener(ev, fn) { docListeners[ev] = fn; },
   };
-  const window = { addEventListener(ev, fn) { listeners[ev] = fn; }, __WR_LANG: 'en', location: { origin: 'https://web.whatsapp.com' } };
+  const window = { addEventListener(ev, fn) { listeners[ev] = fn; }, __WR_LANG: 'en', __WHATRUST_NO_CSS: noCss, location: { origin: 'https://web.whatsapp.com' } };
   runInNewContext(source, {
     window, document,
     localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v) },
@@ -60,4 +60,10 @@ test('init still runs when the script starts before <html> exists (WebView2)', (
   assert.equal(typeof docListeners.DOMContentLoaded, 'function');
   document.documentElement = html; document.body = node('body');
   assert.doesNotThrow(() => docListeners.DOMContentLoaded());
+});
+
+test('no-CSS mode injects no privacy stylesheet or panel API', () => {
+  const { window, document } = harness({ noCss: true, stored: { on: true } });
+  assert.equal(window.__whatrustPrivacy, undefined);
+  assert.equal(document.head.children.length, 0);
 });

@@ -68,3 +68,13 @@ test('running twice installs one hook', () => {
   win.__d('WAWebDesktopUpsellUtils', [], utilsFactory, 98);
   assert.equal(require('WAWebDesktopUpsellUtils').getUserDesktopOs(), null);
 });
+
+test('no-CSS mode installs no upsell hook', () => {
+  const win = { __WHATRUST_NO_CSS: true };
+  runInNewContext(source, { window: win });
+  const require = moduleSystem(win);
+  win.__d('WAWebDesktopUpsellUtils', [], utilsFactory, 98);
+  assert.equal(require('WAWebDesktopUpsellUtils').getUserDesktopOs(), 'WINDOWS');
+  assert.equal(win.__wrUpsellHook, undefined);
+  assert.equal(win.__wrUpsellPatched, undefined);
+});

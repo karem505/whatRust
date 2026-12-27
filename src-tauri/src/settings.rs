@@ -104,8 +104,9 @@ pub struct Settings {
     /// restart.
     pub sidebar_resize: bool,
     /// Master switch (issue #242): inject no custom CSS into WhatsApp Web and
-    /// use the system/native fallbacks instead. This suppresses the scrollbar
-    /// restyle and the in-page header controls without overwriting their saved
+    /// use the system/native fallbacks instead. This suppresses every optional
+    /// injection (scrollbar restyle, in-page controls, app-banner patch,
+    /// sidebar divider and privacy blur) without overwriting their saved
     /// settings, so turning it back off restores the previous appearance.
     /// Read when an account page is created, so a change applies after a restart.
     #[serde(
@@ -212,6 +213,7 @@ pub fn same_shortcut(a: &str, b: &str) -> bool {
 #[cfg(desktop)]
 pub fn is_blur_shortcut(s: &Settings, pressed: &tauri_plugin_global_shortcut::Shortcut) -> bool {
     s.blur_hotkey_enabled
+        && !s.disable_css
         && !same_shortcut(&s.blur_hotkey, &s.hotkey)
         && s.blur_hotkey
             .trim()
@@ -341,6 +343,12 @@ impl Settings {
     /// saved choice.
     pub fn effective_hide_app_banner(&self) -> bool {
         self.hide_app_banner && !self.disable_css
+    }
+
+    /// Whether the chat-list resize divider should be injected. The master
+    /// no-CSS switch suppresses it without erasing the saved choice.
+    pub fn effective_sidebar_resize(&self) -> bool {
+        self.sidebar_resize && !self.disable_css
     }
 
     /// Repair values an older or hand-edited settings.json can carry.
@@ -618,7 +626,7 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
                 ));
             }
         }
-        if s.blur_hotkey_enabled && !s.blur_hotkey.trim().is_empty() {
+        if s.blur_hotkey_enabled && !s.disable_css && !s.blur_hotkey.trim().is_empty() {
             if same_shortcut(&s.blur_hotkey, &s.hotkey) {
                 warnings.push(trf(
                     "O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}",
@@ -736,6 +744,26 @@ mod tests {
             ..Settings::default()
         };
         assert!(!off.effective_hide_app_banner());
+    }
+
+    #[test]
+    fn disable_css_overrides_sidebar_resize_without_erasing_it() {
+        let saved = Settings {
+            sidebar_resize: true,
+            disable_css: true,
+            ..Settings::default()
+        };
+        assert!(!saved.effective_sidebar_resize());
+        let restored = Settings {
+            disable_css: false,
+            ..saved
+        };
+        assert!(restored.effective_sidebar_resize());
+        let off = Settings {
+            sidebar_resize: false,
+            ..Settings::default()
+        };
+        assert!(!off.effective_sidebar_resize());
     }
 
     #[test]
@@ -944,6 +972,17 @@ mod blur_shortcut_tests {
         let toggle: Shortcut = s.hotkey.parse().unwrap();
         assert!(is_blur_shortcut(&s, &blur));
         assert!(!is_blur_shortcut(&s, &toggle));
+    }
+
+    #[test]
+    fn disable_css_turns_off_the_blur_shortcut() {
+        let s = Settings {
+            blur_hotkey_enabled: true,
+            disable_css: true,
+            ..Settings::default()
+        };
+        let blur: Shortcut = "CmdOrCtrl+Shift+B".parse().unwrap();
+        assert!(!is_blur_shortcut(&s, &blur));
     }
 
     #[test]

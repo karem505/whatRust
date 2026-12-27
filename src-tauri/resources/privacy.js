@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  if (window.__WHATRUST_NO_CSS) return;
   if (window.location.origin !== "https://web.whatsapp.com") return;
   if (window.__whatrustPrivacy) return;
   var KEY = "whatrust.privacy.v2", STYLE_ID = "__whatrust_privacy_style";

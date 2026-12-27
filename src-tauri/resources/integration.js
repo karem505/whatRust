@@ -111,7 +111,7 @@
   function mount(){
     // Issue #95: with page overlays off we never touch WhatsApp's header; only
     // the message adapter below keeps running (native notifications need it).
-    if(window.__WHATRUST_NO_OVERLAY){if(host&&host.isConnected)host.remove();report(false,messageRows().length>0);scanMessages();if(observer)observer.takeRecords();return;}
+    if(window.__WHATRUST_NO_OVERLAY||window.__WHATRUST_NO_CSS){if(host&&host.isConnected)host.remove();report(false,messageRows().length>0);scanMessages();if(observer)observer.takeRecords();return;}
     var target=anchor();if(!host)create();
     var resizeNode=document.getElementById("side")||document.documentElement;
     if(resizeObserver&&resizeTarget!==resizeNode){resizeObserver.disconnect();resizeObserver.observe(resizeNode);resizeTarget=resizeNode;}

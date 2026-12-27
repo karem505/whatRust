@@ -6,6 +6,7 @@
 // scripts run; if WhatsApp renames the module the patch simply does nothing.
 (function () {
   "use strict";
+  if (window.__WHATRUST_NO_CSS) return;
   if (window.__wrUpsellHook) return;
   window.__wrUpsellHook = true;
   var MODULE = "WAWebDesktopUpsellUtils";

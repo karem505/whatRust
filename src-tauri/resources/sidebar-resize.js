@@ -7,6 +7,7 @@
 // drags the divider. Double-clicking the divider resets to WhatsApp's default.
 (function () {
   "use strict";
+  if (window.__WHATRUST_NO_CSS) return;
   if (window.location.origin !== "https://web.whatsapp.com") return;
   if (window.__whatrustSidebarResize) return;
 

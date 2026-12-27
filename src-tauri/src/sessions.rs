@@ -314,8 +314,10 @@ fn install_menu(app: &AppHandle, w: &Window) -> tauri::Result<()> {
         .build(app)?;
     let back = MenuItemBuilder::with_id("app.back", tr("Voltar ao WhatsApp")).build(app)?;
     // Issue #80: a visible way to the privacy blur panel besides Ctrl+Shift+P.
-    let privacy =
-        MenuItemBuilder::with_id("app.privacy", tr("Desfoque de privacidade…")).build(app)?;
+    // Disabled in no-CSS mode because that mode also turns off the blur scripts.
+    let privacy = MenuItemBuilder::with_id("app.privacy", tr("Desfoque de privacidade…"))
+        .enabled(!crate::settings::load(app).disable_css)
+        .build(app)?;
     let reload = MenuItemBuilder::with_id("app.reload", tr("Recarregar conta")).build(app)?;
     let lock = MenuItemBuilder::with_id("app.lock", tr("Bloquear")).build(app)?;
     let quit = MenuItemBuilder::with_id("app.quit", tr("Sair do whatRust")).build(app)?;
@@ -339,7 +341,7 @@ fn install_menu(app: &AppHandle, w: &Window) -> tauri::Result<()> {
                 },
                 "app.back"=>close_panel(&a),
                 "app.privacy"=> {
-                    if crate::lock::is_unlocked(&a) {
+                    if crate::lock::is_unlocked(&a) && !crate::settings::load(&a).disable_css {
                         close_panel(&a);
                         if let Some(label)=selected(&a,&parent) {
                             if let Some(v)=a.get_webview(&label) { let _=v.eval(crate::window::PRIVACY_PANEL_JS); }

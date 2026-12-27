@@ -102,6 +102,7 @@ function harness({
   includeMain = true,
   earlyDocument = false,
   prevRelang = null,
+  noCss = false,
 } = {}) {
   const store = new Map(storedWidth != null ? [['whatrust.sidebarWidth.v1', String(storedWidth)]] : []);
   const html = new MockElement('html');
@@ -235,6 +236,7 @@ function harness({
     location: { origin },
     __WR_LANG: lang,
     __wrRelang: prevRelang,
+    __WHATRUST_NO_CSS: noCss,
     MutationObserver: MockMutationObserver,
     ResizeObserver: MockResizeObserver,
     getComputedStyle(el) { return el._computed; },
@@ -473,4 +475,11 @@ test('chains onto existing __wrRelang and updates handle labels live', () => {
   ctx.window.__wrRelang();
   assert.equal(prevCalled, 1);
   assert.match(handle.getAttribute('aria-label'), /Drag to resize/);
+});
+
+test('no-CSS mode injects no sidebar stylesheet or divider', () => {
+  const ctx = harness({ noCss: true });
+  assert.equal(ctx.window.__whatrustSidebarResize, undefined);
+  assert.equal(ctx.getHost(), null);
+  assert.equal(ctx.head.children.length, 0);
 });

@@ -135,7 +135,7 @@
   // A small, keyboard-accessible account switcher owned by whatRust. It exposes
   // only account names/unread counts and a request to focus an existing account.
   function mountAccountSwitcher() {
-    if (window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) return;
+    if (window.__WHATRUST_NO_CSS || window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) return;
     if (!document.body || document.getElementById("__whatrust_accounts")) return;
     // Join the WhatsApp header's normal layout, so the control never covers
     // the navigation icons or conversations. Wait until the header is mounted.
@@ -193,16 +193,20 @@
     document.body.appendChild(dialog);
   }
   // React can replace the header when navigating or reconnecting.
-  var switcherObserver = new MutationObserver(mountAccountSwitcher);
+  var switcherObserver = window.__WHATRUST_NO_CSS
+    ? null
+    : new MutationObserver(mountAccountSwitcher);
   function watchAccountSwitcher() {
-    if (!document.body) return;
+    if (!switcherObserver || !document.body) return;
     switcherObserver.observe(document.body, { childList: true, subtree: true });
     mountAccountSwitcher();
   }
   if (document.body) watchAccountSwitcher();
   else document.addEventListener("DOMContentLoaded", watchAccountSwitcher, { once: true });
-  var switcherTimer = setInterval(mountAccountSwitcher, 500);
-  setTimeout(function () { clearInterval(switcherTimer); }, 30000);
+  if (switcherObserver) {
+    var switcherTimer = setInterval(mountAccountSwitcher, 500);
+    setTimeout(function () { clearInterval(switcherTimer); }, 30000);
+  }
 
   // Native OS toast with short-window de-duplication. WhatsApp can raise the same alert
   // more than once in a burst (a React re-render, or one message surfacing through two
