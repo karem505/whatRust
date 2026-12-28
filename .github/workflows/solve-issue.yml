@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       model_timeout:
-        description: "Minutes per model attempt (default 10)"
+        description: "Minutes per standard model attempt (default 10; hy4-flash-free gets +5m, max 25)"
         required: false
         default: "10"
       skip_existing_branches:
@@ -199,6 +199,9 @@ jobs:
           [ "$TIMEOUT_MINS" -lt 2 ] && TIMEOUT_MINS=2
           [ "$TIMEOUT_MINS" -gt 25 ] && TIMEOUT_MINS=25
 
+          HY_TIMEOUT_MINS=$((TIMEOUT_MINS + 5))
+          [ "$HY_TIMEOUT_MINS" -gt 25 ] && HY_TIMEOUT_MINS=25
+
           RANGE_START=""
           RANGE_END=""
           if [ -n "${ITEM_RANGE:-}" ]; then
@@ -253,21 +256,20 @@ jobs:
           opencode models --refresh >/dev/null 2>&1 || true
 
           ALL_FREE=$(opencode models opencode 2>/dev/null | grep -E '\-free$' || true)
-          DEEPSEEK_FREE=$(echo "$ALL_FREE" | grep -i 'deepseek' | head -n 1 || true)
-          HY_FREE=$(echo "$ALL_FREE" | grep -i 'hy4' | head -n 1 || true)
-          OTHER_FREE=$(echo "$ALL_FREE" | grep -Ev 'deepseek|hy4|jev' | head -n 2 || true)
+          OTHER_FREE=$(echo "$ALL_FREE" | grep -Ev 'hy4-flash-free|deepseek-v4\.1-flash-free' | paste -sd ' ' - || true)
 
-          if [ -n "$ALL_FREE" ]; then
-            FREE_MODELS=$(printf "%s\n%s\n%s\n" "$DEEPSEEK_FREE" "$HY_FREE" "$OTHER_FREE" | awk 'NF && !seen[$0]++' | head -n 3 | paste -sd ' ' -)
-          else
-            FREE_MODELS="opencode/deepseek-v4.1-flash-free opencode/hy4-flash-free"
-          fi
+          # Strict priority: 1) opencode/hy4-flash-free, 2) opencode/deepseek-v4.1-flash-free, 3) all remaining free fallbacks
+          FREE_MODELS=$(printf "%s\n%s\n%s\n" \
+            "opencode/hy4-flash-free" \
+            "opencode/deepseek-v4.1-flash-free" \
+            "$(echo "$OTHER_FREE" | tr ' ' '\n')" \
+            | awk 'NF && !seen[$0]++' | paste -sd ' ' -)
 
           echo "=== OpenCode Environment ==="
           opencode --version 2>/dev/null || echo "opencode --version unavailable"
           node --version 2>/dev/null || echo "node --version unavailable"
-          echo "Selected free models: ${FREE_MODELS}"
-          echo "Model timeout: ${TIMEOUT_MINS}m per attempt"
+          echo "Selected free models (priority order): ${FREE_MODELS}"
+          echo "Timeouts: hy4-flash-free=${HY_TIMEOUT_MINS}m, others=${TIMEOUT_MINS}m"
           echo "Multi-item mode: ${MULTI_ITEM} (item_range: ${ITEM_RANGE:-none})"
           echo "============================"
 
@@ -276,7 +278,7 @@ jobs:
             echo ""
             echo "- **Issues queued:** \`${ISSUE_LIST}\`"
             echo "- **Cargo manifest:** \`${CARGO_PATH}\`"
-            echo "- **Models (max 3 × ${TIMEOUT_MINS}m):** \`${FREE_MODELS}\`"
+            echo "- **Models (priority order):** \`${FREE_MODELS}\` (\`hy4-flash-free: ${HY_TIMEOUT_MINS}m\`, others: \`${TIMEOUT_MINS}m\`)"
             echo "- **Push auth:** \`${TOKEN_MODE}\`"
             echo "- **Improve existing branch:** \`${IMPROVE_EXISTING}\`${EXPLICIT_TARGETS:+ (\`${EXPLICIT_TARGETS}\`)}${ALL_FORK_BRANCHES:+ (auto-discovered: \`${ALL_FORK_BRANCHES}\`)}"
             echo "- **Multi-item issue mode:** \`${MULTI_ITEM}\` (strict: only splits when checked or \`item_range\` is set)"
@@ -467,7 +469,11 @@ jobs:
             SOLVED_MODEL=""
 
             for MODEL in $FREE_MODELS; do
-              echo "Trying model: ${MODEL} (timeout ${TIMEOUT_MINS}m)"
+              local attempt_timeout="$TIMEOUT_MINS"
+              if [ "$MODEL" = "opencode/hy4-flash-free" ]; then
+                attempt_timeout="$HY_TIMEOUT_MINS"
+              fi
+              echo "Trying model: ${MODEL} (timeout ${attempt_timeout}m)"
               : > "$log_file"
               local exit_code=0
               local full_prompt=""
@@ -477,7 +483,7 @@ jobs:
               fi
 
               set +e
-              timeout --preserve-status "${TIMEOUT_MINS}m" \
+              timeout --preserve-status "${attempt_timeout}m" \
                 opencode run --model "$MODEL" "$full_prompt" > "$log_file" 2>&1
               exit_code=$?
               set -e
