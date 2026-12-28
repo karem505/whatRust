@@ -1106,6 +1106,11 @@ mod tests {
         assert_eq!(sanitize_app_name("  WhatsApp  "), "WhatsApp");
         assert_eq!(sanitize_app_name("   "), DEFAULT_APP_NAME);
         assert_eq!(sanitize_app_name("a\nb"), "ab");
+        let name = app_name();
+        assert!(init_script().contains(&format!("window.__WR_APP_NAME={name:?};")));
+        let switch = switch_script();
+        assert!(switch.contains(&format!("window.__WR_APP_NAME={name:?};")));
+        assert!(switch.contains(&format!("I18n.setAppName({name:?})")));
     }
 
     #[test]
