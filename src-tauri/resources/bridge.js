@@ -201,8 +201,26 @@
       gear.addEventListener("click", function (event) { event.stopPropagation(); invoke("open_app_panel"); });
       header.appendChild(gear);
     }
+    if (!relangWrapped) {
+      relangWrapped = true;
+      var prevRelang = window.__wrRelang;
+      window.__wrRelang = function () {
+        if (typeof prevRelang === "function") prevRelang();
+        var g = document.getElementById("__whatrust_settings");
+        if (g) {
+          g.title = L("Configurações do whatRust", "whatRust settings", "whatRust ayarları");
+          g.setAttribute("aria-label", g.title);
+        }
+        var a = document.getElementById("__whatrust_accounts");
+        if (a) {
+          a.title = L("Trocar conta do WhatsApp", "Switch WhatsApp account", "WhatsApp hesabını değiştir");
+          a.setAttribute("aria-label", a.title);
+        }
+      };
+    }
     document.body.appendChild(dialog);
   }
+  var relangWrapped = false;
   // React can replace the header when navigating or reconnecting.
   var switcherObserver = new MutationObserver(mountAccountSwitcher);
   function watchAccountSwitcher() {
