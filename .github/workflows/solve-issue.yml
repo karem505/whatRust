@@ -284,7 +284,7 @@ jobs:
             echo "- **Auto-rebase & conflict repair:** enabled on existing branches against latest \`refs/upstream/master\`"
             echo "- **Job timeout guard:** \`340m soft cutoff / 355m hard limit\` (progressive push per solved sub-item)"
             echo "- **Uniform verification gates:** \`cargo fmt --check\`, \`cargo clippy --locked -- -D warnings\`, \`cargo build --locked\`${RUN_TESTS:+ (\`+ cargo test --locked + 14 Node.js test suites\`)}"
-            echo "- **Post-solve CI gates:** \`macos-latest\`, \`windows-latest\`, and \`Flatpak (x86_64)\`"
+            echo "- **Post-solve CI gates:** \`ubuntu-22.04\`, \`macos-latest\`, \`windows-latest\`, and \`Flatpak (x86_64)\`"
             echo ""
             echo "| Issue | Title | Status | Model | Changes | Diff | PR |"
             echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
@@ -740,10 +740,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -756,33 +756,106 @@ jobs:
             echo "::notice::No branch output from solve job; skipping checkout."
             exit 0
           fi
-
           if ! git ls-remote --exit-code --heads origin "$FIRST_BRANCH" >/dev/null 2>&1; then
-            echo "::error::Remote branch '${FIRST_BRANCH}' was not found on origin. Check the Solve Issues step log to see why push was skipped or failed."
+            echo "::error::Remote branch '${FIRST_BRANCH}' was not found on origin."
             exit 1
           fi
-
           git fetch origin "${FIRST_BRANCH}:refs/remotes/origin/${FIRST_BRANCH}"
           git checkout -B "$FIRST_BRANCH" "refs/remotes/origin/${FIRST_BRANCH}"
 
+      - name: Install Linux deps
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt update
+          sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./src-tauri -> target"
+          save-if: "true"
 
       - name: Setup Node.js 20
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
 
-      - name: Run Rust checks
+      - name: Run Rust checks (check.yml)
         shell: bash
         working-directory: src-tauri
+        timeout-minutes: 30
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           set -euo pipefail
-          cargo fmt --check
-          cargo clippy --locked -- -D warnings
-          cargo test --locked
+          mkdir -p "$GITHUB_WORKSPACE/verify-logs"
+          {
+            if [ "${{ matrix.os }}" = "ubuntu-22.04" ]; then
+              echo "=== cargo fmt ==="
+              cargo fmt --check
+            fi
+
+            echo "=== cargo clippy ==="
+            cargo clippy --locked -- -D warnings
+
+            echo "=== cargo build (compile check) ==="
+            cargo build --locked
+
+            echo "=== cargo test ==="
+            cargo test --locked -- --nocapture
+          } 2>&1 | tee "$GITHUB_WORKSPACE/verify-logs/rust-${{ matrix.os }}.log"
+
+      - name: Run Node.js test suites (check.yml)
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/verify-logs"
+          {
+            echo "=== bridge.js tests ==="
+            node src-tauri/resources/bridge.test.mjs
+            echo "=== settings-ui hotkey tests ==="
+            node settings-ui/comboToAccelerator.test.mjs
+            echo "=== settings-ui dialog tests ==="
+            node settings-ui/dialog.test.mjs
+            echo "=== settings-ui language tests ==="
+            node settings-ui/i18n.test.mjs
+            echo "=== settings-ui panel dirty-state tests ==="
+            node settings-ui/panel.test.mjs
+            echo "=== notification tests ==="
+            node src-tauri/resources/notifications.test.mjs
+            echo "=== privacy blur tests ==="
+            node --test src-tauri/resources/privacy.test.mjs
+            echo "=== sidebar resize tests ==="
+            node --test src-tauri/resources/sidebar-resize.test.mjs
+            echo "=== app-banner hook tests ==="
+            node --test src-tauri/resources/upsell.test.mjs
+            echo "=== media.js tests ==="
+            node src-tauri/resources/media.test.mjs
+            echo "=== media.js sound tests ==="
+            node --test src-tauri/resources/media-audio.test.mjs
+            echo "=== release-notes renderer tests ==="
+            node settings-ui/notes.test.mjs
+            echo "=== notification-chime suppression tests ==="
+            node --test tests/suppress-web-notification-sounds.test.js
+            echo "=== Profile picker helper tests ==="
+            node settings-ui/profiles.test.mjs
+          } 2>&1 | tee "$GITHUB_WORKSPACE/verify-logs/node-${{ matrix.os }}.log"
+
+      - name: Upload per-OS verify logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-log-${{ matrix.os }}
+          path: verify-logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Link verify logs in summary
         if: always()
@@ -805,7 +878,7 @@ jobs:
       options: --privileged
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -819,26 +892,47 @@ jobs:
             echo "::notice::No branch output from solve job; skipping checkout."
             exit 0
           fi
-
           if ! git ls-remote --exit-code --heads origin "$FIRST_BRANCH" >/dev/null 2>&1; then
-            echo "::error::Remote branch '${FIRST_BRANCH}' was not found on origin. Check the Solve Issues step log to see why push was skipped or failed."
+            echo "::error::Remote branch '${FIRST_BRANCH}' was not found on origin."
             exit 1
           fi
-
           git fetch origin "${FIRST_BRANCH}:refs/remotes/origin/${FIRST_BRANCH}"
           git checkout -B "$FIRST_BRANCH" "refs/remotes/origin/${FIRST_BRANCH}"
 
       - name: Verify Flatpak manifest
         shell: bash
+        timeout-minutes: 35
         run: |
           set -euo pipefail
-          MANIFEST=$(find . -maxdepth 4 -name '*.json' -o -name '*.yml' -o -name '*.yaml' \
-            | grep -i 'flatpak' | head -n 1 || true)
-          if [ -n "$MANIFEST" ]; then
-            echo "Found Flatpak manifest: $MANIFEST"
-            flatpak-builder --force-clean --disable-rofiles-fuse --stop-at=whatrust build-dir "$MANIFEST" || true
-          else
-            echo "No Flatpak manifest found; skipping flatpak-builder step."
+          mkdir -p "$GITHUB_WORKSPACE/verify-logs"
+          {
+            MANIFEST=$(find . -maxdepth 4 \( -name '*.json' -o -name '*.yml' -o -name '*.yaml' \) \
+              | grep -i 'flatpak' | head -n 1 || true)
+            if [ -n "$MANIFEST" ]; then
+              echo "Found Flatpak manifest: $MANIFEST"
+              flatpak-builder --force-clean --disable-rofiles-fuse --stop-at=whatrust build-dir "$MANIFEST"
+            else
+              echo "No Flatpak manifest found; skipping flatpak-builder step."
+            fi
+          } 2>&1 | tee "$GITHUB_WORKSPACE/verify-logs/flatpak.log"
+
+      - name: Upload Flatpak verify log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-log-flatpak
+          path: verify-logs/flatpak.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Link Flatpak logs in summary
+        if: always()
+        shell: bash
+        run: |
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$RUN_URL" ]; then
+            echo "### Verify Logs (Flatpak x86_64)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Run logs: $RUN_URL" >> "$GITHUB_STEP_SUMMARY"
           fi
 
   collect-logs:
