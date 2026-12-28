@@ -221,6 +221,20 @@ test('composes cleanly with upsell.js in either load order', async () => {
   }
 });
 
+test('leaves non-sticker lazy modules and their bootloader state untouched', async () => {
+  const win = { location: { origin: 'https://web.whatsapp.com' } };
+  runInNewContext(bootloaderSource, { window: win, setTimeout, clearTimeout, Promise, Set });
+  const { req, fetchCounts } = setupBootloaderEnv(win, {
+    failEndpointFor: new Set(['WAWebSomeOtherModule']),
+  });
+  const bl = req('Bootloader').default;
+  const Impl = req('JSResourceReferenceImpl').default;
+
+  await assert.rejects(() => new Impl('WAWebSomeOtherModule').load(), /failed/);
+  assert.equal(bl.__debug.requested.has('async:WAWebSomeOtherModule'), true);
+  assert.equal(fetchCounts.get('WAWebSomeOtherModule'), 1);
+});
+
 test('does nothing outside https://web.whatsapp.com', () => {
   const win = { location: { origin: 'https://example.com' } };
   runInNewContext(bootloaderSource, { window: win, setTimeout, clearTimeout, Promise, Set });

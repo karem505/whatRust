@@ -58,6 +58,10 @@
     }
   }
 
+  function isStickerModule(mod) {
+    return typeof mod === "string" && /Sticker/i.test(mod);
+  }
+
   function moduleUsesHash(mod, hash) {
     var dbg = bootloader && bootloader.__debug;
     if (!dbg || mod == null || hash == null) return false;
@@ -89,13 +93,26 @@
     if (typeof exports.notifyBootloadEndpointError === "function") {
       var origNotify = exports.notifyBootloadEndpointError;
       exports.notifyBootloadEndpointError = function (ev) {
-        try {
-          clearFailure(ev && ev.module, ev && ev.hash);
-        } catch (e) {}
+        if (isStickerModule(ev && ev.module)) {
+          try {
+            clearFailure(ev && ev.module, ev && ev.hash);
+          } catch (e) {}
+        }
         return origNotify.apply(this, arguments);
       };
     }
     return true;
+  }
+
+  function isStickerHash(hash) {
+    var dbg = bootloader && bootloader.__debug;
+    var map = dbg && dbg.componentMap;
+    if (!map || typeof map.forEach !== "function") return /sticker/i.test(String(hash));
+    var found = false;
+    map.forEach(function (_, mod) {
+      if (isStickerModule(mod) && moduleUsesHash(mod, hash)) found = true;
+    });
+    return found || /sticker/i.test(String(hash));
   }
 
   function patchBootloader(exports) {
@@ -107,7 +124,7 @@
       var origDone = bl.done;
       bl.done = function (hash) {
         var dbg = bl.__debug;
-        var hadError = !!(dbg && dbg.errors && typeof dbg.errors.has === "function" && dbg.errors.has(hash));
+        var hadError = isStickerHash(hash) && !!(dbg && dbg.errors && typeof dbg.errors.has === "function" && dbg.errors.has(hash));
         var res = origDone.apply(this, arguments);
         if (hadError) {
           try {
@@ -134,7 +151,7 @@
       var self = this;
       var mod = typeof self.getModuleId === "function" ? self.getModuleId() : null;
       var inner = origLoad.apply(self, arguments);
-      if (!inner || typeof inner.then !== "function") return inner;
+      if (!isStickerModule(mod) || !inner || typeof inner.then !== "function") return inner;
 
       var settled = false;
       var timer = null;

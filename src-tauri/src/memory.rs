@@ -23,11 +23,17 @@ pub enum Level {
 }
 
 #[cfg(any(windows, test))]
-#[derive(Default)]
 pub struct Tracker {
     applied: Option<Level>,
     hidden_since: Option<Instant>,
     low_delay: Duration,
+}
+
+#[cfg(any(windows, test))]
+impl Default for Tracker {
+    fn default() -> Self {
+        Self::with_delay(LOW_DELAY)
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -174,5 +180,17 @@ mod tests {
             t.observe_at(false, t0 + Duration::from_secs(30)),
             Some(Level::Low)
         );
+    }
+
+    #[test]
+    fn default_tracker_waits_the_full_low_delay() {
+        let mut t = Tracker::default();
+        let t0 = Instant::now();
+        assert_eq!(t.observe_at(false, t0), None);
+        assert_eq!(
+            t.observe_at(false, t0 + LOW_DELAY - Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(t.observe_at(false, t0 + LOW_DELAY), Some(Level::Low));
     }
 }
