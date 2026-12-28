@@ -60,6 +60,7 @@ fn safari_ua(macos_major: u64) -> String {
 }
 
 const BRIDGE_JS: &str = include_str!("../resources/bridge.js");
+const BOOTLOADER_JS: &str = include_str!("../resources/bootloader.js");
 /// Hides WhatsApp's "get the desktop app" prompts (issue #83, upsell.js).
 const UPSELL_JS: &str = include_str!("../resources/upsell.js");
 /// Draggable divider between WhatsApp's chat list and conversation pane.
@@ -172,6 +173,7 @@ macro_rules! account_webview {
             })
             .initialization_script(MEDIA_JS)
             .initialization_script(include_str!("../resources/privacy.js"))
+            .initialization_script(BOOTLOADER_JS)
             .initialization_script(if crate::settings::load($app).sidebar_resize {
                 SIDEBAR_RESIZE_JS
             } else {
