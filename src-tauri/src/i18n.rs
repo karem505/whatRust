@@ -167,7 +167,27 @@ fn brand_with<'a>(name: &str, text: Cow<'a, str>) -> Cow<'a, str> {
     if name == DEFAULT_APP_NAME || !text.contains(DEFAULT_APP_NAME) {
         return text;
     }
-    Cow::Owned(text.replace(DEFAULT_APP_NAME, name))
+    if !name.contains(DEFAULT_APP_NAME) {
+        return Cow::Owned(text.replace(DEFAULT_APP_NAME, name));
+    }
+    // A custom name that itself contains "whatRust" must not be re-branded
+    // when already-branded text is translated again (e.g. a dynamic label).
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_ref();
+    while !rest.is_empty() {
+        if rest.starts_with(name) {
+            out.push_str(name);
+            rest = &rest[name.len()..];
+        } else if let Some(tail) = rest.strip_prefix(DEFAULT_APP_NAME) {
+            out.push_str(name);
+            rest = tail;
+        } else {
+            let ch = rest.chars().next().unwrap_or_default();
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    Cow::Owned(out)
 }
 
 pub fn set(lang: Lang) {
@@ -265,6 +285,8 @@ pub fn refresh(app: &tauri::AppHandle) {
     crate::tray::update_badge(app, total);
     #[cfg(windows)]
     crate::sessions::refresh_menus(app);
+    #[cfg(windows)]
+    crate::aumid::register(app);
     #[cfg(target_os = "macos")]
     let _ = crate::tray::refresh_app_menu(app);
 }
@@ -1102,6 +1124,22 @@ mod tests {
         assert_eq!(
             brand_with("whatRust", Cow::Borrowed("whatRust settings")),
             "whatRust settings"
+        );
+        assert_eq!(
+            brand_with("whatRust Pro", Cow::Borrowed("whatRust settings")),
+            "whatRust Pro settings"
+        );
+        assert_eq!(
+            brand_with("whatRust Pro", Cow::Borrowed("whatRust Pro settings")),
+            "whatRust Pro settings"
+        );
+        assert_eq!(
+            brand_with("XwhatRustY", Cow::Borrowed("XwhatRustY settings")),
+            "XwhatRustY settings"
+        );
+        assert_eq!(
+            brand_with("XwhatRustY", Cow::Borrowed("whatRust settings")),
+            "XwhatRustY settings"
         );
         assert_eq!(sanitize_app_name("  WhatsApp  "), "WhatsApp");
         assert_eq!(sanitize_app_name("   "), DEFAULT_APP_NAME);

@@ -47,6 +47,12 @@ check("app name replaces whatRust in visible text and keeps technical ids", () =
     assert.equal(t("whatRust settings"), "WhatsApp settings");
     I18n.setAppName("   ");
     assert.equal(I18n.appName(), "whatRust");
+    I18n.setAppName("whatRust Pro");
+    assert.equal(t("whatRust settings"), "whatRust Pro settings");
+    assert.equal(t("whatRust Pro settings"), "whatRust Pro settings");
+    I18n.setAppName("XwhatRustY");
+    assert.equal(t("whatRust settings"), "XwhatRustY settings");
+    assert.equal(t("XwhatRustY settings"), "XwhatRustY settings");
   } finally {
     I18n.setLang("pt-BR");
     I18n.setAppName("whatRust");

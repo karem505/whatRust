@@ -1752,7 +1752,21 @@
   function brand(s) {
     var text = String(s);
     if (appName === "whatRust" || text.indexOf("whatRust") < 0) return text;
-    return text.split("whatRust").join(appName);
+    if (appName.indexOf("whatRust") < 0) return text.split("whatRust").join(appName);
+    // Do not brand already-branded text again when the name contains the brand.
+    var out = "", i = 0;
+    while (i < text.length) {
+      if (text.slice(i, i + appName.length) === appName) {
+        out += appName;
+        i += appName.length;
+      } else if (text.slice(i, i + "whatRust".length) === "whatRust") {
+        out += appName;
+        i += "whatRust".length;
+      } else {
+        out += text[i++];
+      }
+    }
+    return out;
   }
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   // Text for a normalised key in the current language, or undefined to keep
