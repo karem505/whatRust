@@ -300,22 +300,25 @@ jobs:
           except Exception:
               sys.exit(0)
           clean = re.sub(r'\x1b\[[0-9;]*m', '', raw)
-          matches = list(re.finditer(r'PR_SUMMARY:\s*\n((?:[ \t]*[-*]\s+.+\n?)+)', clean))
+          # Match PR_SUMMARY: even if wrapped in **bold**, ## heading, or backticks
+          pattern = r'(?:^|\n)[ \t#>*`]*PR_SUMMARY[ \t*`:]*\n((?:[ \t]*[-*•][ \t]+[^\n]+\n?)+)'
+          matches = list(re.finditer(pattern, clean, flags=re.IGNORECASE))
           if matches:
               block = matches[-1].group(1)
               lines = []
               for line in block.splitlines():
-                  m = re.match(r'^\s*[-*]\s+(.+)$', line)
+                  m = re.match(r'^\s*[-*•]\s+(.+)$', line)
                   if m:
-                      t = m.group(1).strip()
+                      t = m.group(1).strip().strip('`')
                       if t:
                           lines.append(f"- {t}")
               if lines:
                   print("\n".join(lines[:3]))
                   sys.exit(0)
-          inline = list(re.finditer(r'PR_SUMMARY:\s*(.+)', clean))
+          # Fallback: single-line PR_SUMMARY: ...
+          inline = list(re.finditer(r'(?:^|\n)[ \t#>*`]*PR_SUMMARY[ \t*`:]+([^\n]+)', clean, flags=re.IGNORECASE))
           if inline:
-              t = inline[-1].group(1).strip()
+              t = inline[-1].group(1).strip().strip('`')
               if t:
                   print(f"- {t}")
           PYEOF
@@ -692,14 +695,28 @@ jobs:
                 printf '%s\n' '1. Keep changes minimal and strictly scoped to the issue.'
                 printf '%s\n' '2. Ensure cargo fmt --check, cargo clippy --locked -- -D warnings, cargo build --locked, cargo test --locked, and Node.js tests pass.'
                 printf '%s\n' '3. Never modify .github/workflows/* unless explicitly required.'
-                printf '%s\n' '4. At the very end of your response, emit a concise PR_SUMMARY: block with 1-3 crisp bullet points describing ONLY how you fixed the issue (the approach/change made). Do NOT repeat the issue title, do NOT include file counts, and do NOT add a Verification section.'
+                printf '%s\n' '4. As the VERY LAST lines of your final message, output exactly:'
+                printf '%s\n' 'PR_SUMMARY:'
+                printf '%s\n' '- <1-3 crisp bullets describing ONLY how you fixed the issue>'
+                printf '%s\n' 'Do NOT repeat the issue title, do NOT include file counts, and do NOT add a Verification section.'
               } > "$PROMPT_FILE"
 
               COMMIT_MSG="fix: resolve upstream issue #${ISSUE_NUM}"
               if run_opencode_attempts "$PROMPT_FILE" "$LOG_FILE" "$COMMIT_MSG" "refs/base/${SAFE_BRANCH_ID}"; then
                 if push_branch_safe "$BRANCH"; then
                   RAW_SUMMARY=$(extract_pr_summary "$LOG_FILE" || true)
+                  if [ -z "$RAW_SUMMARY" ]; then
+                    echo "::warning::PR_SUMMARY: not found in OpenCode log for #${ISSUE_NUM}; falling back to commit subject."
+                  else
+                    echo "Captured PR_SUMMARY for #${ISSUE_NUM}:"
+                    printf '%s\n' "$RAW_SUMMARY"
+                  fi
+
                   IS_PARTIAL=0
+                  if [ "${MULTI_ITEM}" = "true" ] || [ -n "${ITEM_RANGE:-}" ]; then
+                    IS_PARTIAL=1
+                  fi
+
                   PR_BODY=$(build_pr_body "$ISSUE_NUM" "$RAW_SUMMARY" "$COMMIT_MSG" "$IS_PARTIAL")
                   ENCODED_BODY=$(printf '%s' "$PR_BODY" | urlencode)
                   PR_URL="${PR_BASE_URL}&body=${ENCODED_BODY}"
