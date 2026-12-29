@@ -64,7 +64,35 @@ pub fn apply(app: &AppHandle, setting: &str) {
         *applied = Some(setting.clone());
     }
     app.set_theme(native(&setting));
+    #[cfg(target_os = "linux")]
+    keep_forced(app);
     crate::sessions::refresh_theme(app);
+}
+
+/// tao resets GTK's app-wide dark preference to the desktop's colour scheme
+/// every time a window is created (the lock screen, Settings, a call), and again
+/// when the desktop's scheme changes. That would undo a forced theme and turn
+/// WhatsApp light while Settings still says Dark, so put it back whenever it drifts.
+#[cfg(target_os = "linux")]
+fn keep_forced(app: &AppHandle) {
+    use gtk::prelude::GtkSettingsExt;
+    static WATCHING: std::sync::Once = std::sync::Once::new();
+    let _ = app.run_on_main_thread(|| {
+        WATCHING.call_once(|| {
+            let Some(settings) = gtk::Settings::default() else {
+                return;
+            };
+            settings.connect_gtk_application_prefer_dark_theme_notify(|settings| {
+                let Some(theme) = native(&current()) else {
+                    return;
+                };
+                let dark = theme == Theme::Dark;
+                if settings.is_gtk_application_prefer_dark_theme() != dark {
+                    settings.set_gtk_application_prefer_dark_theme(dark);
+                }
+            });
+        });
+    });
 }
 
 #[cfg(test)]
