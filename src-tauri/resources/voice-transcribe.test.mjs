@@ -24,10 +24,28 @@ function page({ origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeF
   class HTMLVideoElement extends HTMLMediaElement {}
   const calls = [], fetched = [], copied = [];
   const body = new Element('body');
+  const listeners = {}, observers = [], saved = [];
+  class HTMLAnchorElement {
+    constructor(href, download) { this.href = href; this.download = download; }
+    click() { saved.push(this.href); }
+    dispatchEvent() { saved.push(this.href); return true; }
+  }
+  class MutationObserver {
+    constructor(fn) { this.fn = fn; }
+    observe() { observers.push(this); }
+    disconnect() { observers.splice(observers.indexOf(this), 1); }
+  }
+  let icons = [], added = null;
   const decoded = audio || { duration: 0.0002, length: 3, numberOfChannels: 2, getChannelData: (c) => c ? [0, -1, 1] : [1, -1, 1] };
   const context = {
     HTMLMediaElement, HTMLAudioElement, Promise, Error, String, Math, DataView, ArrayBuffer, Blob,
-    document: { body, createElement: (tag) => new Element(tag) },
+    HTMLAnchorElement, MutationObserver, setTimeout: () => 1, clearTimeout: () => {}, NodeFilter: { SHOW_TEXT: 4 },
+    document: {
+      body, createElement: (tag) => new Element(tag),
+      addEventListener: (name, fn) => { listeners[name] = fn; },
+      querySelectorAll: () => icons, querySelector: () => added,
+      createTreeWalker: (entry) => { const nodes = [...entry.texts]; return { nextNode: () => nodes.shift() }; },
+    },
     navigator: { clipboard: { writeText: async (t) => { copied.push(t); } } },
     fetch: async (url) => { fetched.push(url); return { blob: async () => new Blob(['opus']) }; },
     OfflineAudioContext: class {
@@ -47,9 +65,29 @@ function page({ origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeF
   runInNewContext(source, context);
   const card = () => body.children[0]?.shadow.children.find((c) => c.tag === 'div');
   const find = (className) => card()?.all().find((c) => c.className === className);
+  const icon = (name, entry) => ({ getAttribute: () => name, closest: () => entry });
+  const openMenu = ({ voice = true, onDownload } = {}) => {
+    const row = {
+      querySelector: () => (voice ? {} : null),
+      querySelectorAll: () => [icon('audio-play')],
+      contains: () => false,
+    };
+    const download = {
+      click: onDownload,
+      after: (entry) => { added = entry; },
+      cloneNode: () => Object.assign(new Element('li'), {
+        texts: [{ data: 'Download', parentElement: { closest: () => null } }],
+        removeAttribute() {}, querySelector: () => null,
+      }),
+    };
+    listeners.contextmenu({ target: { closest: () => row } });
+    icons = [icon('ic-download', download)];
+    observers.slice().forEach((o) => o.fn());
+    return added;
+  };
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
   return {
-    HTMLAudioElement, HTMLVideoElement, calls, fetched, copied, body, card, find, settle,
+    HTMLAnchorElement, saved, openMenu, HTMLAudioElement, HTMLVideoElement, calls, fetched, copied, body, card, find, settle,
     click: async (className) => { find(className).listeners.click(); await settle(); },
   };
 }
@@ -139,6 +177,27 @@ test('silence is reported and the card closes', async () => {
   assert.equal(p.find('text').textContent, 'لم يتم التعرف على كلام.');
   await p.click('close');
   assert.equal(p.body.children.length, 0);
+});
+
+test('the message menu gets an entry that transcribes without saving the file', async () => {
+  const p = page();
+  const entry = p.openMenu({ onDownload: () => {
+    new p.HTMLAnchorElement('blob:photo', 'photo.jpg').click();
+    new p.HTMLAnchorElement('blob:voice', 'WhatsApp Audio.opus').click();
+  } });
+  assert.equal(entry.texts[0].data, 'Transcribe');
+  entry.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  await p.settle();
+  assert.deepEqual(p.saved, ['blob:photo']);
+  assert.deepEqual(p.fetched, ['blob:voice']);
+  assert.equal(p.find('text').textContent, 'hello');
+  new p.HTMLAnchorElement('blob:later', 'later.opus').click();
+  assert.deepEqual(p.saved, ['blob:photo', 'blob:later']);
+});
+
+test('other messages keep their menu as it is', () => {
+  const p = page();
+  assert.equal(p.openMenu({ voice: false }), null);
 });
 
 test('does nothing on other sites', () => {
