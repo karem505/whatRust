@@ -14,6 +14,7 @@
   var RATE = 16000;
   var MAX_SECONDS = 15 * 60;
   var WAV_HEADER = 44;
+  var COPIED_SHOWN = 700;
   var MENU_WAIT = 1500;
   var DOWNLOAD_WAIT = 30000;
   var AUDIO_FILE = /\.(ogg|oga|opus|mp3|m4a|aac|mp4|wav)$/i;
@@ -28,7 +29,7 @@
   };
   var CSS = [
     ":host{all:initial}",
-    ".card{position:fixed;inset-inline-end:24px;bottom:84px;z-index:2147483646;box-sizing:border-box;max-width:min(420px,calc(100vw - 48px));padding:8px;border-radius:12px;background:#233138;color:#e9edef;box-shadow:0 4px 18px rgba(0,0,0,.35);font:14px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}",
+    ".card{position:fixed;left:24px;bottom:84px;z-index:2147483646;box-sizing:border-box;max-width:min(420px,calc(100vw - 48px));padding:8px;border-radius:12px;background:#233138;color:#e9edef;box-shadow:0 4px 18px rgba(0,0,0,.35);font:14px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}",
     ".text{margin:0;padding:6px 8px;max-height:40vh;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}",
     ".failed .text{color:#f15c6d}",
     ".actions{display:flex;justify-content:flex-end;gap:4px}",
@@ -112,6 +113,8 @@
     var copy = button(label("copy"), "copy", function () {
       navigator.clipboard.writeText(text).then(function () {
         copy.textContent = label("copied");
+        var shown = message;
+        setTimeout(function () { if (message === shown) hide(); }, COPIED_SHOWN);
       }, function () {});
     });
     render(text, [copy]);

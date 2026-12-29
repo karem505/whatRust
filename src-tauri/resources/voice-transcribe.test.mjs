@@ -36,10 +36,11 @@ function page({ origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeF
     disconnect() { observers.splice(observers.indexOf(this), 1); }
   }
   let icons = [], added = null;
+  const timers = [];
   const decoded = audio || { duration: 0.0002, length: 3, numberOfChannels: 2, getChannelData: (c) => c ? [0, -1, 1] : [1, -1, 1] };
   const context = {
     HTMLMediaElement, HTMLAudioElement, Promise, Error, String, Math, DataView, ArrayBuffer, Blob,
-    HTMLAnchorElement, MutationObserver, setTimeout: () => 1, clearTimeout: () => {}, NodeFilter: { SHOW_TEXT: 4 },
+    HTMLAnchorElement, MutationObserver, setTimeout: (fn, ms) => timers.push({ fn, ms }), clearTimeout: () => {}, NodeFilter: { SHOW_TEXT: 4 },
     document: {
       body, createElement: (tag) => new Element(tag),
       addEventListener: (name, fn) => { listeners[name] = fn; },
@@ -87,7 +88,7 @@ function page({ origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeF
   };
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
   return {
-    HTMLAnchorElement, saved, openMenu, HTMLAudioElement, HTMLVideoElement, calls, fetched, copied, body, card, find, settle,
+    HTMLAnchorElement, saved, openMenu, timers, HTMLAudioElement, HTMLVideoElement, calls, fetched, copied, body, card, find, settle,
     click: async (className) => { find(className).listeners.click(); await settle(); },
   };
 }
@@ -128,6 +129,8 @@ test('the audio goes out as a 16 kHz mono WAV and the text comes back', async ()
   await p.click('copy');
   assert.deepEqual(p.copied, ['مرحبا <b>']);
   assert.equal(p.find('copy').textContent, 'Copied');
+  p.timers.find((t) => t.ms === 700).fn();
+  assert.equal(p.body.children.length, 0);
 });
 
 test('a second message does not interrupt a running transcription', async () => {
