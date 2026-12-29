@@ -102,6 +102,7 @@ The official WhatsApp Desktop app is built on Electron, which packs an entire Ch
 - **Links open in your browser** — web, email, and phone links in chats go to your default apps; WhatsApp links (`wa.me`, group invites) stay in the app
 - **Opens `whatsapp://` links** — "Open app" / click-to-chat buttons on websites open the chat in whatRust (registered by the installers, the `.deb`, the Flatpak, and the one-line AppImage install)
 - **Download feedback** — a small toast confirms each download with **Open** and **Show in folder** buttons (programs and installers are only ever shown in their folder, never run)
+- **Transcribe voice messages** (off by default) — choose **Transcribe** in a voice message's menu to read it. It runs a speech-to-text program you already have, on your computer; see the [FAQ](#can-whatrust-transcribe-voice-messages)
 - **Launch at startup** (auto-start), optional
 - **Global keyboard shortcut** to show/hide the window (default `Ctrl/Cmd+Shift+W`; record your own by pressing the keys in Settings). On **Wayland**, bind `whatrust --toggle` to a system shortcut instead — see the FAQ.
 - **Proxy** — route all account traffic through a SOCKS5 or HTTP proxy (Settings → Network; see the FAQ)
@@ -304,6 +305,21 @@ Voice messages work on every platform — whatRust grants the webview microphone
 - **Windows:** yes. WhatsApp Web now offers calls to Windows browsers, and voice and video calls connect inside whatRust's WebView2 window (confirmed on Windows 11, [#86](https://github.com/karem505/whatRust/issues/86)). Earlier, WhatsApp Web showed *"Make calls with the Windows app"* instead; if you still see that, WhatsApp hasn't enabled browser calling for your account yet.
 - **Linux:** no. WhatsApp shows *"Your browser doesn't support calling"*, and that is accurate. The AppImage ships its own WebKitGTK, built **without** WebRTC, so what your distro has installed makes no difference there; the `.deb` and Flatpak use your distro's or the GNOME runtime's WebKitGTK, which usually lacks it too. Even a WebRTC-enabled WebKitGTK isn't enough today, because whatRust presents itself to WhatsApp as Chrome on Linux and WebKit can't run WhatsApp's Chrome calling path. This is an engine limitation, not a permissions problem — use the WhatsApp app on your phone for calls.
 
+### Can whatRust transcribe voice messages?
+Yes, with a speech-to-text program installed on your computer. whatRust does not include one and does not download a model. In **Settings → Startup**, turn on **Transcribe voice messages**, fill in **Transcription command** and restart whatRust. Then open a voice message's menu and choose **Transcribe**.
+
+Two commands that work:
+
+```
+whisper-cli -m /path/to/ggml-large-v3-turbo.bin -l auto -nt -np -f {input}
+transcribe-cli -q -m /path/to/cohere-transcribe-2.0-Q8_0.gguf -l ar --timestamps none -o {output} {input}
+```
+
+- `{input}` is the message as a 16 kHz mono WAV file. The text is read from what the program prints, or from the `{output}` file if the command uses it.
+- Put paths with spaces in double quotes. The command runs directly, not through a shell, so `~`, `$HOME` and pipes do not work. If whatRust cannot find the program, use its full path.
+- The audio is a temporary file that is deleted when the program ends. whatRust sends it nowhere; what your program does with it is up to that program.
+- Messages up to 15 minutes, one at a time, 10 minutes of processing at most. The Flatpak sandbox cannot run programs installed on the system.
+
 ### Can I use multiple WhatsApp accounts in whatRust?
 Yes. whatRust supports **multiple WhatsApp accounts** running at the same time — each opens in its own window with a fully isolated session, so different numbers stay logged in independently. Add, rename, and remove accounts from **Settings → Accounts**. On macOS this requires macOS 14 or later; Linux and Windows have no limit.
 
@@ -327,7 +343,7 @@ Yes. It adds a system tray icon with an unread-message badge, can close to the t
 No. Login is persistent — scan the QR code once via Linked Devices and you stay signed in across restarts.
 
 ### Is whatRust safe? Does it read my messages?
-whatRust only loads the official `web.whatsapp.com` in a native webview and adds no message-handling layer of its own. It requests only the webview, microphone, and camera access that WhatsApp Web itself needs, and it is open source, so the code can be audited.
+whatRust only loads the official `web.whatsapp.com` in a native webview and adds no message-handling layer of its own. The one exception is [voice message transcription](#can-whatrust-transcribe-voice-messages), which is off unless you turn it on and works only on the message you choose. It requests only the webview, microphone, and camera access that WhatsApp Web itself needs, and it is open source, so the code can be audited.
 
 ### My WhatsApp account went "under review" after linking whatRust — why?
 whatRust doesn't talk to WhatsApp's servers itself: it shows the official `web.whatsapp.com` page, exactly as a browser tab would, and linking it is the same Linked Devices flow as WhatsApp Web. Account reviews are decided by WhatsApp's own automated systems, which whatRust can't see or influence. If your account is flagged, appeal through the WhatsApp app on your phone.

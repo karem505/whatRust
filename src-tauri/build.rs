@@ -31,6 +31,7 @@ fn main() {
             "switch_account",
             "zoom_step",
             "paste_clipboard",
+            "transcribe_voice",
             // settings window
             "get_settings",
             "set_settings",

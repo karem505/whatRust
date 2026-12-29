@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id", "tr"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips", "transcribe_voice"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
@@ -209,6 +209,7 @@ async function load() {
   sleep.value = String(s.sleep_idle_hours || 0);
   if (sleep.value === "") sleep.value = "0";
   document.getElementById("quiet_start").value = s.quiet_start || "22:00";
+  document.getElementById("transcribe_command").value = s.transcribe_command || "";
   document.getElementById("quiet_end").value = s.quiet_end || "08:00";
   syncQuietRow();
   // Menu-bar-only needs WKWebView's inactive-scheduling policy (macOS 14+).
@@ -309,6 +310,7 @@ async function save() {
   for (const id of VOLUMES) s[id] = Number(document.getElementById(id).value);
   s.sleep_idle_hours = parseInt(document.getElementById("sleep_idle_hours").value, 10) || 0;
   s.quiet_start = document.getElementById("quiet_start").value || "22:00";
+  s.transcribe_command = document.getElementById("transcribe_command").value.trim();
   s.quiet_end = document.getElementById("quiet_end").value || "08:00";
   if (proxySupported) {
     s.proxy_mode = document.getElementById("proxy_mode").value;
