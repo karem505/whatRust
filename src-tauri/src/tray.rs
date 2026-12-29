@@ -117,14 +117,16 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            // While locked, every menu action except Quit just (re)shows the lock screen.
-            if !crate::lock::is_unlocked(app) && id != "quit" {
-                crate::lock::show_lock_window(app);
+            if let Some(acct_id) = id.strip_prefix("acct:") {
+                // In menu-bar-only mode show_account opens it as a panel. While locked
+                // it shows the lock screen and, in single-window mode, remembers the
+                // account so that unlocking lands on the one picked here.
+                crate::window::show_account(app, &accounts::window_label(acct_id));
                 return;
             }
-            if let Some(acct_id) = id.strip_prefix("acct:") {
-                // In menu-bar-only mode show_account opens it as a panel.
-                crate::window::show_account(app, &accounts::window_label(acct_id));
+            // While locked, every other action except Quit just (re)shows the lock screen.
+            if !crate::lock::is_unlocked(app) && id != "quit" {
+                crate::lock::show_lock_window(app);
                 return;
             }
             match id {
