@@ -3,7 +3,25 @@
   if (window.location.origin !== "https://web.whatsapp.com") return;
   // Interface language and display name, injected by Rust and re-set live on a change.
   function appName() { return window.__WR_APP_NAME || "whatRust"; }
-  function brand(s) { var name = appName(); return name === "whatRust" ? s : String(s).split("whatRust").join(name); }
+  function brand(s) {
+    var name = appName(), text = String(s);
+    if (name === "whatRust" || text.indexOf("whatRust") < 0) return text;
+    if (name.indexOf("whatRust") < 0) return text.split("whatRust").join(name);
+    // Do not brand already-branded text again when the name contains the brand.
+    var out = "", i = 0;
+    while (i < text.length) {
+      if (text.slice(i, i + name.length) === name) {
+        out += name;
+        i += name.length;
+      } else if (text.slice(i, i + "whatRust".length) === "whatRust") {
+        out += name;
+        i += "whatRust".length;
+      } else {
+        out += text[i++];
+      }
+    }
+    return out;
+  }
   function L(pt, en, tr) { return brand(window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt); }
 
   // 0a) Scrollbars (WebView2 / WebKitGTK only). WhatsApp Web's chat list and
@@ -134,13 +152,45 @@
 
   // A small, keyboard-accessible account switcher owned by whatRust. It exposes
   // only account names/unread counts and a request to focus an existing account.
+  function mountSettingsGear(header) {
+    if (!document.getElementById("__whatrust_settings")) {
+      var gear = document.createElement("button");
+      gear.id = "__whatrust_settings";
+      gear.type = "button";
+      gear.textContent = "⚙";
+      gear.title = L("Configurações do whatRust", "whatRust settings", "whatRust ayarları");
+      gear.setAttribute("aria-label", gear.title);
+      gear.style.cssText = "position:static;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px;align-self:center;width:36px;height:36px;margin-inline-start:6px;padding:0;border:1px solid #00806966;border-radius:50%;background:#00806922;color:inherit;font:400 20px system-ui;line-height:1;cursor:pointer;outline-offset:3px";
+      gear.addEventListener("click", function (event) { event.stopPropagation(); invoke("open_app_panel"); });
+      header.appendChild(gear);
+    }
+    if (!relangWrapped) {
+      relangWrapped = true;
+      var prevRelang = window.__wrRelang;
+      window.__wrRelang = function () {
+        if (typeof prevRelang === "function") prevRelang();
+        var g = document.getElementById("__whatrust_settings");
+        if (g) {
+          g.title = L("Configurações do whatRust", "whatRust settings", "whatRust ayarları");
+          g.setAttribute("aria-label", g.title);
+        }
+        var a = document.getElementById("__whatrust_accounts");
+        if (a) {
+          a.title = L("Trocar conta do WhatsApp", "Switch WhatsApp account", "WhatsApp hesabını değiştir");
+          a.setAttribute("aria-label", a.title);
+        }
+      };
+    }
+  }
   function mountAccountSwitcher() {
     if (window.__WHATRUST_NO_OVERLAY || window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) return;
-    if (!document.body || document.getElementById("__whatrust_accounts")) return;
+    if (!document.body) return;
     // Join the WhatsApp header's normal layout, so the control never covers
     // the navigation icons or conversations. Wait until the header is mounted.
     var header = document.querySelector("#side header, #app header");
     if (!header) return;
+    mountSettingsGear(header);
+    if (document.getElementById("__whatrust_accounts")) return;
     var trigger = document.createElement("button");
     trigger.id = "__whatrust_accounts";
     trigger.type = "button";
@@ -190,34 +240,6 @@
       });
     });
     header.appendChild(trigger);
-    if (!document.getElementById("__whatrust_settings")) {
-      var gear = document.createElement("button");
-      gear.id = "__whatrust_settings";
-      gear.type = "button";
-      gear.textContent = "⚙";
-      gear.title = L("Configurações do whatRust", "whatRust settings", "whatRust ayarları");
-      gear.setAttribute("aria-label", gear.title);
-      gear.style.cssText = "position:static;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px;align-self:center;width:36px;height:36px;margin-inline-start:6px;padding:0;border:1px solid #00806966;border-radius:50%;background:#00806922;color:inherit;font:400 20px system-ui;line-height:1;cursor:pointer;outline-offset:3px";
-      gear.addEventListener("click", function (event) { event.stopPropagation(); invoke("open_app_panel"); });
-      header.appendChild(gear);
-    }
-    if (!relangWrapped) {
-      relangWrapped = true;
-      var prevRelang = window.__wrRelang;
-      window.__wrRelang = function () {
-        if (typeof prevRelang === "function") prevRelang();
-        var g = document.getElementById("__whatrust_settings");
-        if (g) {
-          g.title = L("Configurações do whatRust", "whatRust settings", "whatRust ayarları");
-          g.setAttribute("aria-label", g.title);
-        }
-        var a = document.getElementById("__whatrust_accounts");
-        if (a) {
-          a.title = L("Trocar conta do WhatsApp", "Switch WhatsApp account", "WhatsApp hesabını değiştir");
-          a.setAttribute("aria-label", a.title);
-        }
-      };
-    }
     document.body.appendChild(dialog);
   }
   var relangWrapped = false;

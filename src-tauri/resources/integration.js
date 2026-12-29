@@ -1,7 +1,25 @@
 (function () {
   "use strict";
   function appName() { return window.__WR_APP_NAME || "whatRust"; }
-  function brand(s) { var name = appName(); return name === "whatRust" ? s : String(s).split("whatRust").join(name); }
+  function brand(s) {
+    var name = appName(), text = String(s);
+    if (name === "whatRust" || text.indexOf("whatRust") < 0) return text;
+    if (name.indexOf("whatRust") < 0) return text.split("whatRust").join(name);
+    // Do not brand already-branded text again when the name contains the brand.
+    var out = "", i = 0;
+    while (i < text.length) {
+      if (text.slice(i, i + name.length) === name) {
+        out += name;
+        i += name.length;
+      } else if (text.slice(i, i + "whatRust".length) === "whatRust") {
+        out += name;
+        i += "whatRust".length;
+      } else {
+        out += text[i++];
+      }
+    }
+    return out;
+  }
   function L(pt, en, tr) { return brand(window.__WR_LANG === "tr" && tr !== undefined ? tr : window.__WR_LANG === "en" ? en : pt); }
   if (!(window.__WHATRUST_WINDOWS__ || window.__WHATRUST_SINGLE__) || location.origin !== "https://web.whatsapp.com") return;
   var state = { accounts: [], current_id: "", native_notifications: false };
