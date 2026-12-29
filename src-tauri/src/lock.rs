@@ -271,10 +271,16 @@ fn show_lock_window_inner(app: &AppHandle) {
         .content_protected(true)
         .center()
         .focused(true)
+        // tao maps a visible window before it removes the title bar, and the window
+        // manager then moves or stretches it by the height of that bar. Build it
+        // hidden on Linux and show it below, once it is borderless.
+        .visible(!cfg!(target_os = "linux"))
         .build();
 
     if let Ok(win) = built {
         crate::appicon::set_taskbar_icon(&win.as_ref().window(), &crate::appicon::current(app));
+        #[cfg(target_os = "linux")]
+        let _ = win.show();
         // Unlock can race a queued window creation; never leave a stale lock
         // screen on top after authentication has already succeeded.
         if is_unlocked(app)
