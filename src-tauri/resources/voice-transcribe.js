@@ -1,6 +1,8 @@
 // whatRust: transcribe a voice message with the program chosen in Settings.
 // Opt-in; not injected otherwise. WhatsApp decrypts a voice message in the page
 // and plays it from a blob: URL, so playing one is what offers the button. The
+// message menu gets an entry too: it presses WhatsApp's own Download and keeps
+// the file instead of saving it. The
 // audio is decoded here to a 16 kHz mono WAV, because WebViews already have the
 // Opus decoder the transcription programs lack, and goes to Rust (voice.rs).
 // The card lives in a shadow root outside #app, away from WhatsApp's markup.
@@ -12,13 +14,17 @@
   var RATE = 16000;
   var MAX_SECONDS = 15 * 60;
   var WAV_HEADER = 44;
+  var MENU_WAIT = 1500;
+  var DOWNLOAD_WAIT = 30000;
+  var AUDIO_FILE = /\.(ogg|oga|opus|mp3|m4a|aac|mp4|wav)$/i;
+  var ICON = "M4 5h16v2H4zM4 9h16v2H4zM4 13h10v2H4zM4 17h7v2H4z";
   var TEXT = {
-    "pt-BR": { offer: "Transcrever mensagem de voz", busy: "Transcrevendo…", empty: "Nenhuma fala reconhecida.", copy: "Copiar", copied: "Copiado", close: "Fechar", decode: "Não foi possível ler este áudio.", long: "O áudio passa de 15 minutos." },
-    en: { offer: "Transcribe voice message", busy: "Transcribing…", empty: "No speech recognised.", copy: "Copy", copied: "Copied", close: "Close", decode: "This audio could not be read.", long: "The audio is longer than 15 minutes." },
-    es: { offer: "Transcribir mensaje de voz", busy: "Transcribiendo…", empty: "No se reconoció voz.", copy: "Copiar", copied: "Copiado", close: "Cerrar", decode: "No se pudo leer este audio.", long: "El audio dura más de 15 minutos." },
-    ar: { offer: "تحويل الرسالة الصوتية إلى نص", busy: "جارٍ التحويل…", empty: "لم يتم التعرف على كلام.", copy: "نسخ", copied: "تم النسخ", close: "إغلاق", decode: "تعذرت قراءة هذا المقطع الصوتي.", long: "المقطع الصوتي أطول من 15 دقيقة." },
-    id: { offer: "Transkripsikan pesan suara", busy: "Mentranskripsikan…", empty: "Tidak ada ucapan yang dikenali.", copy: "Salin", copied: "Disalin", close: "Tutup", decode: "Audio ini tidak dapat dibaca.", long: "Audio lebih dari 15 menit." },
-    tr: { offer: "Sesli mesajı yazıya dök", busy: "Yazıya dökülüyor…", empty: "Konuşma algılanmadı.", copy: "Kopyala", copied: "Kopyalandı", close: "Kapat", decode: "Bu ses okunamadı.", long: "Ses 15 dakikadan uzun." }
+    "pt-BR": { menu: "Transcrever", offer: "Transcrever mensagem de voz", busy: "Transcrevendo…", empty: "Nenhuma fala reconhecida.", copy: "Copiar", copied: "Copiado", close: "Fechar", decode: "Não foi possível ler este áudio.", long: "O áudio passa de 15 minutos." },
+    en: { menu: "Transcribe", offer: "Transcribe voice message", busy: "Transcribing…", empty: "No speech recognised.", copy: "Copy", copied: "Copied", close: "Close", decode: "This audio could not be read.", long: "The audio is longer than 15 minutes." },
+    es: { menu: "Transcribir", offer: "Transcribir mensaje de voz", busy: "Transcribiendo…", empty: "No se reconoció voz.", copy: "Copiar", copied: "Copiado", close: "Cerrar", decode: "No se pudo leer este audio.", long: "El audio dura más de 15 minutos." },
+    ar: { menu: "تحويل إلى نص", offer: "تحويل الرسالة الصوتية إلى نص", busy: "جارٍ التحويل…", empty: "لم يتم التعرف على كلام.", copy: "نسخ", copied: "تم النسخ", close: "إغلاق", decode: "تعذرت قراءة هذا المقطع الصوتي.", long: "المقطع الصوتي أطول من 15 دقيقة." },
+    id: { menu: "Transkripsikan", offer: "Transkripsikan pesan suara", busy: "Mentranskripsikan…", empty: "Tidak ada ucapan yang dikenali.", copy: "Salin", copied: "Disalin", close: "Tutup", decode: "Audio ini tidak dapat dibaca.", long: "Audio lebih dari 15 menit." },
+    tr: { menu: "Yazıya dök", offer: "Sesli mesajı yazıya dök", busy: "Yazıya dökülüyor…", empty: "Konuşma algılanmadı.", copy: "Kopyala", copied: "Kopyalandı", close: "Kapat", decode: "Bu ses okunamadı.", long: "Ses 15 dakikadan uzun." }
   };
   var CSS = [
     ":host{all:initial}",
@@ -35,6 +41,9 @@
   var root = null;
   var message = null;
   var busy = false;
+  var keepDownload = null;
+  var menuObserver = null;
+  var menuTimer = 0;
 
   function label(key) {
     return (TEXT[window.__WR_LANG] || TEXT.en)[key];
@@ -176,11 +185,126 @@
     if (busy || !(el instanceof HTMLAudioElement)) return;
     var url = el.src || el.currentSrc;
     if (!/^blob:/.test(url) || (message && message.url === url)) return;
-    var audio = fetch(url).then(function (response) { return response.blob(); }).catch(function () { throw failure("decode"); });
-    audio.catch(function () {});
-    message = { url: url, audio: audio };
+    message = { url: url, audio: read(url) };
     offer();
   }
+
+  function read(url) {
+    var audio = fetch(url).then(function (response) { return response.blob(); }).catch(function () { throw failure("decode"); });
+    audio.catch(function () {});
+    return audio;
+  }
+
+  function iconMatches(scope, pattern) {
+    return Array.from(scope.querySelectorAll("[data-icon],svg > title")).filter(function (el) {
+      return pattern.test(el.getAttribute("data-icon") || el.textContent);
+    });
+  }
+
+  function voiceRow(target) {
+    var row = target && target.closest && target.closest('[data-id],[role="row"]');
+    if (!row || !row.querySelector('[role="slider"]')) return null;
+    return iconMatches(row, /audio|ptt|mic|play|pause/i).length ? row : null;
+  }
+
+  function downloadEntry(row) {
+    var icons = iconMatches(document, /download/i);
+    for (var i = 0; i < icons.length; i++) {
+      if (row.contains(icons[i])) continue;
+      var entry = icons[i].closest('[role="menuitem"],[role="menu"] li,[role="menu"] button,[role="application"] li,[role="application"] [role="button"]');
+      if (entry) return entry;
+    }
+    return null;
+  }
+
+  function relabel(entry, text) {
+    var walker = document.createTreeWalker(entry, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement.closest("svg") || !node.data.trim()) continue;
+      node.data = text;
+      text = "";
+    }
+    entry.setAttribute("aria-label", label("offer"));
+    var svg = entry.querySelector("svg");
+    if (!svg) return;
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", ICON);
+    path.setAttribute("fill", "currentColor");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.replaceChildren(path);
+  }
+
+  function addMenuEntry(download) {
+    var entry = download.cloneNode(true);
+    entry.removeAttribute("id");
+    entry.setAttribute("data-whatrust", "transcribe");
+    relabel(entry, label("menu"));
+    entry.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (busy) return;
+      message = { url: "", audio: takeDownload(download) };
+      transcribe();
+    });
+    download.after(entry);
+  }
+
+  function takeDownload(download) {
+    var audio = new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        keepDownload = null;
+        reject(failure("decode"));
+      }, DOWNLOAD_WAIT);
+      keepDownload = function (url) {
+        clearTimeout(timer);
+        keepDownload = null;
+        resolve(read(url));
+      };
+    });
+    audio.catch(function () {});
+    download.click();
+    return audio;
+  }
+
+  function kept(anchor) {
+    if (!keepDownload || !AUDIO_FILE.test(anchor.download) || !/^blob:/.test(anchor.href)) return false;
+    keepDownload(anchor.href);
+    return true;
+  }
+
+  function stopWatchingMenu() {
+    clearTimeout(menuTimer);
+    if (menuObserver) menuObserver.disconnect();
+    menuObserver = null;
+  }
+
+  function watchMenu(event) {
+    var row = voiceRow(event.target);
+    if (!row) return;
+    stopWatchingMenu();
+    function look() {
+      var download = downloadEntry(row);
+      if (!download) return;
+      stopWatchingMenu();
+      if (!document.querySelector('[data-whatrust="transcribe"]')) addMenuEntry(download);
+    }
+    menuObserver = new MutationObserver(look);
+    menuObserver.observe(document.body, { childList: true, subtree: true });
+    menuTimer = setTimeout(stopWatchingMenu, MENU_WAIT);
+  }
+
+  document.addEventListener("contextmenu", watchMenu, true);
+  document.addEventListener("click", watchMenu, true);
+
+  var nativeClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (!kept(this)) nativeClick.apply(this, arguments);
+  };
+  var nativeDispatch = HTMLAnchorElement.prototype.dispatchEvent;
+  HTMLAnchorElement.prototype.dispatchEvent = function (event) {
+    return event.type === "click" && kept(this) ? true : nativeDispatch.apply(this, arguments);
+  };
 
   var nativePlay = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
