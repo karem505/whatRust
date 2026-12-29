@@ -178,6 +178,9 @@ pub fn run() {
                             & !tauri_plugin_window_state::StateFlags::VISIBLE
                             & !tauri_plugin_window_state::StateFlags::DECORATIONS,
                     )
+                    // The lock screen always opens centered (see lock.rs); restoring its
+                    // last position would override that.
+                    .with_denylist(&["lock"])
                     .build(),
             )
             .plugin(
