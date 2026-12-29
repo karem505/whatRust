@@ -259,6 +259,8 @@ fn show_lock_window_inner(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("lock") {
         let _ = w.show();
         let _ = w.set_focus();
+        #[cfg(target_os = "linux")]
+        claim_x11_focus(&w);
         return;
     }
     let built = WebviewWindowBuilder::new(app, "lock", WebviewUrl::App("lock.html".into()))
@@ -286,6 +288,8 @@ fn show_lock_window_inner(app: &AppHandle) {
             let _ = win.destroy();
             return;
         }
+        #[cfg(target_os = "linux")]
+        claim_x11_focus(&win);
         let app_handle = app.clone();
         win.on_window_event(move |event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -295,6 +299,35 @@ fn show_lock_window_inner(app: &AppHandle) {
             }
         });
     }
+}
+
+/// Give the lock window the keyboard on X11.
+///
+/// The request to show it (tray, dock, global shortcut, second launch) reaches this
+/// process without an X event, so GTK stamps the window with the time of the last
+/// key press or click whatRust itself received. If the user has typed anywhere else
+/// since then, the window manager's focus stealing prevention sees an old request:
+/// the lock screen shows on top but the password still goes to the other window.
+/// Presenting it with the current X server time marks the request as new. Wayland
+/// has no such timestamp, so nothing happens there.
+#[cfg(target_os = "linux")]
+fn claim_x11_focus(win: &tauri::WebviewWindow) {
+    use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
+    let w = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        let Ok(window) = w.gtk_window() else { return };
+        // The request to show it may still be queued.
+        window.realize();
+        let Some(gdk_window) = window.window() else {
+            return;
+        };
+        // x11_get_server_time waits for a property event on this window, so the
+        // window must be listening for them.
+        gdk_window.set_events(gdk_window.events() | gtk::gdk::EventMask::PROPERTY_CHANGE_MASK);
+        if let Ok(x11) = gdk_window.downcast::<gdkx11::X11Window>() {
+            window.present_with_time(gdkx11::functions::x11_get_server_time(&x11));
+        }
+    });
 }
 
 #[cfg(test)]

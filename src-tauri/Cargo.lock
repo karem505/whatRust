@@ -4976,6 +4976,7 @@ dependencies = [
  "chrono",
  "dispatch2",
  "flate2",
+ "gdkx11",
  "gtk",
  "notify-rust",
  "objc2",
