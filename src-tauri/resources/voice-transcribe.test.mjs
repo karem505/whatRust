@@ -7,7 +7,7 @@ import { test } from 'node:test';
 const source = readFileSync(new URL('./voice-transcribe.js', import.meta.url), 'utf8');
 
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.parent = null; }
+  constructor(tag) { this.style = {}; this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.parent = null; }
   get isConnected() { return !!this.parent; }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(name, fn) { this.listeners[name] = fn; }
@@ -18,7 +18,7 @@ class Element {
   all() { return this.children.flatMap((c) => [c, ...c.all()]); }
 }
 
-function page({ origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeFails = false, invoke } = {}) {
+function page({ chat = null, origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeFails = false, invoke } = {}) {
   class HTMLMediaElement { constructor(src = '') { this.src = src; this.currentSrc = src; this.plays = 0; } play() { this.plays++; return 'played'; } }
   class HTMLAudioElement extends HTMLMediaElement {}
   class HTMLVideoElement extends HTMLMediaElement {}
@@ -44,7 +44,7 @@ function page({ origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeF
     document: {
       body, createElement: (tag) => new Element(tag),
       addEventListener: (name, fn) => { listeners[name] = fn; },
-      querySelectorAll: () => icons, querySelector: () => added,
+      querySelectorAll: () => icons, querySelector: (selector) => (selector === '#main' ? chat : added),
       createTreeWalker: (entry) => { const nodes = [...entry.texts]; return { nextNode: () => nodes.shift() }; },
     },
     navigator: { clipboard: { writeText: async (t) => { copied.push(t); } } },
@@ -60,7 +60,7 @@ function page({ origin = 'https://web.whatsapp.com', lang = 'en', audio, decodeF
     },
   };
   context.window = {
-    location: { origin }, __WR_LANG: lang,
+    addEventListener() {}, location: { origin }, __WR_LANG: lang,
     __TAURI__: { core: { invoke: async (cmd, args) => { calls.push({ cmd, args }); return invoke ? invoke() : 'hello'; } } },
   };
   runInNewContext(source, context);
@@ -201,6 +201,16 @@ test('the message menu gets an entry that transcribes without saving the file', 
 test('other messages keep their menu as it is', () => {
   const p = page();
   assert.equal(p.openMenu({ voice: false }), null);
+});
+
+test('the card stays inside the chat', () => {
+  const chat = { getBoundingClientRect: () => ({ left: 500, width: 400 }) };
+  const open = page({ chat });
+  new open.HTMLAudioElement('blob:1').play();
+  assert.deepEqual(open.card().style, { right: 'auto', left: '524px', maxWidth: '352px' });
+  const none = page();
+  new none.HTMLAudioElement('blob:1').play();
+  assert.deepEqual(none.card().style, {});
 });
 
 test('does nothing on other sites', () => {
