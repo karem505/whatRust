@@ -1,8 +1,6 @@
 // whatRust: transcribe a voice message with the program chosen in Settings.
-// Opt-in; not injected otherwise. WhatsApp decrypts a voice message in the page
-// and plays it from a blob: URL, so playing one is what offers the button. The
-// message menu gets an entry too: it presses WhatsApp's own Download and keeps
-// the file instead of saving it. The
+// Opt-in; not injected otherwise. The menu of a voice message gets an entry that
+// presses WhatsApp's own Download and keeps the file instead of saving it. The
 // audio is decoded here to a 16 kHz mono WAV, because WebViews already have the
 // Opus decoder the transcription programs lack, and goes to Rust (voice.rs).
 // The card lives in a shadow root outside #app, away from WhatsApp's markup.
@@ -22,12 +20,12 @@
   var AUDIO_FILE = /\.(ogg|oga|opus|mp3|m4a|aac|mp4|wav)$/i;
   var ICON = "M4 5h16v2H4zM4 9h16v2H4zM4 13h10v2H4zM4 17h7v2H4z";
   var TEXT = {
-    "pt-BR": { menu: "Transcrever", offer: "Transcrever mensagem de voz", busy: "Transcrevendo…", empty: "Nenhuma fala reconhecida.", copy: "Copiar", copied: "Copiado", close: "Fechar", decode: "Não foi possível ler este áudio.", long: "O áudio passa de 15 minutos." },
-    en: { menu: "Transcribe", offer: "Transcribe voice message", busy: "Transcribing…", empty: "No speech recognised.", copy: "Copy", copied: "Copied", close: "Close", decode: "This audio could not be read.", long: "The audio is longer than 15 minutes." },
-    es: { menu: "Transcribir", offer: "Transcribir mensaje de voz", busy: "Transcribiendo…", empty: "No se reconoció voz.", copy: "Copiar", copied: "Copiado", close: "Cerrar", decode: "No se pudo leer este audio.", long: "El audio dura más de 15 minutos." },
-    ar: { menu: "تحويل إلى نص", offer: "تحويل الرسالة الصوتية إلى نص", busy: "جارٍ التحويل…", empty: "لم يتم التعرف على كلام.", copy: "نسخ", copied: "تم النسخ", close: "إغلاق", decode: "تعذرت قراءة هذا المقطع الصوتي.", long: "المقطع الصوتي أطول من 15 دقيقة." },
-    id: { menu: "Transkripsikan", offer: "Transkripsikan pesan suara", busy: "Mentranskripsikan…", empty: "Tidak ada ucapan yang dikenali.", copy: "Salin", copied: "Disalin", close: "Tutup", decode: "Audio ini tidak dapat dibaca.", long: "Audio lebih dari 15 menit." },
-    tr: { menu: "Yazıya dök", offer: "Sesli mesajı yazıya dök", busy: "Yazıya dökülüyor…", empty: "Konuşma algılanmadı.", copy: "Kopyala", copied: "Kopyalandı", close: "Kapat", decode: "Bu ses okunamadı.", long: "Ses 15 dakikadan uzun." }
+    "pt-BR": { menu: "Transcrever", busy: "Transcrevendo…", empty: "Nenhuma fala reconhecida.", copy: "Copiar", copied: "Copiado", close: "Fechar", decode: "Não foi possível ler este áudio.", long: "O áudio passa de 15 minutos." },
+    en: { menu: "Transcribe", busy: "Transcribing…", empty: "No speech recognised.", copy: "Copy", copied: "Copied", close: "Close", decode: "This audio could not be read.", long: "The audio is longer than 15 minutes." },
+    es: { menu: "Transcribir", busy: "Transcribiendo…", empty: "No se reconoció voz.", copy: "Copiar", copied: "Copiado", close: "Cerrar", decode: "No se pudo leer este audio.", long: "El audio dura más de 15 minutos." },
+    ar: { menu: "تحويل إلى نص", busy: "جارٍ التحويل…", empty: "لم يتم التعرف على كلام.", copy: "نسخ", copied: "تم النسخ", close: "إغلاق", decode: "تعذرت قراءة هذا المقطع الصوتي.", long: "المقطع الصوتي أطول من 15 دقيقة." },
+    id: { menu: "Transkripsikan", busy: "Mentranskripsikan…", empty: "Tidak ada ucapan yang dikenali.", copy: "Salin", copied: "Disalin", close: "Tutup", decode: "Audio ini tidak dapat dibaca.", long: "Audio lebih dari 15 menit." },
+    tr: { menu: "Yazıya dök", busy: "Yazıya dökülüyor…", empty: "Konuşma algılanmadı.", copy: "Kopyala", copied: "Kopyalandı", close: "Kapat", decode: "Bu ses okunamadı.", long: "Ses 15 dakikadan uzun." }
   };
   var CSS = [
     ":host{all:initial}",
@@ -91,13 +89,11 @@
     var card = document.createElement("div");
     card.className = failed ? "card failed" : "card";
     card.setAttribute("role", "status");
-    if (text) {
-      var body = document.createElement("p");
-      body.className = "text";
-      body.dir = "auto";
-      body.textContent = text;
-      card.appendChild(body);
-    }
+    var body = document.createElement("p");
+    body.className = "text";
+    body.dir = "auto";
+    body.textContent = text;
+    card.appendChild(body);
     var actions = document.createElement("div");
     actions.className = "actions";
     buttons.forEach(function (el) { actions.appendChild(el); });
@@ -119,10 +115,6 @@
   function follow() {
     var card = host && host.isConnected && root.querySelector(".card");
     if (card) place(card);
-  }
-
-  function offer() {
-    render("", [button(label("offer"), "offer", transcribe)]);
   }
 
   function showText(text) {
@@ -197,16 +189,8 @@
         showText(text);
       }, function (error) {
         busy = false;
-        render(error && error.label ? label(error.label) : String(error), [button(label("offer"), "offer", transcribe)], true);
+        render(error && error.label ? label(error.label) : String(error), [button(label("menu"), "retry", transcribe)], true);
       });
-  }
-
-  function played(el) {
-    if (busy || !(el instanceof HTMLAudioElement)) return;
-    var url = el.src || el.currentSrc;
-    if (!/^blob:/.test(url) || (message && message.url === url)) return;
-    message = { url: url, audio: read(url) };
-    offer();
   }
 
   function read(url) {
@@ -245,7 +229,7 @@
       node.data = text;
       text = "";
     }
-    entry.setAttribute("aria-label", label("offer"));
+    entry.setAttribute("aria-label", label("menu"));
     var svg = entry.querySelector("svg");
     if (!svg) return;
     var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -264,7 +248,7 @@
       event.preventDefault();
       event.stopPropagation();
       if (busy) return;
-      message = { url: "", audio: takeDownload(download) };
+      message = { audio: takeDownload(download) };
       transcribe();
     });
     download.after(entry);
@@ -325,12 +309,6 @@
   var nativeDispatch = HTMLAnchorElement.prototype.dispatchEvent;
   HTMLAnchorElement.prototype.dispatchEvent = function (event) {
     return event.type === "click" && kept(this) ? true : nativeDispatch.apply(this, arguments);
-  };
-
-  var nativePlay = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function () {
-    try { played(this); } catch (e) {}
-    return nativePlay.apply(this, arguments);
   };
 
   window.__whatrustVoice = true;
