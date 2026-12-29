@@ -81,6 +81,8 @@ function page({ chat = null, origin = 'https://web.whatsapp.com', lang = 'en', a
         removeAttribute() {}, querySelector: () => null,
       }),
     };
+    icons = [];
+    added = null;
     listeners.contextmenu({ target: { closest: () => row } });
     icons = [icon('ic-download', download)];
     observers.slice().forEach((o) => o.fn());
@@ -89,32 +91,25 @@ function page({ chat = null, origin = 'https://web.whatsapp.com', lang = 'en', a
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
   return {
     HTMLAnchorElement, saved, openMenu, timers, HTMLAudioElement, HTMLVideoElement, calls, fetched, copied, body, card, find, settle,
+    transcribe: async (url = 'blob:1') => {
+      openMenu({ onDownload: () => new HTMLAnchorElement(url, 'voice.opus').click() })
+        .listeners.click({ preventDefault() {}, stopPropagation() {} });
+      await settle();
+    },
     click: async (className) => { find(className).listeners.click(); await settle(); },
   };
 }
 
-test('playing a voice message offers to transcribe it and sends nothing yet', async () => {
+test('playing a message shows nothing', () => {
   const p = page();
-  const voice = new p.HTMLAudioElement('blob:https://web.whatsapp.com/1');
-  assert.equal(voice.play(), 'played');
-  await p.settle();
-  assert.equal(p.find('offer').textContent, 'Transcribe voice message');
-  assert.deepEqual(p.fetched, ['blob:https://web.whatsapp.com/1']);
-  assert.equal(p.calls.length, 0);
-});
-
-test('alert tones and videos are ignored', () => {
-  const p = page();
-  new p.HTMLAudioElement('https://static.whatsapp.net/tone.mp3').play();
-  new p.HTMLVideoElement('blob:https://web.whatsapp.com/video').play();
+  assert.equal(new p.HTMLAudioElement('blob:1').play(), 'played');
   assert.equal(p.body.children.length, 0);
   assert.equal(p.fetched.length, 0);
 });
 
 test('the audio goes out as a 16 kHz mono WAV and the text comes back', async () => {
   const p = page({ invoke: () => 'مرحبا <b>' });
-  new p.HTMLAudioElement('blob:1').play();
-  await p.click('offer');
+  await p.transcribe();
   assert.equal(p.calls.length, 1);
   assert.equal(p.calls[0].cmd, 'transcribe_voice');
   const wav = Buffer.from(p.calls[0].args.wav, 'base64');
@@ -136,47 +131,41 @@ test('the audio goes out as a 16 kHz mono WAV and the text comes back', async ()
 test('a second message does not interrupt a running transcription', async () => {
   let finish;
   const p = page({ invoke: () => new Promise((r) => { finish = r; }) });
-  new p.HTMLAudioElement('blob:1').play();
-  await p.click('offer');
+  await p.transcribe();
   assert.equal(p.find('text').textContent, 'Transcribing…');
   assert.equal(p.find('close'), undefined);
-  new p.HTMLAudioElement('blob:2').play();
+  await p.transcribe('blob:2');
   assert.deepEqual(p.fetched, ['blob:1']);
   finish('done');
   await p.settle();
   assert.equal(p.find('text').textContent, 'done');
-  new p.HTMLAudioElement('blob:2').play();
-  assert.ok(p.find('offer'));
+  await p.transcribe('blob:2');
+  assert.deepEqual(p.fetched, ['blob:1', 'blob:2']);
 });
 
 test('failures are shown and can be retried', async () => {
   const p = page({ invoke: () => { throw 'The transcription command failed.'; } });
-  new p.HTMLAudioElement('blob:1').play();
-  await p.click('offer');
+  await p.transcribe();
   assert.equal(p.card().className, 'card failed');
   assert.equal(p.find('text').textContent, 'The transcription command failed.');
-  await p.click('offer');
+  await p.click('retry');
   assert.equal(p.calls.length, 2);
 });
 
 test('unreadable and overlong audio never reaches Rust', async () => {
   const bad = page({ decodeFails: true });
-  new bad.HTMLAudioElement('blob:1').play();
-  await bad.click('offer');
+  await bad.transcribe();
   assert.equal(bad.find('text').textContent, 'This audio could not be read.');
   assert.equal(bad.calls.length, 0);
   const long = page({ audio: { duration: 901 } });
-  new long.HTMLAudioElement('blob:1').play();
-  await long.click('offer');
+  await long.transcribe();
   assert.equal(long.find('text').textContent, 'The audio is longer than 15 minutes.');
   assert.equal(long.calls.length, 0);
 });
 
 test('silence is reported and the card closes', async () => {
   const p = page({ invoke: () => '', lang: 'ar' });
-  new p.HTMLAudioElement('blob:1').play();
-  assert.equal(p.find('offer').textContent, 'تحويل الرسالة الصوتية إلى نص');
-  await p.click('offer');
+  await p.transcribe();
   assert.equal(p.find('text').textContent, 'لم يتم التعرف على كلام.');
   await p.click('close');
   assert.equal(p.body.children.length, 0);
@@ -203,18 +192,17 @@ test('other messages keep their menu as it is', () => {
   assert.equal(p.openMenu({ voice: false }), null);
 });
 
-test('the card stays inside the chat', () => {
+test('the card stays inside the chat', async () => {
   const chat = { getBoundingClientRect: () => ({ left: 500, width: 400 }) };
   const open = page({ chat });
-  new open.HTMLAudioElement('blob:1').play();
+  await open.transcribe();
   assert.deepEqual(open.card().style, { right: 'auto', left: '524px', maxWidth: '352px' });
   const none = page();
-  new none.HTMLAudioElement('blob:1').play();
+  await none.transcribe();
   assert.deepEqual(none.card().style, {});
 });
 
 test('does nothing on other sites', () => {
   const p = page({ origin: 'https://example.org' });
-  new p.HTMLAudioElement('blob:1').play();
-  assert.equal(p.body.children.length, 0);
+  assert.throws(() => p.openMenu(), TypeError);
 });

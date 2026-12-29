@@ -102,7 +102,7 @@ The official WhatsApp Desktop app is built on Electron, which packs an entire Ch
 - **Links open in your browser** — web, email, and phone links in chats go to your default apps; WhatsApp links (`wa.me`, group invites) stay in the app
 - **Opens `whatsapp://` links** — "Open app" / click-to-chat buttons on websites open the chat in whatRust (registered by the installers, the `.deb`, the Flatpak, and the one-line AppImage install)
 - **Download feedback** — a small toast confirms each download with **Open** and **Show in folder** buttons (programs and installers are only ever shown in their folder, never run)
-- **Transcribe voice messages** (off by default) — choose **Transcribe** in a voice message's menu, or play it and press **Transcribe voice message**, to read it. It runs a speech-to-text program you already have, on your computer; see the [FAQ](#can-whatrust-transcribe-voice-messages)
+- **Transcribe voice messages** (off by default) — choose **Transcribe** in a voice message's menu to read it. It runs a speech-to-text program you already have, on your computer; see the [FAQ](#can-whatrust-transcribe-voice-messages)
 - **Launch at startup** (auto-start), optional
 - **Global keyboard shortcut** to show/hide the window (default `Ctrl/Cmd+Shift+W`; record your own by pressing the keys in Settings). On **Wayland**, bind `whatrust --toggle` to a system shortcut instead — see the FAQ.
 - **Proxy** — route all account traffic through a SOCKS5 or HTTP proxy (Settings → Network; see the FAQ)
@@ -306,7 +306,7 @@ Voice messages work on every platform — whatRust grants the webview microphone
 - **Linux:** no. WhatsApp shows *"Your browser doesn't support calling"*, and that is accurate. The AppImage ships its own WebKitGTK, built **without** WebRTC, so what your distro has installed makes no difference there; the `.deb` and Flatpak use your distro's or the GNOME runtime's WebKitGTK, which usually lacks it too. Even a WebRTC-enabled WebKitGTK isn't enough today, because whatRust presents itself to WhatsApp as Chrome on Linux and WebKit can't run WhatsApp's Chrome calling path. This is an engine limitation, not a permissions problem — use the WhatsApp app on your phone for calls.
 
 ### Can whatRust transcribe voice messages?
-Yes, with a speech-to-text program installed on your computer. whatRust does not include one and does not download a model. In **Settings → Startup**, turn on **Transcribe voice messages**, fill in **Transcription command** and restart whatRust. Then open a voice message's menu and choose **Transcribe**, or play it and press **Transcribe voice message**.
+Yes, with a speech-to-text program installed on your computer. whatRust does not include one and does not download a model. In **Settings → Startup**, turn on **Transcribe voice messages**, fill in **Transcription command** and restart whatRust. Then open a voice message's menu and choose **Transcribe**.
 
 Two commands that work:
 
