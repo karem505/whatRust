@@ -28,6 +28,7 @@ const PAGE_COMMANDS: &[&str] = &[
     "switch_account",
     "zoom_step",
     "paste_clipboard",
+    "transcribe_voice",
 ];
 /// Commands only the local settings window may use.
 const SETTINGS_COMMANDS: &[&str] = &[

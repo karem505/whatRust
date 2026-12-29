@@ -42,6 +42,7 @@ mod ui_health;
 mod unread;
 mod update_service;
 mod updater;
+mod voice;
 mod window;
 
 // Linux only: the capability files are the same on every OS, and a second
@@ -240,6 +241,7 @@ pub fn run() {
             commands::switch_account,
             commands::zoom_step,
             clipboard::paste_clipboard,
+            voice::transcribe_voice,
             commands::get_settings,
             commands::set_settings,
             commands::open_settings,

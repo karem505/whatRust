@@ -59,7 +59,7 @@ fn prune(dir: &Path, now: SystemTime) {
 }
 
 /// Standard base64 (with or without padding). `None` on any other character.
-fn base64_decode(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(s: &str) -> Option<Vec<u8>> {
     fn val(c: u8) -> Option<u32> {
         Some(match c {
             b'A'..=b'Z' => c - b'A',

@@ -120,6 +120,8 @@ pub struct Settings {
     pub quiet_hours: bool,
     pub quiet_start: String,
     pub quiet_end: String,
+    pub transcribe_voice: bool,
+    pub transcribe_command: String,
 }
 
 impl Default for Settings {
@@ -167,6 +169,8 @@ impl Default for Settings {
             quiet_hours: false,
             quiet_start: "22:00".to_string(),
             quiet_end: "08:00".to_string(),
+            transcribe_voice: false,
+            transcribe_command: String::new(),
         }
     }
 }
@@ -330,6 +334,12 @@ impl Settings {
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
+        self.transcribe_command = self
+            .transcribe_command
+            .trim()
+            .chars()
+            .take(crate::voice::COMMAND_MAX_CHARS)
+            .collect();
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();
         }
@@ -603,6 +613,8 @@ mod tests {
         assert!(!s.custom_icon);
         assert!(!s.auto_extract_zips);
         assert!(!s.sidebar_resize, "the chat list divider is opt-in");
+        assert!(!s.transcribe_voice, "voice transcription is opt-in");
+        assert_eq!(s.transcribe_command, "");
         let blank = Settings {
             download_dir: Some("  ".into()),
             ..Settings::default()

@@ -151,7 +151,9 @@ fn launch(command: &mut std::process::Command) -> Result<(), String> {
 /// variable when nothing is left), and let the host pick its own GDK backend.
 /// Returns `(name, Some(new value) | None = remove)`; empty outside an AppImage.
 #[cfg(target_os = "linux")]
-fn host_env_overrides<I>(vars: I) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>
+pub(crate) fn host_env_overrides<I>(
+    vars: I,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>
 where
     I: IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 {

@@ -234,6 +234,12 @@ pub fn switch_script() -> String {
 
 /// English text for each Portuguese source string. Placeholders are `{0}`, `{1}`.
 static EN_TABLE: &[(&str, &str)] = &[
+    // voice message transcription
+    ("Informe um comando de transcrição válido.", "Enter a valid transcription command."),
+    ("Já há uma transcrição em andamento.", "A transcription is already running."),
+    ("Não foi possível iniciar o comando de transcrição.", "The transcription command could not be started."),
+    ("O comando de transcrição falhou.", "The transcription command failed."),
+    ("A transcrição demorou demais e foi cancelada.", "The transcription took too long and was cancelled."),
     // download folder and app icon
     ("A pasta não existe.", "The folder does not exist."),
     ("Não é possível gravar nessa pasta.", "That folder is not writable."),
@@ -399,6 +405,12 @@ static EN_TABLE: &[(&str, &str)] = &[
 /// Spanish text for each Portuguese source string (same keys as `EN_TABLE`).
 /// A key missing here falls back to English.
 static ES_TABLE: &[(&str, &str)] = &[
+    // voice message transcription
+    ("Informe um comando de transcrição válido.", "Introduce un comando de transcripción válido."),
+    ("Já há uma transcrição em andamento.", "Ya hay una transcripción en curso."),
+    ("Não foi possível iniciar o comando de transcrição.", "No se pudo iniciar el comando de transcripción."),
+    ("O comando de transcrição falhou.", "El comando de transcripción falló."),
+    ("A transcrição demorou demais e foi cancelada.", "La transcripción tardó demasiado y se canceló."),
     ("A pasta não existe.", "La carpeta no existe."),
     ("Não é possível gravar nessa pasta.", "No se puede escribir en esa carpeta."),
     ("Todos os arquivos", "Todos los archivos"),
@@ -553,6 +565,12 @@ static ES_TABLE: &[(&str, &str)] = &[
 
 /// Arabic text for each Portuguese source string. A key missing here falls back to English.
 static AR_TABLE: &[(&str, &str)] = &[
+    // voice message transcription
+    ("Informe um comando de transcrição válido.", "أدخل أمر تحويل صوت إلى نص صالحًا."),
+    ("Já há uma transcrição em andamento.", "هناك عملية تحويل جارية بالفعل."),
+    ("Não foi possível iniciar o comando de transcrição.", "تعذر تشغيل أمر تحويل الصوت إلى نص."),
+    ("O comando de transcrição falhou.", "فشل أمر تحويل الصوت إلى نص."),
+    ("A transcrição demorou demais e foi cancelada.", "استغرق التحويل وقتًا طويلًا وتم إلغاؤه."),
     ("A pasta não existe.", "المجلد غير موجود."),
     ("Não é possível gravar nessa pasta.", "لا يمكن الكتابة في هذا المجلد."),
     ("Todos os arquivos", "كل الملفات"),
@@ -707,6 +725,12 @@ static AR_TABLE: &[(&str, &str)] = &[
 
 /// Indonesian text for each Portuguese source string. A key missing here falls back to English.
 static ID_TABLE: &[(&str, &str)] = &[
+    // voice message transcription
+    ("Informe um comando de transcrição válido.", "Masukkan perintah transkripsi yang valid."),
+    ("Já há uma transcrição em andamento.", "Transkripsi lain sedang berjalan."),
+    ("Não foi possível iniciar o comando de transcrição.", "Perintah transkripsi tidak dapat dijalankan."),
+    ("O comando de transcrição falhou.", "Perintah transkripsi gagal."),
+    ("A transcrição demorou demais e foi cancelada.", "Transkripsi terlalu lama dan dibatalkan."),
     ("A pasta não existe.", "Folder tidak ada."),
     ("Não é possível gravar nessa pasta.", "Folder itu tidak dapat ditulisi."),
     ("Todos os arquivos", "Semua berkas"),
@@ -861,6 +885,12 @@ static ID_TABLE: &[(&str, &str)] = &[
 
 /// Turkish text for each Portuguese source string. A key missing here falls back to English.
 static TR_TABLE: &[(&str, &str)] = &[
+    // voice message transcription
+    ("Informe um comando de transcrição válido.", "Geçerli bir yazıya dökme komutu girin."),
+    ("Já há uma transcrição em andamento.", "Zaten bir yazıya dökme işlemi sürüyor."),
+    ("Não foi possível iniciar o comando de transcrição.", "Yazıya dökme komutu başlatılamadı."),
+    ("O comando de transcrição falhou.", "Yazıya dökme komutu başarısız oldu."),
+    ("A transcrição demorou demais e foi cancelada.", "Yazıya dökme çok uzun sürdü ve iptal edildi."),
     // download folder and app icon
     ("A pasta não existe.", "Klasör mevcut değil."),
     ("Não é possível gravar nessa pasta.", "Bu klasöre yazılamıyor."),
