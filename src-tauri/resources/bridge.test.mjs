@@ -171,8 +171,15 @@ function makeHarness(options = {}) {
   const plusButton = clickable("plus", () => {
     setTimeout(() => (menu.open = true), options.menuDelayMs ?? 30);
   });
-  const mediaItem = clickable("media item", () => (menu.mounted = true));
-  const docItem = clickable("document item", () => (menu.mounted = true));
+  // The attach button is in the composer, WhatsApp's <footer>; "New chat" is not.
+  plusButton.closest = (sel) => (sel === "footer" ? {} : null);
+  const newChatButton = clickable("new chat", () => {});
+  const mountInputs = () => {
+    menu.mounted = true;
+    if (options.onMenuEntry) options.onMenuEntry();
+  };
+  const mediaItem = clickable("media item", mountInputs);
+  const docItem = clickable("document item", mountInputs);
   // Something outside the menu the loose aria-label selector also matches.
   const profilePhoto = clickable("profile photo", () => {});
   const body = new FakeElement("body");
@@ -197,7 +204,11 @@ function makeHarness(options = {}) {
       if (options.svgIcons) {
         if (sel !== "svg > title") return [];
         const title = (text, host) => ({ textContent: text, parentNode: { closest: () => host } });
-        const out = [title("ic-attach-file", plusButton)];
+        // Linked to an iPhone, the attach button is a plain "ic-add", an icon that
+        // "New chat" and others earlier in the page use too.
+        const out = options.iphone
+          ? [title("ic-add", newChatButton), title("ic-add", plusButton)]
+          : [title("ic-attach-file", plusButton)];
         if (menu.open) out.push(title("ic-filter-filled", mediaItem), title("ic-description-filled", docItem));
         return out;
       }
@@ -254,6 +265,7 @@ function makeHarness(options = {}) {
     console: { log: (m) => logs.push(String(m)), warn: (m) => warns.push(String(m)), error() {} },
     File: FakeFile,
     DataTransfer: FakeDataTransfer,
+    HTMLInputElement: options.HTMLInputElement,
     // bridge.js prefers Uint8Array.fromBase64 and only falls back to atob. Node
     // 22+ ships the static, which would silently bypass every atob injected
     // below (and hide the forced decode failures). Tests that want the fast path
@@ -1153,6 +1165,48 @@ async function testAttachMenuFoundByIconTitleInANonEnglishUi() {
   }
 }
 
+async function testAttachMenuFoundWhenThePhoneIsAnIphone() {
+  console.log("attach menu is found when WhatsApp shows the iPhone icon, ic-add");
+  for (const [kind, name, type, input, item] of [
+    ["media", "photo.png", "image/png", "mediaInput", "media item"],
+    ["document", "report.pdf", "application/pdf", "docInput", "document item"],
+  ]) {
+    const h = makeHarness({ lazyInputs: true, svgIcons: true, iphone: true, menuDelayMs: 30 });
+    feedFile(h.window, 61, 0, name, type, "data");
+    h.window.__whatrustDropFeed({ op: "commit", drop: 61, files: 1 });
+    const t0 = Date.now();
+    while (!h[input].batches.length && Date.now() - t0 < 2500) await sleep(10);
+    assert(h[input].batches.length === 1, kind + ": the file reaches the " + kind + " input");
+    assert(h.menu.clicks.join(",") === "plus," + item, kind + ": clicks the composer's button, not New chat");
+  }
+}
+
+async function testDropNeverOpensTheFilePicker() {
+  console.log("mounting the input for a drop does not open the OS file picker");
+  let opened = 0;
+  class PickerInput {
+    constructor(type) { this.type = type; }
+    click() { opened++; }
+  }
+  const h = makeHarness({
+    lazyInputs: true,
+    svgIcons: true,
+    menuDelayMs: 30,
+    HTMLInputElement: PickerInput,
+    // What WhatsApp does once the menu entry has created the input.
+    onMenuEntry: () => new PickerInput("file").click(),
+  });
+  feedFile(h.window, 62, 0, "report.pdf", "application/pdf", "data");
+  h.window.__whatrustDropFeed({ op: "commit", drop: 62, files: 1 });
+  const t0 = Date.now();
+  while (!h.docInput.batches.length && Date.now() - t0 < 2500) await sleep(10);
+  assert(h.docInput.batches.length === 1, "the file is attached");
+  assert(opened === 0, "the picker stays closed during the drop");
+  await sleep(20);
+  new PickerInput("file").click();
+  assert(opened === 1, "the user's own click opens the picker again");
+}
+
 async function testBlankWindowProbeLogsStructuralFactsOnly() {
   console.log("blank-window probe logs structure, never text (#87)");
   const h = makeHarness();
@@ -1165,6 +1219,8 @@ async function testBlankWindowProbeLogsStructuralFactsOnly() {
 const tests = [
   testBlankWindowProbeLogsStructuralFactsOnly,
   testAttachMenuFoundByIconTitleInANonEnglishUi,
+  testAttachMenuFoundWhenThePhoneIsAnIphone,
+  testDropNeverOpensTheFilePicker,
   testMenuEntryIsClickedAsSoonAsTheMenuRenders,
   testElementsOnThePageBeforeTheMenuAreNeverClicked,
   testEmptyPasteAttachesTheClipboardImage,

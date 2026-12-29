@@ -1065,7 +1065,12 @@
       }
       return out;
     };
-    drop.openMenu = function () {
+    // The attach button. Its icon depends on the phone the account is linked to:
+    // "ic-attach-file" for Android, a plain "ic-add" for an iPhone. "ic-add" also
+    // sits on "New chat" and other buttons, so it only counts inside the composer,
+    // WhatsApp's <footer>. Should the icon change again, the composer's first menu
+    // button is the last resort.
+    drop.attachButton = function () {
       var b = drop.qs([
         '[data-icon="plus"]',
         '[data-icon="attach-menu-plus"]',
@@ -1075,7 +1080,30 @@
         '[aria-label="Attach"]',
         '[title="Attach"]',
       ]) || drop.iconTitleHosts(["ic-attach-file", "ic-attach-menu-plus", "ic-plus", "ic-clip"])[0];
-      if (!b) return false;
+      if (b) return b;
+      var inComposer = drop.iconTitleHosts(["ic-add"]).filter(function (e) {
+        return e.closest("footer");
+      });
+      return inComposer[0] || document.querySelector('footer button[aria-haspopup="menu"]');
+    };
+    // Scripts the native side evaluates count as a user gesture in WebKitGTK, and the
+    // gesture carries over to the clicks below, so WhatsApp's own input.click() would
+    // open the file picker on top of the attached files. Only silenced while a drop or
+    // paste is mounting the input; a click by the user opens the picker as always.
+    drop.mounting = false;
+    if (typeof HTMLInputElement === "function") {
+      var nativeClick = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function () {
+        if (drop.mounting && this.type === "file") return;
+        return nativeClick.apply(this, arguments);
+      };
+    }
+    drop.openMenu = function () {
+      var b = drop.attachButton();
+      if (!b) {
+        drop.log("attach button NOT found");
+        return false;
+      }
       (b.closest('button,[role="button"],div[role="button"]') || b).click();
       return true;
     };
@@ -1153,9 +1181,17 @@
     // watch for EITHER the input (older versions mount it with the menu) OR the menu
     // entry, and click the entry the moment it renders. Waiting for the input alone
     // used to sit out its full 1 s timeout before clicking the entry (a visible delay
-    // on every drop and paste). No user gesture exists here, so the OS file picker
-    // can't open; only the input element is mounted, which is all we need.
+    // on every drop and paste). Clicking the entry makes WhatsApp call click() on the new
+    // input; `mounting` keeps that from also opening the OS file picker.
     drop.mountAndInject = function (kind, files) {
+      drop.mounting = true;
+      var done = function () { drop.mounting = false; };
+      return drop.mountAndInjectNow(kind, files).then(
+        function (ok) { done(); return ok; },
+        function (e) { done(); throw e; }
+      );
+    };
+    drop.mountAndInjectNow = function (kind, files) {
       var find = kind === "media" ? drop.findMediaInput : drop.findDocInput;
       var started = Date.now();
       var injectInto = function (input, how) {
