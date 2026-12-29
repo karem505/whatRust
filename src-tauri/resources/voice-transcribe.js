@@ -15,6 +15,8 @@
   var MAX_SECONDS = 15 * 60;
   var WAV_HEADER = 44;
   var COPIED_SHOWN = 700;
+  var EDGE = 24;
+  var MAX_WIDTH = 420;
   var MENU_WAIT = 1500;
   var DOWNLOAD_WAIT = 30000;
   var AUDIO_FILE = /\.(ogg|oga|opus|mp3|m4a|aac|mp4|wav)$/i;
@@ -29,7 +31,7 @@
   };
   var CSS = [
     ":host{all:initial}",
-    ".card{position:fixed;left:24px;bottom:84px;z-index:2147483646;box-sizing:border-box;max-width:min(420px,calc(100vw - 48px));padding:8px;border-radius:12px;background:#233138;color:#e9edef;box-shadow:0 4px 18px rgba(0,0,0,.35);font:14px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}",
+    ".card{position:fixed;right:24px;bottom:84px;z-index:2147483646;box-sizing:border-box;max-width:min(420px,calc(100vw - 48px));padding:8px;border-radius:12px;background:#233138;color:#e9edef;box-shadow:0 4px 18px rgba(0,0,0,.35);font:14px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}",
     ".text{margin:0;padding:6px 8px;max-height:40vh;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}",
     ".failed .text{color:#f15c6d}",
     ".actions{display:flex;justify-content:flex-end;gap:4px}",
@@ -102,6 +104,21 @@
     if (!busy) actions.appendChild(button(label("close"), "close", hide));
     card.appendChild(actions);
     root.replaceChildren(style, card);
+    place(card);
+  }
+
+  function place(card) {
+    var chat = document.querySelector("#main");
+    var box = chat && chat.getBoundingClientRect();
+    if (!box || !box.width) return;
+    card.style.right = "auto";
+    card.style.left = box.left + EDGE + "px";
+    card.style.maxWidth = Math.min(MAX_WIDTH, box.width - EDGE * 2) + "px";
+  }
+
+  function follow() {
+    var card = host && host.isConnected && root.querySelector(".card");
+    if (card) place(card);
   }
 
   function offer() {
@@ -297,6 +314,7 @@
     menuTimer = setTimeout(stopWatchingMenu, MENU_WAIT);
   }
 
+  window.addEventListener("resize", follow);
   document.addEventListener("contextmenu", watchMenu, true);
   document.addEventListener("click", watchMenu, true);
 
