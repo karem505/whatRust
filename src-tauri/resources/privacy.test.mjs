@@ -20,7 +20,7 @@ function node(tag) {
   };
 }
 
-function harness({ stored = null, documentElement = true } = {}) {
+function harness({ stored = null, documentElement = true, elements = {} } = {}) {
   const listeners = {}, docListeners = {};
   const store = new Map(stored ? [['whatrust.privacy', JSON.stringify(stored)]] : []);
   const html = node('html');
@@ -29,6 +29,7 @@ function harness({ stored = null, documentElement = true } = {}) {
     body: null, head: node('head'),
     createElement: node,
     addEventListener(ev, fn) { docListeners[ev] = fn; },
+    querySelectorAll(sel) { return sel === '[data-wr-blur]' ? Object.values(elements).flat().filter(e => e.attrs && e.attrs['data-wr-blur']) : (elements[sel] || []); },
   };
   const window = { addEventListener(ev, fn) { listeners[ev] = fn; }, __WR_LANG: 'en', location: { origin: 'https://web.whatsapp.com' } };
   runInNewContext(source, {
@@ -60,4 +61,24 @@ test('init still runs when the script starts before <html> exists (WebView2)', (
   assert.equal(typeof docListeners.DOMContentLoaded, 'function');
   document.documentElement = html; document.body = node('body');
   assert.doesNotThrow(() => docListeners.DOMContentLoaded());
+});
+
+test('inline tagging blurs matched previews even without the stylesheet', () => {
+  const props = {};
+  const el = {
+    attrs: {},
+    style: {
+      setProperty(k, v) { props[k] = v; },
+      removeProperty(k) { delete props[k]; },
+    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
+  };
+  const { window } = harness({ elements: { "[data-testid='cell-frame-secondary']": [el] } });
+  window.__whatrustPrivacy.toggle();
+  assert.equal(el.attrs['data-wr-blur'], 'preview');
+  assert.match(props.filter, /^blur\(\d+px\)$/);
+  window.__whatrustPrivacy.toggle();
+  assert.equal(el.attrs['data-wr-blur'], undefined);
+  assert.equal(props.filter, undefined);
 });
