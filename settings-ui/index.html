@@ -81,6 +81,15 @@
             <span class="row-text"><span class="row-title">Iniciar com o sistema</span></span>
             <input type="checkbox" class="switch" id="autostart" />
           </label>
+          <label class="row">
+            <span class="row-text"><span class="row-title">Transcrever mensagens de voz</span>
+              <span class="row-subtitle">Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.</span></span>
+            <input type="checkbox" class="switch" id="transcribe_voice" />
+          </label>
+          <label class="row entry-row">
+            <span class="row-title">Comando de transcrição</span>
+            <input type="text" id="transcribe_command" dir="ltr" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="whisper-cli -m model.bin -l auto -nt -np -f {input}" />
+          </label>
           <label class="row mac-only" id="menu_bar_icon_row" hidden>
             <span class="row-text"><span class="row-title">Mostrar ícone na barra de menus</span>
               <span class="row-subtitle" id="menu_bar_icon_subtitle">Quando desativado, clique no ícone do Dock para abrir o whatRust</span></span>

@@ -11,6 +11,11 @@
 // settings page switches it live with I18n.setLang().
 (function (root) {
   var EN = {
+    // voice message transcription
+    "Transcrever mensagens de voz": "Transcribe voice messages",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Shows a Transcribe button beside voice messages, using a program installed on this computer. Applies after restarting whatRust.",
+    "Comando de transcrição": "Transcription command",
+    "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     // titles
     "whatRust — Configurações": "whatRust — Settings",
     "whatRust — Bloqueado": "whatRust — Locked",
@@ -366,6 +371,11 @@
   // Spanish text for each Portuguese source string, same keys as EN. A key
   // missing here falls back to English (i18n.test.mjs checks none is).
   var ES = {
+    // voice message transcription
+    "Transcrever mensagens de voz": "Transcribir mensajes de voz",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Muestra un botón Transcribir junto a los mensajes de voz, con un programa instalado en este equipo. Se aplica al reiniciar whatRust.",
+    "Comando de transcrição": "Comando de transcripción",
+    "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     "whatRust — Configurações": "whatRust — Configuración",
     "whatRust — Bloqueado": "whatRust — Bloqueado",
     "Configurações": "Configuración",
@@ -703,6 +713,11 @@
 
   // Arabic and Indonesian; a key missing here falls back to English.
   var AR = {
+    // voice message transcription
+    "Transcrever mensagens de voz": "تحويل الرسائل الصوتية إلى نص",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "يعرض زر «تحويل إلى نص» بجانب الرسائل الصوتية، باستخدام برنامج مثبت على هذا الكمبيوتر. يسري بعد إعادة تشغيل whatRust.",
+    "Comando de transcrição": "أمر التحويل إلى نص",
+    "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     "whatRust — Configurações": "whatRust — الإعدادات",
     "whatRust — Bloqueado": "whatRust — مقفل",
     "Configurações": "الإعدادات",
@@ -1039,6 +1054,11 @@
   };
 
   var ID = {
+    // voice message transcription
+    "Transcrever mensagens de voz": "Transkripsikan pesan suara",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Menampilkan tombol Transkripsikan di samping pesan suara, dengan program yang terpasang di komputer ini. Berlaku setelah whatRust dimulai ulang.",
+    "Comando de transcrição": "Perintah transkripsi",
+    "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     "whatRust — Configurações": "whatRust — Pengaturan",
     "whatRust — Bloqueado": "whatRust — Terkunci",
     "Configurações": "Pengaturan",
@@ -1375,6 +1395,11 @@
   };
 
   var TR = {
+    // voice message transcription
+    "Transcrever mensagens de voz": "Sesli mesajları yazıya dök",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Sesli mesajların yanında, bu bilgisayarda kurulu bir programı kullanan Yazıya dök düğmesini gösterir. whatRust yeniden başlatıldığında geçerli olur.",
+    "Comando de transcrição": "Yazıya dökme komutu",
+    "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     // titles
     "whatRust — Configurações": "whatRust — Ayarlar",
     "whatRust — Bloqueado": "whatRust — Kilitli",
