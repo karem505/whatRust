@@ -63,6 +63,8 @@ function createHarness(opts = {}) {
     auto_update_install: false,
     hide_app_banner: false,
     page_overlays: true,
+    sidebar_resize: false,
+    idb_probe_workaround: false,
     show_unread_counts: true,
     show_profile_picker: false,
     sleep_idle_hours: 0,

@@ -74,6 +74,13 @@ const MEDIA_JS: &str = if cfg!(target_os = "linux") {
 } else {
     ""
 };
+/// Linux only (opt-in): avoids a first-login IndexedDB deadlock between Dexie's
+/// schema probe and WhatsApp's Service Worker on WebKitGTK (PR #215).
+const IDB_JS: &str = if cfg!(target_os = "linux") {
+    include_str!("../resources/idb.js")
+} else {
+    ""
+};
 
 /// Platform routing keeps the existing non-Windows account-window flow.
 pub fn open_account_window(app: &AppHandle, account: &Account, hidden: bool) -> tauri::Result<()> {
@@ -171,7 +178,11 @@ macro_rules! account_webview {
                 ""
             })
             .initialization_script(MEDIA_JS)
-            .initialization_script(include_str!("../resources/idb.js"))
+            .initialization_script(if crate::settings::load($app).idb_probe_workaround {
+                IDB_JS
+            } else {
+                ""
+            })
             .initialization_script(include_str!("../resources/privacy.js"))
             .initialization_script(if crate::settings::load($app).sidebar_resize {
                 SIDEBAR_RESIZE_JS

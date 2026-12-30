@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id", "tr"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "idb_probe_workaround", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
@@ -192,6 +192,7 @@ async function load() {
   // Rendering (Linux, issue #87): software rendering for GPUs too old for
   // WebKit's GPU compositor. Read at startup, so changes apply after a restart.
   document.getElementById("rendering_row").hidden = s.platform !== "linux";
+  document.getElementById("idb_probe_workaround_row").hidden = s.platform !== "linux";
   document.getElementById("rendering").value = s.rendering === "software" ? "software" : "auto";
   document.getElementById("rendering_subtitle").textContent = s.legacy_gpu
     ? t("Placa de vídeo antiga detectada: o modo automático já renderiza sem GPU.")

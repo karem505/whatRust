@@ -103,6 +103,12 @@ pub struct Settings {
     /// page. Read when an account page is created, so a change applies after a
     /// restart.
     pub sidebar_resize: bool,
+    /// Linux/WebKitGTK: skip Dexie's redundant `deleteDatabase()` immediately
+    /// after aborting an `oldVersion === 0` schema probe so first login does
+    /// not deadlock against WhatsApp's Service Worker (PR #215). Off by
+    /// default: it wraps `IDBFactory.prototype` on WhatsApp Web. Read when an
+    /// account page is created, so a change applies after a restart.
+    pub idb_probe_workaround: bool,
     /// Show unread counts: on the tray icon, the dock/taskbar badge, the window
     /// title and in the app's own account lists (issue #100). Notifications are
     /// unaffected. On by default.
@@ -161,6 +167,7 @@ impl Default for Settings {
             hide_app_banner: true,
             page_overlays: true,
             sidebar_resize: false,
+            idb_probe_workaround: false,
             show_unread_counts: true,
             show_profile_picker: false,
             sleep_idle_hours: 0,
@@ -603,6 +610,7 @@ mod tests {
         assert!(!s.custom_icon);
         assert!(!s.auto_extract_zips);
         assert!(!s.sidebar_resize, "the chat list divider is opt-in");
+        assert!(!s.idb_probe_workaround, "the IndexedDB probe workaround is opt-in");
         let blank = Settings {
             download_dir: Some("  ".into()),
             ..Settings::default()
