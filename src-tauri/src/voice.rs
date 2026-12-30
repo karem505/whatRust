@@ -1,8 +1,8 @@
 //! Transcribes a voice message with a program the user already has (whisper.cpp,
 //! transcribe.cpp, a script of their own). Off by default.
 //!
-//! `voice-transcribe.js` decodes the message in the page, which already holds it
-//! decrypted, and sends it here as a 16 kHz mono WAV. whatRust writes it to a
+//! `voice-transcribe.js` reads the audio from the page's <audio> element, decodes
+//! it in the page, and sends it here as a 16 kHz mono WAV. whatRust writes it to a
 //! private temporary folder, runs the command saved in Settings on it and hands
 //! the text back. whatRust itself sends nothing over the network.
 //!

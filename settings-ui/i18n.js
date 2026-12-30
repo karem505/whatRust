@@ -13,7 +13,7 @@
   var EN = {
     // voice message transcription
     "Transcrever mensagens de voz": "Transcribe voice messages",
-    "Adiciona Transcrever ao menu das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Adds Transcribe to the menu of voice messages, using a program installed on this computer. Applies after restarting whatRust.",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Shows a Transcribe button beside voice messages, using a program installed on this computer. Applies after restarting whatRust.",
     "Comando de transcrição": "Transcription command",
     "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     // titles
@@ -373,7 +373,7 @@
   var ES = {
     // voice message transcription
     "Transcrever mensagens de voz": "Transcribir mensajes de voz",
-    "Adiciona Transcrever ao menu das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Añade Transcribir al menú de los mensajes de voz, con un programa instalado en este equipo. Se aplica al reiniciar whatRust.",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Muestra un botón Transcribir junto a los mensajes de voz, con un programa instalado en este equipo. Se aplica al reiniciar whatRust.",
     "Comando de transcrição": "Comando de transcripción",
     "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     "whatRust — Configurações": "whatRust — Configuración",
@@ -715,7 +715,7 @@
   var AR = {
     // voice message transcription
     "Transcrever mensagens de voz": "تحويل الرسائل الصوتية إلى نص",
-    "Adiciona Transcrever ao menu das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "يضيف «تحويل إلى نص» إلى قائمة الرسائل الصوتية، باستخدام برنامج مثبت على هذا الكمبيوتر. يسري بعد إعادة تشغيل whatRust.",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "يعرض زر «تحويل إلى نص» بجانب الرسائل الصوتية، باستخدام برنامج مثبت على هذا الكمبيوتر. يسري بعد إعادة تشغيل whatRust.",
     "Comando de transcrição": "أمر التحويل إلى نص",
     "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     "whatRust — Configurações": "whatRust — الإعدادات",
@@ -1056,7 +1056,7 @@
   var ID = {
     // voice message transcription
     "Transcrever mensagens de voz": "Transkripsikan pesan suara",
-    "Adiciona Transcrever ao menu das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Menambahkan Transkripsikan ke menu pesan suara, dengan program yang terpasang di komputer ini. Berlaku setelah whatRust dimulai ulang.",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Menampilkan tombol Transkripsikan di samping pesan suara, dengan program yang terpasang di komputer ini. Berlaku setelah whatRust dimulai ulang.",
     "Comando de transcrição": "Perintah transkripsi",
     "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     "whatRust — Configurações": "whatRust — Pengaturan",
@@ -1397,7 +1397,7 @@
   var TR = {
     // voice message transcription
     "Transcrever mensagens de voz": "Sesli mesajları yazıya dök",
-    "Adiciona Transcrever ao menu das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Sesli mesajların menüsüne, bu bilgisayarda kurulu bir programı kullanan Yazıya dök seçeneğini ekler. whatRust yeniden başlatıldığında geçerli olur.",
+    "Mostra um botão Transcrever ao lado das mensagens de voz, usando um programa instalado neste computador. Vale ao reiniciar o whatRust.": "Sesli mesajların yanında, bu bilgisayarda kurulu bir programı kullanan Yazıya dök düğmesini gösterir. whatRust yeniden başlatıldığında geçerli olur.",
     "Comando de transcrição": "Yazıya dökme komutu",
     "whisper-cli -m model.bin -l auto -nt -np -f {input}": "whisper-cli -m model.bin -l auto -nt -np -f {input}",
     // titles

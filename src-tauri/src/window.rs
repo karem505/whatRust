@@ -64,7 +64,7 @@ const BRIDGE_JS: &str = include_str!("../resources/bridge.js");
 const UPSELL_JS: &str = include_str!("../resources/upsell.js");
 /// Draggable divider between WhatsApp's chat list and conversation pane.
 const SIDEBAR_RESIZE_JS: &str = include_str!("../resources/sidebar-resize.js");
-/// Adds Transcribe to the menu of a voice message (voice.rs).
+/// Shows a floating Transcribe button beside voice messages (voice.rs).
 const VOICE_JS: &str = include_str!("../resources/voice-transcribe.js");
 /// Opens (or closes) the privacy blur panel in an account page (privacy.js).
 #[cfg(windows)]
