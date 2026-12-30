@@ -12,13 +12,13 @@
   // hooks the MIT-licensed "Privacy Extension for WhatsApp Web" by Lukas
   // Lenhardt maintains) and, for photos, the profile-picture CDN host.
   var GROUPS = [
-    { id: "chat", label: function () { return L("Todas as mensagens da conversa", "All messages in chat", "Sohbetteki tüm mesajlar"); }, amt: true, sel: ["#main [data-id]", "div._amk4 > ._amk6", "div._amk4 ._am2s"] },
-    { id: "preview", label: function () { return L("Prévia das últimas mensagens", "Last message previews", "Son mesaj önizlemeleri"); }, amt: true, sel: ["#pane-side [data-testid='cell-frame-secondary']", "#pane-side [role='listitem'] div[role='gridcell']:nth-child(2) > div:nth-child(2)", "div._ak8k"] },
-    { id: "media", label: function () { return L("Prévia de mídia", "Media previews", "Medya önizlemeleri"); }, amt: true, sel: ["#main [data-id] img", "#main [data-id] video", "#main [data-id] canvas", "#main [data-id] [style*='background-image']", "div._ahy5 > div", "div._ak4o", "div._aju3 ._agtn > div", "div.xz9dduz > div:first-child", "div._ajwt > div:first-child > div:nth-child(2) > div", "div._ak3i"] },
+    { id: "chat", label: function () { return L("Todas as mensagens da conversa", "All messages in chat", "Sohbetteki tüm mesajlar"); }, amt: true, sel: ["#main [data-id]", "[data-id]", "div._amk4 > ._amk6", "div._amk4 ._am2s"] },
+    { id: "preview", label: function () { return L("Prévia das últimas mensagens", "Last message previews", "Son mesaj önizlemeleri"); }, amt: true, sel: ["[data-testid='cell-frame-secondary']", "#pane-side [data-testid='cell-frame-secondary']", "#pane-side [role='listitem'] div[role='gridcell']:nth-child(2) > div:nth-child(2)", "div._ak8k"] },
+    { id: "media", label: function () { return L("Prévia de mídia", "Media previews", "Medya önizlemeleri"); }, amt: true, sel: ["[data-id] img", "[data-id] video", "#main [data-id] img", "#main [data-id] video", "#main [data-id] canvas", "#main [data-id] [style*='background-image']", "div._ahy5 > div", "div._ak4o", "div._aju3 ._agtn > div", "div.xz9dduz > div:first-child", "div._ajwt > div:first-child > div:nth-child(2) > div", "div._ak3i"] },
     { id: "gallery", label: function () { return L("Galeria de mídia", "Media gallery", "Medya galerisi"); }, amt: true, sel: ["[data-animate-media-viewer] img", "[data-animate-media-viewer] video", "[role='dialog'] img", "[role='dialog'] video", "div._ajuf._ajuh._ajug > div", "div.x1conndi", "div.x4t2iug", "div._ak15 > ._ahwq"] },
-    { id: "input", label: function () { return L("Campo de texto", "Text input", "Metin girişi"); }, amt: false, sel: ["#main footer [contenteditable]", "div._ak1l", "div._ak1r", "div._ajwt [contenteditable]"] },
-    { id: "avatars", label: function () { return L("Fotos de perfil", "Profile pictures", "Profil fotoğrafları"); }, amt: true, sel: ["#pane-side img", "#main header img", "#side header img", "img[src*='pps.whatsapp.net']", "[role='listitem'] ._ak8h", "[role='dialog'] ._ak8h", "div[role='button'][class=''] ._ak8h", "header > div[role='button']:first-child > div", "div._amk4 > div[role='button']", "div._ahz2", "div._ak4m", "div.overlay ._ak8h"] },
-    { id: "names", label: function () { return L("Nomes de grupos e contatos", "Group and contact names", "Grup ve kişi adları"); }, amt: true, sel: ["#pane-side [data-testid='cell-frame-title']", "#main header span[dir='auto']", "#main [data-id] [data-testid='author']", "[role='listitem'] ._ak8q", "[role='listitem'] ._am_2", "div[role='button'][class=''] ._ak8q", "[role='dialog'] ._ak8q", "[role='dialog'] div.copyable-text", "div._ahxj", "div._ahz1", "div.overlay ._ak8q", "div._ak1d > div:first-child > div:first-child > :not(:first-child)"] }
+    { id: "input", label: function () { return L("Campo de texto", "Text input", "Metin girişi"); }, amt: false, sel: ["footer [contenteditable]", "[contenteditable][role='textbox']", "#main footer [contenteditable]", "div._ak1l", "div._ak1r", "div._ajwt [contenteditable]"] },
+    { id: "avatars", label: function () { return L("Fotos de perfil", "Profile pictures", "Profil fotoğrafları"); }, amt: true, sel: ["[data-testid='cell-frame'] img", "#pane-side img", "#main header img", "#side header img", "img[src*='pps.whatsapp.net']", "[role='listitem'] ._ak8h", "[role='dialog'] ._ak8h", "div[role='button'][class=''] ._ak8h", "header > div[role='button']:first-child > div", "div._amk4 > div[role='button']", "div._ahz2", "div._ak4m", "div.overlay ._ak8h"] },
+    { id: "names", label: function () { return L("Nomes de grupos e contatos", "Group and contact names", "Grup ve kişi adları"); }, amt: true, sel: ["[data-testid='cell-frame-title']", "[data-testid='cell-frame-label']", "#pane-side [data-testid='cell-frame-title']", "#main header span[dir='auto']", "#main [data-id] [data-testid='author']", "[role='listitem'] ._ak8q", "[role='listitem'] ._am_2", "div[role='button'][class=''] ._ak8q", "[role='dialog'] ._ak8q", "[role='dialog'] div.copyable-text", "div._ahxj", "div._ahz1", "div.overlay ._ak8q", "div._ak1d > div:first-child > div:first-child > :not(:first-child)"] }
   ];
   var DEFAULTS = {
     // Off until the user turns it on: an update must never blur anyone's chats.
@@ -31,6 +31,7 @@
     }
   };
   var cfg = load(), idleTimer = 0, styleEl, panel, panelRoot, syncs = [];
+  function blurOn() { return cfg.on; }
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function merge(base, over) {
@@ -61,12 +62,65 @@
       out.push("html[data-wr-idle='on'] #app{filter:blur(" + num(cfg.idle.amt, 1, 40) + "px)!important}");
     return out.join("\n");
   }
+  // Inline tagging layer: WhatsApp Web's current page
+  // can drop or ignore our injected <style>, which left every group clear
+  // even with the panel on. Tagging matched elements and setting the
+  // filter inline cannot be ignored that way; a MutationObserver keeps
+  // newly rendered chats/messages tagged as WhatsApp re-renders.
+  var hovered = null, tagTimer = 0;
+  function groupAmt(g) { return g.amt ? num(cfg.g[g.id].amt, 1, 40) : 6; }
+  function clearTag(el) {
+    if (el.style && el.style.removeProperty) el.style.removeProperty("filter");
+    if (el.removeAttribute) el.removeAttribute("data-wr-blur");
+  }
+  function tagBlur() {
+    if (!document.querySelectorAll) return;
+    var tagged = document.querySelectorAll("[data-wr-blur]");
+    if (!blurOn()) { tagged.forEach(clearTag); hovered = null; return; }
+    var keep = new Set();
+    GROUPS.forEach(function (g) {
+      if (!cfg.g[g.id].on) return;
+      g.sel.forEach(function (sel) {
+        var found;
+        try { found = document.querySelectorAll(sel); } catch (e) { return; }
+        found.forEach(function (el) {
+          if (!el.style || !el.style.setProperty) return;
+          keep.add(el);
+          el.setAttribute("data-wr-blur", g.id);
+          if (el !== hovered && !cfg.unblurHover)
+            el.style.setProperty("filter", "blur(" + groupAmt(g) + "px)", "important");
+          else
+            el.style.setProperty("filter", "none", "important");
+        });
+      });
+    });
+    tagged.forEach(function (el) { if (!keep.has(el)) clearTag(el); });
+  }
+  function scheduleTag() {
+    clearTimeout(tagTimer);
+    tagTimer = setTimeout(tagBlur, 250);
+  }
+  document.addEventListener("mouseover", function (e) {
+    var el = e.target && e.target.closest ? e.target.closest("[data-wr-blur]") : null;
+    if (el === hovered) return;
+    if (hovered) scheduleTag();
+    hovered = el;
+    if (hovered && hovered.style && hovered.style.setProperty)
+      hovered.style.setProperty("filter", "none", "important");
+  }, true);
+  document.addEventListener("mouseout", function (e) {
+    if (!hovered) return;
+    if (e.relatedTarget && hovered.contains && hovered.contains(e.relatedTarget)) return;
+    hovered = null;
+    scheduleTag();
+  }, true);
   function apply() {
     var root = document.documentElement;
-    if (!styleEl) { styleEl = document.createElement("style"); styleEl.id = STYLE_ID; (document.head || root).appendChild(styleEl); }
+    if (!styleEl) { styleEl = document.createElement("style"); styleEl.id = STYLE_ID; }
+    if (styleEl.isConnected === false || !styleEl.parentNode) (document.head || root).appendChild(styleEl);
     styleEl.textContent = css();
-    root.setAttribute("data-wr-privacy", cfg.on ? "on" : "off");
-    armIdle(); save();
+    root.setAttribute("data-wr-privacy", blurOn() ? "on" : "off");
+    armIdle(); save(); tagBlur();
   }
 
   // Idle blur: any input resets the timer; after `secs` without input, blur #app.
@@ -155,7 +209,7 @@
     // and the sender's photo follow the matching groups.
     mask: function (title, options) {
       options = options || {};
-      if (!cfg.on || !cfg.notif) return { title: title, options: options };
+      if (!blurOn() || !cfg.notif) return { title: title, options: options };
       var o = {};
       Object.keys(options).forEach(function (k) { o[k] = options[k]; });
       var hideText = cfg.g.chat.on || cfg.g.preview.on;
@@ -171,7 +225,11 @@
     if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
     if (e.code === "KeyP") { e.preventDefault(); e.stopPropagation(); togglePanel(); }
   }, true);
-  function init() { build(); apply(); }
+  function init() {
+    build(); apply();
+    if (typeof MutationObserver !== "undefined" && document.documentElement)
+      new MutationObserver(scheduleTag).observe(document.documentElement, { childList: true, subtree: true });
+  }
   // WebView2 runs init scripts before the parser creates <html>, so
   // documentElement can still be null here: waiting only on a non-null
   // documentElement skipped init() for good and the saved blur never applied
