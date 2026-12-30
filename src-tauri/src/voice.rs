@@ -21,8 +21,7 @@ use tauri::{AppHandle, Webview};
 pub const COMMAND_MAX_CHARS: usize = 4096;
 const INPUT: &str = "{input}";
 const OUTPUT: &str = "{output}";
-const MAX_WAV_BYTES: usize = 32 * 1024 * 1024;
-const MAX_WAV_B64: usize = MAX_WAV_BYTES.div_ceil(3) * 4;
+const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const POLL: Duration = Duration::from_millis(50);
@@ -145,11 +144,15 @@ fn read_text(source: impl Read) -> String {
     String::from_utf8_lossy(&bytes).trim().to_string()
 }
 
-fn run(words: &[String], timeout: Duration) -> Result<String, Failure> {
+fn run(words: &[String], wav: Option<&[u8]>, timeout: Duration) -> Result<String, Failure> {
     let mut command = Command::new(&words[0]);
     command
         .args(&words[1..])
-        .stdin(Stdio::null())
+        .stdin(if wav.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(target_os = "linux")]
@@ -167,6 +170,15 @@ fn run(words: &[String], timeout: Duration) -> Result<String, Failure> {
     }
     let mut child = command.spawn().map_err(|_| Failure::Start)?;
     let stdout = child.stdout.take().ok_or(Failure::Start)?;
+    let writer = if let Some(audio) = wav {
+        let mut stdin = child.stdin.take().ok_or(Failure::Start)?;
+        let audio = audio.to_vec();
+        Some(std::thread::spawn(move || {
+            let _ = std::io::Write::write_all(&mut stdin, &audio);
+        }))
+    } else {
+        None
+    };
     let reader = std::thread::spawn(move || {
         let mut stdout = stdout;
         let text = read_text(&mut stdout);
@@ -177,6 +189,9 @@ fn run(words: &[String], timeout: Duration) -> Result<String, Failure> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => {
+                if let Some(writer) = writer {
+                    let _ = writer.join();
+                }
                 return reader.join().map_err(|_| Failure::Exit);
             }
             Ok(Some(_)) => return Err(Failure::Exit),
@@ -192,12 +207,17 @@ fn run(words: &[String], timeout: Duration) -> Result<String, Failure> {
 }
 
 fn transcribe(words: &[String], wav: &[u8], timeout: Duration) -> Result<String, Failure> {
+    let uses_output = words.iter().any(|w| w.contains(OUTPUT));
+    let uses_input = words.iter().any(|w| w.contains(INPUT));
+    if !uses_input && !uses_output {
+        return run(words, Some(wav), timeout);
+    }
     let workspace = Workspace::create().map_err(|_| Failure::Start)?;
     let input = workspace.0.join("voice.wav");
     let output = workspace.0.join("transcript.txt");
     std::fs::write(&input, wav).map_err(|_| Failure::Start)?;
-    let printed = run(&fill(words, &input, &output), timeout)?;
-    if words.iter().any(|w| w.contains(OUTPUT)) {
+    let printed = run(&fill(words, &input, &output), None, timeout)?;
+    if uses_output {
         let file = std::fs::File::open(&output).map_err(|_| Failure::Exit)?;
         return Ok(read_text(file));
     }
@@ -210,7 +230,7 @@ fn transcribe(words: &[String], wav: &[u8], timeout: Duration) -> Result<String,
 pub async fn transcribe_voice(
     window: Webview,
     app: AppHandle,
-    wav: String,
+    wav: Vec<u8>,
 ) -> Result<String, String> {
     crate::integration::remote(&window)?;
     crate::lock::require_unlocked(&app)?;
@@ -223,12 +243,13 @@ pub async fn transcribe_voice(
     }
     let words = parse_command(&settings.transcribe_command)
         .ok_or_else(|| tr("Informe um comando de transcrição válido.").into_owned())?;
-    if wav.len() > MAX_WAV_B64 {
+    if wav.len() > MAX_AUDIO_BYTES {
         return Err("too large".into());
     }
-    let audio = crate::notif_icon::base64_decode(&wav)
-        .filter(|bytes| is_wav(bytes))
-        .ok_or("not a wav")?;
+    let audio = wav;
+    if !is_wav(&audio) {
+        return Err("not a wav".into());
+    }
     let running =
         Running::claim().ok_or_else(|| tr("Já há uma transcrição em andamento.").into_owned())?;
     let size = audio.len();
@@ -366,7 +387,7 @@ mod tests {
             Err(Failure::Exit)
         );
         assert_eq!(
-            run(&words(&["sleep", "30"]), Duration::from_millis(200)),
+            run(&words(&["sleep", "30"]), None, Duration::from_millis(200)),
             Err(Failure::Timeout)
         );
     }

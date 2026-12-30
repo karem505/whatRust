@@ -166,13 +166,8 @@
     return view.buffer;
   }
 
-  function toBase64(buffer) {
-    return new Promise(function (resolve, reject) {
-      var reader = new FileReader();
-      reader.onload = function () { resolve(reader.result.slice(reader.result.indexOf(",") + 1)); };
-      reader.onerror = function () { reject(failure("decode")); };
-      reader.readAsDataURL(new Blob([buffer]));
-    });
+  function toBytes(buffer) {
+    return Array.from(new Uint8Array(buffer));
   }
 
   function transcribe() {
@@ -182,8 +177,7 @@
     return message.audio
       .then(decode)
       .then(encodeWav)
-      .then(toBase64)
-      .then(function (wav) { return window.__TAURI__.core.invoke("transcribe_voice", { wav: wav }); })
+      .then(function (wav) { return window.__TAURI__.core.invoke("transcribe_voice", { wav: toBytes(wav) }); })
       .then(function (text) {
         busy = false;
         showText(text);
