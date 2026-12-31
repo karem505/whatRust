@@ -23,7 +23,9 @@ eq(comboToAccelerator(M({ shift: true }), "Digit1"), "Shift+1", "Shift+Digit1 st
 eq(comboToAccelerator(M({ meta: true }), "KeyK"), "Super+K", "Meta+K -> Super+K");
 eq(comboToAccelerator(M({ ctrl: true, alt: true, shift: true }), "KeyP"), "CmdOrCtrl+Alt+Shift+P", "modifier order");
 eq(comboToAccelerator(M({ ctrl: true }), "ArrowUp"), "CmdOrCtrl+Up", "Ctrl+ArrowUp -> CmdOrCtrl+Up");
-eq(comboToAccelerator(M(), "Comma"), null, "unmapped key -> null");
+eq(comboToAccelerator(M({ ctrl: true }), "Comma"), "CmdOrCtrl+Comma", "Ctrl+Comma -> CmdOrCtrl+Comma");
+eq(comboToAccelerator(M({ ctrl: true }), "Tab"), "CmdOrCtrl+Tab", "Ctrl+Tab -> CmdOrCtrl+Tab");
+eq(comboToAccelerator(M(), "IntlRo"), null, "unmapped key -> null");
 
 eq(toDisplay("CmdOrCtrl+Shift+W"), "Cmd/Ctrl+Shift+W", "display shows Cmd/Ctrl");
 eq(fromDisplay("Cmd/Ctrl+Shift+W"), "CmdOrCtrl+Shift+W", "save converts back to CmdOrCtrl");

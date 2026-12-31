@@ -190,3 +190,20 @@ select option { background: var(--bg); color: var(--fg); }
 .issues-form { margin-top: 20px; padding: 16px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .issue-field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .issue-field textarea { width: 100%; resize: vertical; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: transparent; color: inherit; font: inherit; }
+
+/* Settings -> Hotkeys (issue #287) */
+.shortcut-group-title { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+.shortcut-list .shortcut-row { min-height: 64px; padding: 10px 0; gap: 12px; }
+.shortcut-list .shortcut-row .hotkey-row { justify-content: flex-end; }
+.shortcut-list .shortcut-row input { width: 150px; }
+.shortcut-list .shortcut-row button { padding: 7px 12px; }
+.shortcut-input { cursor: pointer; }
+.wayland-commands { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.wayland-command { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wayland-command code { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--hover); padding: 6px 8px; border-radius: 6px; user-select: all; }
+.wayland-command button { padding: 6px 12px; }
+.shortcut-reference { margin-top: 24px; border-top: 1px solid var(--border); padding-top: 12px; }
+.shortcut-reference summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.reference-table { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.reference-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 13px; }
+.reference-row code { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--hover); padding: 2px 6px; border-radius: 4px; }

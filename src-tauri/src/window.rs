@@ -162,6 +162,12 @@ macro_rules! account_webview {
                 media_volume(crate::settings::load($app).notification_volume),
                 media_volume(crate::settings::load($app).call_volume)
             ))
+            // Issue #287: configurable in-app shortcuts. Settings → Hotkeys
+            // updates this live through `apply_shortcuts_all`.
+            .initialization_script(format!(
+                "window.__whatrustShortcuts={};",
+                crate::settings::shortcuts_json(&crate::settings::load($app))
+            ))
             .initialization_script(include_str!("../resources/integration.js"))
             .initialization_script(BRIDGE_JS)
             // Opt-in: block only automatic page chimes, not native OS notifications.
@@ -2196,6 +2202,39 @@ pub fn toggle_decision(active_visible: Option<bool>) -> ToggleAct {
         Some(true) => ToggleAct::Hide,
         _ => ToggleAct::Show,
     }
+}
+
+/// Push the current in-app shortcut map into every open account webview.
+pub fn apply_shortcuts_all(app: &AppHandle, s: &crate::settings::Settings) {
+    let json = crate::settings::shortcuts_json(s);
+    let script = format!("window.__whatrustSetShortcuts&&window.__whatrustSetShortcuts({json})");
+    for (label, view) in app.webviews() {
+        if crate::accounts::id_from_label(&label).is_some() {
+            let _ = view.eval(&script);
+        }
+    }
+}
+
+/// Open Settings and scroll/focus a section (used by the in-app shortcuts).
+pub fn open_settings_section(app: &AppHandle, section: &str) {
+    open_settings_window(app);
+    let app = app.clone();
+    let section = section.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        let ui = app.clone();
+        let section_json =
+            serde_json::to_string(&section).unwrap_or_else(|_| "\"sec-atalhos\"".into());
+        let _ = app.run_on_main_thread(move || {
+            for (label, view) in ui.webviews() {
+                if label == "settings" || label.starts_with("shell-") {
+                    let _ = view.eval(format!(
+                        "(function(){{var e=document.getElementById({section_json});if(e)e.scrollIntoView({{block:'start'}});}})()"
+                    ));
+                }
+            }
+        });
+    });
 }
 
 /// Flip the privacy blur in every account webview (not settings/lock).

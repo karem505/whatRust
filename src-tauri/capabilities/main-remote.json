@@ -17,6 +17,7 @@
     "allow-switcher-accounts",
     "allow-switch-account",
     "allow-zoom-step",
+    "allow-shortcut-action",
     "allow-paste-clipboard",
     "notification:allow-is-permission-granted",
     "allow-integration-state",

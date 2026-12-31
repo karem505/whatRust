@@ -117,6 +117,14 @@ pub fn run() {
                 // so neither can bypass the app lock.
                 if args.iter().any(|a| a == "--settings") {
                     window::open_settings_window(app);
+                } else if args.iter().any(|a| a == "--lock") {
+                    if crate::applock::load(app).is_active() {
+                        lock::lock_now(app);
+                    }
+                } else if args.iter().any(|a| a == "--dnd") {
+                    let _ = settings::toggle_dnd(app);
+                } else if args.iter().any(|a| a == "--blur") {
+                    window::toggle_privacy_blur(app);
                 } else if args.iter().any(|a| a == "--toggle") {
                     window::toggle_active(app);
                 } else if let Some(link) = links::link_from_args(&args) {
@@ -187,11 +195,22 @@ pub fn run() {
                         // this won't fire — use `whatrust --toggle` via an OS shortcut.
                         if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                             let s = settings::load(app);
-                            let is_blur = settings::is_blur_shortcut(&s, shortcut);
-                            if is_blur {
-                                window::toggle_privacy_blur(app);
-                            } else {
-                                window::toggle_active(app);
+                            match settings::global_shortcut_action(&s, shortcut) {
+                                Some(settings::GlobalShortcutAction::Toggle) => {
+                                    window::toggle_active(app);
+                                }
+                                Some(settings::GlobalShortcutAction::Blur) => {
+                                    window::toggle_privacy_blur(app);
+                                }
+                                Some(settings::GlobalShortcutAction::Lock) => {
+                                    if crate::applock::load(app).is_active() {
+                                        lock::lock_now(app);
+                                    }
+                                }
+                                Some(settings::GlobalShortcutAction::Dnd) => {
+                                    let _ = settings::toggle_dnd(app);
+                                }
+                                None => {}
                             }
                         }
                     })
@@ -239,6 +258,7 @@ pub fn run() {
             commands::switcher_accounts,
             commands::switch_account,
             commands::zoom_step,
+            commands::shortcut_action,
             clipboard::paste_clipboard,
             commands::get_settings,
             commands::set_settings,
@@ -324,6 +344,10 @@ pub fn run() {
             unread::set_show(s.show_unread_counts);
             let args: Vec<String> = std::env::args().collect();
             let start_hidden = settings::start_hidden(s.start_minimized, &args);
+            if !smoke_mode && args.iter().any(|a| a == "--dnd") {
+                s.quiet_hours = !s.quiet_hours;
+                settings::save(handle, &s)?;
+            }
 
             // Load accounts (seeds a single `default` on first run / corrupt file).
             let mut f = accounts::load(handle);
@@ -423,16 +447,24 @@ pub fn run() {
             // avoids waiting on the Windows UI loop while it is being created.
             let startup_handle = handle.clone();
             let open_settings = !start_hidden && args.iter().any(|a| a == "--settings");
+            let cli_blur = !smoke_mode && args.iter().any(|a| a == "--blur");
+            let cli_lock = !smoke_mode && args.iter().any(|a| a == "--lock");
+            let cli_lock_active = lock_cfg.is_active();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 let ui_handle = startup_handle.clone();
                 let _ = startup_handle.run_on_main_thread(move || {
                     tray::rebuild_menu(&ui_handle);
                     let _ = settings::apply(&ui_handle, &s);
+                    if cli_blur {
+                        window::toggle_privacy_blur(&ui_handle);
+                    }
                     if lock_on_launch && !start_hidden {
                         lock::show_lock_window(&ui_handle);
                     } else if open_settings {
                         window::open_settings_window(&ui_handle);
+                    } else if cli_lock && cli_lock_active {
+                        lock::lock_now(&ui_handle);
                     }
                 });
             });

@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const LANGS = ["pt-BR", "en", "es", "ar", "id", "tr"];
-const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
+const BOOLS = ["close_to_tray", "start_minimized", "autostart", "notifications", "notification_sound", "suppress_web_notification_sounds", "hotkey_enabled", "blur_hotkey_enabled", "lock_hotkey_enabled", "dnd_hotkey_enabled", "menu_bar_icon", "menubar_only", "hide_dock_icon", "notify_when_focused", "notify_active_chat", "respect_muted", "quiet_hours", "single_window", "auto_update_check", "auto_update_install", "hide_app_banner", "page_overlays", "sidebar_resize", "show_unread_counts", "show_profile_picker", "auto_extract_zips"];
 const ZOOM_DEFAULT = 1;
 const SINGLE_WINDOW_SUBTITLE = "Uma janela com um seletor de contas; as contas ocultas continuam conectadas. Requer reiniciar o whatRust.";
 
@@ -233,6 +233,10 @@ async function load() {
   }
   document.getElementById("hotkey").value = window.HotkeyFmt.toDisplay(s.hotkey || "CmdOrCtrl+Shift+W");
   document.getElementById("blur_hotkey").value = window.HotkeyFmt.toDisplay(s.blur_hotkey || "CmdOrCtrl+Shift+B");
+  document.getElementById("lock_hotkey").value = window.HotkeyFmt.toDisplay(s.lock_hotkey || "CmdOrCtrl+Shift+L");
+  document.getElementById("dnd_hotkey").value = window.HotkeyFmt.toDisplay(s.dnd_hotkey || "CmdOrCtrl+Shift+D");
+  document.getElementById("wayland_note").hidden = !s.wayland;
+  loadShortcuts(s);
   selectNearestZoom(Number.isFinite(s.zoom) ? s.zoom : ZOOM_DEFAULT);
   const lang = LANGS.includes(s.language) ? s.language : "en";
   document.getElementById("language").value = lang;
@@ -299,6 +303,14 @@ async function save() {
   const hk = window.HotkeyFmt.fromDisplay(document.getElementById("hotkey").value.trim());
   s.hotkey = hk || "CmdOrCtrl+Shift+W";
   s.blur_hotkey = window.HotkeyFmt.fromDisplay(document.getElementById("blur_hotkey").value.trim()) || "CmdOrCtrl+Shift+B";
+  s.lock_hotkey = window.HotkeyFmt.fromDisplay(document.getElementById("lock_hotkey").value.trim()) || "CmdOrCtrl+Shift+L";
+  s.dnd_hotkey = window.HotkeyFmt.fromDisplay(document.getElementById("dnd_hotkey").value.trim()) || "CmdOrCtrl+Shift+D";
+  s.shortcuts = {};
+  document.querySelectorAll(".shortcut-map-input").forEach((input) => {
+    const display = input.value.trim();
+    s.shortcuts[input.dataset.action] = display ? window.HotkeyFmt.fromDisplay(display) : "";
+  });
+  updateConflictWarnings();
   s.zoom = parseFloat(document.getElementById("zoom").value) || ZOOM_DEFAULT;
   s.theme = document.getElementById("theme").value || "system";
   s.title_bar = document.getElementById("title_bar").value || "auto";
@@ -684,8 +696,35 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("new_account_name").addEventListener("keydown", (e) => {
     if (e.key === "Enter") addAccount();
   });
-  document.getElementById("record_hotkey").addEventListener("click", () => toggleRecording("hotkey", "record_hotkey"));
-  document.getElementById("record_blur_hotkey").addEventListener("click", () => toggleRecording("blur_hotkey", "record_blur_hotkey"));
+  document.querySelectorAll(".shortcut-record").forEach((btn) => {
+    btn.addEventListener("click", () => toggleRecording(btn.dataset.input, btn.dataset.btn));
+  });
+  document.querySelectorAll(".shortcut-input").forEach((input) => {
+    input.addEventListener("click", () => {
+      if (recordingHotkey) return;
+      const btn = document.querySelector(`.shortcut-record[data-input="${input.id}"]`);
+      if (btn) toggleRecording(input.id, btn.id);
+    });
+    input.addEventListener("change", updateConflictWarnings);
+  });
+  for (const id of ["hotkey_enabled", "blur_hotkey_enabled", "lock_hotkey_enabled", "dnd_hotkey_enabled"]) {
+    document.getElementById(id).addEventListener("change", updateConflictWarnings);
+  }
+  document.querySelectorAll(".shortcut-reset").forEach((btn) => {
+    btn.addEventListener("click", () => resetShortcut(btn.dataset.action));
+  });
+  document.querySelectorAll(".shortcut-clear").forEach((btn) => {
+    btn.addEventListener("click", () => clearShortcut(btn.dataset.action));
+  });
+  document.querySelectorAll(".copy-command").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(btn.dataset.copy);
+      } catch (err) {}
+      btn.textContent = t("Copiado");
+      setTimeout(() => { btn.textContent = t("Copiar"); }, 1500);
+    });
+  });
   document.getElementById("choose_download_dir").addEventListener("click", chooseDownloadDir);
   document.getElementById("reset_download_dir").addEventListener("click", resetDownloadDir);
   document.getElementById("choose_notification_sound").addEventListener("click", chooseNotificationSound);
@@ -823,6 +862,83 @@ function wireLock() {
   document.getElementById("idle_min").addEventListener("change", () => saveLockOptions().catch(reportLockOptionFailure));
 }
 
+// --- Hotkeys section (issue #287) ---
+
+const GLOBAL_ENABLE = {
+  hotkey: "hotkey_enabled",
+  blur_hotkey: "blur_hotkey_enabled",
+  lock_hotkey: "lock_hotkey_enabled",
+  dnd_hotkey: "dnd_hotkey_enabled",
+};
+
+function canonicalAccel(text) {
+  const raw = window.HotkeyFmt.fromDisplay(String(text || "").trim());
+  if (!raw) return "";
+  const parts = raw.split("+").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return raw.toLowerCase();
+  const key = parts.pop().toLowerCase();
+  const mods = parts.map((m) => {
+    const l = m.toLowerCase();
+    if (l === "ctrl" || l === "control") return "cmdorctrl";
+    if (l === "command" || l === "cmd" || l === "meta") return "super";
+    if (l === "option") return "alt";
+    return l;
+  });
+  return [...new Set(mods)].sort().join("+") + "+" + key;
+}
+
+function loadShortcuts(s) {
+  const map = s.shortcuts || {};
+  document.querySelectorAll(".shortcut-map-input").forEach((input) => {
+    const action = input.dataset.action;
+    const value = Object.prototype.hasOwnProperty.call(map, action) ? map[action] : input.dataset.default;
+    input.value = value ? window.HotkeyFmt.toDisplay(value) : "";
+  });
+  updateConflictWarnings();
+}
+
+function resetShortcut(action) {
+  const input = document.querySelector(`.shortcut-map-input[data-action="${action}"]`);
+  if (!input) return;
+  input.value = window.HotkeyFmt.toDisplay(input.dataset.default || "");
+  updateConflictWarnings();
+}
+
+function clearShortcut(action) {
+  const input = document.querySelector(`.shortcut-map-input[data-action="${action}"]`);
+  if (!input) return;
+  input.value = "";
+  updateConflictWarnings();
+}
+
+function updateConflictWarnings() {
+  const warning = document.getElementById("hotkey_conflicts");
+  if (!warning) return;
+  const entries = [];
+  document.querySelectorAll(".shortcut-input").forEach((input) => {
+    const enableId = GLOBAL_ENABLE[input.id];
+    if (enableId) {
+      const toggle = document.getElementById(enableId);
+      if (toggle && !toggle.checked) return;
+    }
+    const canon = canonicalAccel(input.value);
+    if (!canon) return;
+    const row = input.closest(".row");
+    const label = row && row.querySelector(".row-title") ? row.querySelector(".row-title").textContent.trim() : input.id;
+    entries.push({ canon, label });
+  });
+  const messages = [];
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      if (entries[i].canon === entries[j].canon) {
+        messages.push(t("Conflito: {0} e {1} usam o mesmo atalho.", [entries[i].label, entries[j].label]));
+      }
+    }
+  }
+  warning.textContent = messages.join(" ");
+  warning.hidden = messages.length === 0;
+}
+
 // --- Shortcut recorder ---
 
 let recordingHotkey = false;
@@ -864,6 +980,7 @@ function onRecordKeydown(e) {
   }
   document.getElementById(recordInputId).value = window.HotkeyFmt.toDisplay(accel);
   setHotkeyHint("");
+  updateConflictWarnings();
   stopRecording(false);
 }
 

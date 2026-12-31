@@ -74,44 +74,176 @@
     return Promise.resolve();
   }
 
+  // Configurable in-app shortcuts (issue #287). Settings → Hotkeys persists
+  // this map; window.rs injects the initial value and pushes live updates via
+  // window.__whatrustSetShortcuts. Empty string disables an action.
+  var DEFAULT_SHORTCUTS = {
+    privacy_blur_panel: "CmdOrCtrl+Shift+P",
+    zoom_in: "CmdOrCtrl+=",
+    zoom_out: "CmdOrCtrl+-",
+    zoom_reset: "CmdOrCtrl+0",
+    account_1: "CmdOrCtrl+1", account_2: "CmdOrCtrl+2", account_3: "CmdOrCtrl+3",
+    account_4: "CmdOrCtrl+4", account_5: "CmdOrCtrl+5", account_6: "CmdOrCtrl+6",
+    account_7: "CmdOrCtrl+7", account_8: "CmdOrCtrl+8", account_9: "CmdOrCtrl+9",
+    lock_app: "CmdOrCtrl+Shift+L",
+    toggle_dnd: "CmdOrCtrl+Shift+D",
+    open_settings: "CmdOrCtrl+Comma",
+    hotkeys_reference: "CmdOrCtrl+Slash",
+    reload_account: "CmdOrCtrl+R",
+    quit_app: "CmdOrCtrl+Q",
+    next_account: "CmdOrCtrl+Tab",
+    prev_account: "CmdOrCtrl+Shift+Tab",
+    add_account: "CmdOrCtrl+Shift+N",
+    next_unread: "Alt+Shift+Down"
+  };
+  var SHORTCUT_ORDER = Object.keys(DEFAULT_SHORTCUTS);
+  var shortcuts = Object.assign({}, DEFAULT_SHORTCUTS);
+  var lastShortcutObject = null;
+  function setShortcuts(next) {
+    var out = Object.assign({}, DEFAULT_SHORTCUTS);
+    if (next && typeof next === "object") {
+      Object.keys(out).forEach(function (k) {
+        if (Object.prototype.hasOwnProperty.call(next, k) && typeof next[k] === "string") out[k] = next[k];
+      });
+    }
+    shortcuts = out;
+    lastShortcutObject = next || null;
+    try { window.__whatrustShortcuts = out; } catch (e) {}
+  }
+  window.__whatrustSetShortcuts = setShortcuts;
+  if (window.__whatrustShortcuts) setShortcuts(window.__whatrustShortcuts);
+
   // Zoom shortcuts: Ctrl (Cmd on macOS) with + / - / 0, and Ctrl+wheel. The page
   // only names the action; Rust steps the saved zoom and applies it to every
   // account (zoom_step). Native webview zoom is switched off in window.rs, so
   // there is no second zoom to fight with. Only exact modifier combos are taken
   // (never Alt/AltGr, never mid-composition), everything else reaches WhatsApp.
-  var IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
-  function zoomKeyAction(e) {
-    if (e.isComposing || e.keyCode === 229 || e.altKey) return null;
-    if (!(IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return null;
-    var k = e.key, c = e.code;
-    if (k === "+" || k === "=" || c === "NumpadAdd") return "in";
-    if (!e.shiftKey && (k === "-" || c === "NumpadSubtract")) return "out";
-    if (!e.shiftKey && (k === "0" || c === "Numpad0")) return "reset";
-    return null;
+  var IS_MAC = /Mac|iPhone|iPad/.test((typeof navigator !== "undefined" && navigator.platform) || "");
+  function parseAccel(accel) {
+    if (!accel || !String(accel).trim()) return null;
+    var parts = String(accel).replace(/Cmd\s*\/\s*Ctrl/gi, "CmdOrCtrl").split("+")
+      .map(function (p) { return p.trim(); }).filter(Boolean);
+    if (!parts.length) return null;
+    var key = parts.pop();
+    var out = { key: key, ctrl: false, meta: false, alt: false, shift: false };
+    for (var i = 0; i < parts.length; i++) {
+      var m = parts[i].toLowerCase();
+      if (m === "cmdorctrl" || m === "commandorcontrol" || m === "commandorctrl") {
+        if (IS_MAC) out.meta = true; else out.ctrl = true;
+      } else if (m === "cmd" || m === "command" || m === "super" || m === "meta") out.meta = true;
+      else if (m === "ctrl" || m === "control") out.ctrl = true;
+      else if (m === "alt" || m === "option") out.alt = true;
+      else if (m === "shift") out.shift = true;
+    }
+    return out;
   }
-  window.addEventListener("keydown", function (e) {
-    if (e.defaultPrevented) return;
-    var action = zoomKeyAction(e);
-    if (!action) return;
-    e.preventDefault();
-    e.stopPropagation();
-    invoke("zoom_step", { action: action });
-  }, true);
-  // Ctrl+1..9 (Cmd on macOS) opens the Nth account, like browser tabs. Only
-  // with more than one account; otherwise the keys reach WhatsApp untouched.
-  function accountKeyIndex(e) {
-    if (e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey) return -1;
-    if (!(IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return -1;
-    var m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || "");
-    return m ? Number(m[1]) - 1 : -1;
+  function isEqualToken(t) { return t === "=" || t === "Equal" || t === "Plus"; }
+  function keyMatches(e, token) {
+    var t = String(token || "").toUpperCase(), k = String(e.key || ""), c = String(e.code || "");
+    if (isEqualToken(token)) return k === "=" || k === "+" || c === "Equal" || c === "NumpadAdd" || k === "Add";
+    if (token === "-" || t === "MINUS") return k === "-" || c === "Minus" || c === "NumpadSubtract" || k === "Subtract";
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(t)) return c === token || k.toUpperCase() === t;
+    if (/^[A-Z]$/.test(t)) return c === "Key" + t || k.toUpperCase() === t;
+    if (/^[0-9]$/.test(t)) return c === "Digit" + t || c === "Numpad" + t || k === t;
+    switch (t) {
+      case "UP": case "ARROWUP": return c === "ArrowUp" || k === "ArrowUp";
+      case "DOWN": case "ARROWDOWN": return c === "ArrowDown" || k === "ArrowDown";
+      case "LEFT": case "ARROWLEFT": return c === "ArrowLeft" || k === "ArrowLeft";
+      case "RIGHT": case "ARROWRIGHT": return c === "ArrowRight" || k === "ArrowRight";
+      case "SPACE": return c === "Space" || k === " ";
+      case "COMMA": return c === "Comma" || k === ",";
+      case "PERIOD": return c === "Period" || c === "NumpadDecimal" || k === "." || k === "Decimal";
+      case "SLASH": return c === "Slash" || c === "NumpadDivide" || k === "/" || k === "Divide" || k === "?";
+      case "BACKSLASH": return c === "Backslash" || k === "\\";
+      case "TAB": return c === "Tab" || k === "Tab";
+      case "ENTER": case "RETURN": return c === "Enter" || c === "NumpadEnter" || k === "Enter";
+      case "ESCAPE": case "ESC": return c === "Escape" || k === "Escape" || k === "Esc";
+      case "BACKSPACE": return c === "Backspace" || k === "Backspace";
+      case "DELETE": return c === "Delete" || k === "Delete";
+      case "INSERT": return c === "Insert" || k === "Insert";
+      case "HOME": return c === "Home" || k === "Home";
+      case "END": return c === "End" || k === "End";
+      case "PAGEUP": return c === "PageUp" || k === "PageUp";
+      case "PAGEDOWN": return c === "PageDown" || k === "PageDown";
+      case "BRACKETLEFT": return c === "BracketLeft" || k === "[";
+      case "BRACKETRIGHT": return c === "BracketRight" || k === "]";
+      case "SEMICOLON": return c === "Semicolon" || k === ";";
+      case "QUOTE": return c === "Quote" || k === "'";
+      case "BACKQUOTE": return c === "Backquote" || k === "`";
+      default: return c === token || k.toUpperCase() === t;
+    }
   }
-  window.addEventListener("keydown", function (e) {
-    if (e.defaultPrevented) return;
-    var i = accountKeyIndex(e);
-    if (i < 0) return;
-    invoke("switcher_accounts").then(function (list) {
-      if (Array.isArray(list) && list.length > 1 && list[i]) invoke("switch_account", { id: list[i].id });
+  function matchesAccel(e, accel) {
+    if (e.isComposing || e.keyCode === 229) return false;
+    var p = parseAccel(accel);
+    if (!p) return false;
+    if (!!e.altKey !== p.alt || !!e.ctrlKey !== p.ctrl || !!e.metaKey !== p.meta) return false;
+    var shift = !!e.shiftKey;
+    if (shift !== p.shift) {
+      // Ctrl+= also accepts Ctrl++ (i.e. Shift+= on US layouts), like before.
+      var plusAlias = isEqualToken(p.key) && (e.key === "+" || e.key === "Add") && !p.shift;
+      if (!plusAlias) return false;
+    }
+    return keyMatches(e, p.key);
+  }
+  function switchRelative(mode) {
+    Promise.all([invoke("switcher_accounts"), invoke("integration_state")]).then(function (res) {
+      var state = res[1] || {};
+      var list = Array.isArray(res[0]) ? res[0] : (Array.isArray(state.accounts) ? state.accounts : []);
+      if (!Array.isArray(list) || list.length <= 1) return;
+      var curId = state.current_id || state.currentId || state.active_id || state.activeId || state.current;
+      var cur = -1;
+      if (curId) for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === curId) { cur = i; break; }
+      var target = null;
+      if (mode === "next_account") target = list[cur < 0 ? 1 % list.length : (cur + 1) % list.length];
+      else if (mode === "prev_account") target = list[cur < 0 ? list.length - 1 : (cur - 1 + list.length) % list.length];
+      else if (mode === "next_unread") {
+        for (var n = 1; n <= list.length; n++) {
+          var cand = list[(cur + n + list.length) % list.length];
+          if (cand && Number(cand.unread) > 0) { target = cand; break; }
+        }
+      }
+      if (target && target.id) invoke("switch_account", { id: target.id });
     });
+  }
+  function runShortcut(action, e) {
+    if (action === "zoom_in" || action === "zoom_out" || action === "zoom_reset") {
+      e.preventDefault(); e.stopPropagation();
+      invoke("zoom_step", { action: action === "zoom_in" ? "in" : action === "zoom_out" ? "out" : "reset" });
+      return true;
+    }
+    var acct = /^account_([1-9])$/.exec(action);
+    if (acct) {
+      var idx = Number(acct[1]) - 1;
+      invoke("switcher_accounts").then(function (list) {
+        if (Array.isArray(list) && list.length > 1 && list[idx]) invoke("switch_account", { id: list[idx].id });
+      });
+      return true;
+    }
+    if (action === "privacy_blur_panel") return false; // privacy.js owns the panel
+    if (action === "next_account" || action === "prev_account" || action === "next_unread") {
+      e.preventDefault(); e.stopPropagation();
+      switchRelative(action);
+      return true;
+    }
+    if (action === "lock_app" || action === "toggle_dnd" || action === "open_settings" ||
+        action === "hotkeys_reference" || action === "reload_account" || action === "quit_app" ||
+        action === "add_account") {
+      e.preventDefault(); e.stopPropagation();
+      invoke("shortcut_action", { action: action });
+      return true;
+    }
+    return false;
+  }
+  window.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented) return;
+    if (window.__whatrustShortcuts && window.__whatrustShortcuts !== lastShortcutObject) {
+      setShortcuts(window.__whatrustShortcuts);
+    }
+    for (var i = 0; i < SHORTCUT_ORDER.length; i++) {
+      var action = SHORTCUT_ORDER[i];
+      if (matchesAccel(e, shortcuts[action]) && runShortcut(action, e)) return;
+    }
   }, true);
   // A wheel notch, or a trackpad pinch (a burst of ctrl+wheel events), moves one
   // level: deltas accumulate to a threshold, then a short cooldown swallows the
