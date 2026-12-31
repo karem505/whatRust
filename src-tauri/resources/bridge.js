@@ -577,9 +577,24 @@
         var masked = privacyMask(title, options);
         title = masked.title; options = masked.options || {};
         notePath("page registration.showNotification()");
+        var id = "n" + (++notifSeq);
+        if (activeNotifs) {
+          var pending = {
+            _id: id,
+            title: title,
+            body: options.body || "",
+            onclick: null,
+            onclose: null,
+            _listeners: { click: [], close: [] },
+          };
+          activeNotifs.set(id, pending);
+          while (activeNotifs.size > 100) activeNotifs.delete(activeNotifs.keys().next().value);
+        }
         // Route through nativeNotify so the service-worker path shares the same de-dup
         // window as window.Notification (an alert that fires on both paths shows once).
-        nativeNotify(title, options.body, options.icon);
+        if (!nativeNotify(title, options.body, options.icon, id) && activeNotifs) {
+          activeNotifs.delete(id);
+        }
         // Real API resolves Promise<undefined>; match it so callers awaiting it don't break.
         return Promise.resolve();
       };

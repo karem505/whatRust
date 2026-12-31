@@ -1,6 +1,6 @@
 //! Account-scoped delivery policy and bounded, content-free session diagnostics.
 use crate::i18n::{tr, trf};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{
@@ -57,12 +57,16 @@ struct Inner {
     #[cfg(windows)]
     toasts: HashMap<String, windows::UI::Notifications::ToastNotification>,
     #[cfg(target_os = "linux")]
-    linux_actions: VecDeque<(u32, LinuxAction)>,
+    linux_actions: VecDeque<(u32, ClickAction)>,
+    #[cfg(target_os = "macos")]
+    mac_actions: VecDeque<(String, ClickAction)>,
 }
 
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LinuxAction {
+/// Where a notification click should take the user. Serialized into macOS
+/// notification metadata and the Windows toast closure, so every platform
+/// follows the same focus, account and chat path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+struct ClickAction {
     notice_id: Option<String>,
     account: Option<String>,
     page_id: Option<String>,
@@ -218,7 +222,7 @@ impl Recent {
         }
     }
     #[cfg(target_os = "linux")]
-    fn track_linux(&self, notif_id: u32, action: LinuxAction) {
+    fn track_linux(&self, notif_id: u32, action: ClickAction) {
         let mut inner = crate::lock::guard(&self.inner);
         inner.linux_actions.retain(|(id, _)| *id != notif_id);
         inner.linux_actions.push_back((notif_id, action));
@@ -227,13 +231,28 @@ impl Recent {
         }
     }
     #[cfg(target_os = "linux")]
-    fn take_linux(&self, notif_id: u32) -> Option<LinuxAction> {
+    fn take_linux(&self, notif_id: u32) -> Option<ClickAction> {
         let mut inner = crate::lock::guard(&self.inner);
         let pos = inner
             .linux_actions
             .iter()
             .position(|(id, _)| *id == notif_id)?;
         inner.linux_actions.remove(pos).map(|(_, a)| a)
+    }
+    #[cfg(target_os = "macos")]
+    fn track_mac(&self, key: String, action: ClickAction) {
+        let mut inner = crate::lock::guard(&self.inner);
+        inner.mac_actions.retain(|(id, _)| *id != key);
+        inner.mac_actions.push_back((key, action));
+        while inner.mac_actions.len() > 100 {
+            inner.mac_actions.pop_front();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    fn take_mac(&self, key: &str) -> Option<ClickAction> {
+        let mut inner = crate::lock::guard(&self.inner);
+        let pos = inner.mac_actions.iter().position(|(id, _)| id == key)?;
+        inner.mac_actions.remove(pos).map(|(_, a)| a)
     }
 }
 
@@ -361,8 +380,6 @@ pub fn from_event(
     muted: Option<bool>,
     page_id: Option<&str>,
 ) {
-    #[cfg(not(target_os = "linux"))]
-    let _ = page_id;
     #[cfg(windows)]
     let focused = crate::sessions::account_focused(app, label);
     #[cfg(not(windows))]
@@ -407,20 +424,25 @@ pub fn from_event(
     let body: String = body.chars().take(4096).collect();
     let title = attributed_title(app, label, &title);
     let icon = icon.and_then(|b64| crate::notif_icon::store(app, b64));
+    let click = ClickAction {
+        notice_id: Some(id.clone()),
+        account: Some(label.into()),
+        page_id: page_id.map(str::to_string),
+        open_updates: false,
+    };
     #[cfg(windows)]
     windows_toast(
         app,
         &title,
         &body,
         icon,
-        Some(label.into()),
+        Some(click),
         Some(Delivery {
             label: label.into(),
             id,
             identity: identity.into(),
             native: source == Source::WebView2,
         }),
-        false,
     );
     #[cfg(target_os = "linux")]
     {
@@ -428,18 +450,7 @@ pub fn from_event(
             label,
             &id,
             identity,
-            os_notify(
-                app,
-                &title,
-                &body,
-                icon.as_deref(),
-                LinuxAction {
-                    notice_id: Some(id.clone()),
-                    account: Some(label.into()),
-                    page_id: page_id.map(str::to_string),
-                    open_updates: false,
-                },
-            ),
+            os_notify(app, &title, &body, icon.as_deref(), Some(click)),
         );
     }
     #[cfg(target_os = "macos")]
@@ -448,8 +459,61 @@ pub fn from_event(
             label,
             &id,
             identity,
-            os_notify(app, &title, &body, icon.as_deref()),
+            os_notify(app, &title, &body, icon.as_deref(), click),
         );
+    }
+}
+
+/// Apply a notification click on the UI thread: app lock first, then update
+/// settings or switch/focus the originating account and open its chat.
+fn dispatch_click(app: &AppHandle, action: ClickAction) {
+    if let Some(ref notice_id) = action.notice_id {
+        app.state::<Recent>().lifecycle(notice_id, "activated");
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !crate::lock::is_unlocked(&handle) {
+            crate::lock::show_lock_window(&handle);
+            return;
+        }
+        if action.open_updates {
+            crate::update_service::open_updates(&handle);
+            return;
+        }
+        if let Some(label) = action.account {
+            crate::window::show_account_on_main(&handle, &label);
+            if let Some(page_id) = action.page_id {
+                forward_page_click(&handle, &label, &page_id);
+            }
+        } else {
+            crate::window::show_main(&handle);
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn dispatch_click_or_main(app: &AppHandle, action: Option<ClickAction>) {
+    if let Some(action) = action {
+        dispatch_click(app, action);
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !crate::lock::is_unlocked(&handle) {
+            crate::lock::show_lock_window(&handle);
+        } else {
+            crate::window::show_main(&handle);
+        }
+    });
+}
+
+fn forward_page_click(app: &AppHandle, label: &str, page_id: &str) {
+    if let Some(view) = app.get_webview(label) {
+        if let Ok(arg) = serde_json::to_string(page_id) {
+            let _ = view.eval(format!(
+                "window.__whatrustNotifClick&&window.__whatrustNotifClick({arg})"
+            ));
+        }
     }
 }
 fn attributed_title(app: &AppHandle, label: &str, title: &str) -> String {
@@ -540,61 +604,9 @@ pub fn show(app: &AppHandle, title: &str, body: &str) {
     show_with_icon(app, title, body, None);
 }
 
-/// A notice about an app update. On Windows and Linux, invoking the notification
-/// opens Settings → Updates; on macOS the notification plugin has no click
-/// callback, so there the tray item "Update to X" leads to the same page.
+/// A notice about an app update. Invoking the notification opens
+/// Settings → Updates on every desktop platform.
 pub fn show_update(app: &AppHandle, title: &str, body: &str) {
-    if !crate::lock::is_unlocked(app) {
-        return;
-    }
-    #[cfg(windows)]
-    windows_toast(app, title, body, None, None, None, true);
-    #[cfg(target_os = "linux")]
-    {
-        let _ = os_notify(
-            app,
-            title,
-            body,
-            None,
-            LinuxAction {
-                notice_id: None,
-                account: None,
-                page_id: None,
-                open_updates: true,
-            },
-        );
-    }
-    #[cfg(target_os = "macos")]
-    show(app, title, body);
-}
-pub fn show_for_account(app: &AppHandle, label: &str, title: &str, body: &str) {
-    if !crate::lock::is_unlocked(app) {
-        return;
-    }
-    #[cfg(windows)]
-    windows_toast(app, title, body, None, Some(label.into()), None, false);
-    #[cfg(target_os = "linux")]
-    {
-        let _ = os_notify(
-            app,
-            title,
-            body,
-            None,
-            LinuxAction {
-                notice_id: None,
-                account: Some(label.into()),
-                page_id: None,
-                open_updates: false,
-            },
-        );
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = label;
-        show(app, title, body);
-    }
-}
-pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) {
     if !crate::lock::is_unlocked(app) {
         return;
     }
@@ -603,10 +615,12 @@ pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Pa
         app,
         title,
         body,
-        icon.map(Path::to_path_buf),
         None,
+        Some(ClickAction {
+            open_updates: true,
+            ..Default::default()
+        }),
         None,
-        false,
     );
     #[cfg(target_os = "linux")]
     {
@@ -614,18 +628,83 @@ pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Pa
             app,
             title,
             body,
-            icon,
-            LinuxAction {
-                notice_id: None,
-                account: None,
-                page_id: None,
-                open_updates: false,
-            },
+            None,
+            Some(ClickAction {
+                open_updates: true,
+                ..Default::default()
+            }),
         );
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = os_notify(app, title, body, icon);
+        let _ = os_notify(
+            app,
+            title,
+            body,
+            None,
+            ClickAction {
+                open_updates: true,
+                ..Default::default()
+            },
+        );
+    }
+}
+pub fn show_for_account(app: &AppHandle, label: &str, title: &str, body: &str) {
+    if !crate::lock::is_unlocked(app) {
+        return;
+    }
+    #[cfg(windows)]
+    windows_toast(
+        app,
+        title,
+        body,
+        None,
+        Some(ClickAction {
+            account: Some(label.into()),
+            ..Default::default()
+        }),
+        None,
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let _ = os_notify(
+            app,
+            title,
+            body,
+            None,
+            Some(ClickAction {
+                account: Some(label.into()),
+                ..Default::default()
+            }),
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = os_notify(
+            app,
+            title,
+            body,
+            None,
+            ClickAction {
+                account: Some(label.into()),
+                ..Default::default()
+            },
+        );
+    }
+}
+pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) {
+    if !crate::lock::is_unlocked(app) {
+        return;
+    }
+    #[cfg(windows)]
+    windows_toast(app, title, body, icon.map(Path::to_path_buf), None, None);
+    #[cfg(target_os = "linux")]
+    {
+        let _ = os_notify(app, title, body, icon, None);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = os_notify(app, title, body, icon, ClickAction::default());
     }
 }
 
@@ -657,7 +736,7 @@ fn os_notify(
     title: &str,
     body: &str,
     icon: Option<&Path>,
-    action: LinuxAction,
+    action: Option<ClickAction>,
 ) -> bool {
     use zbus::zvariant::Value;
     let conn = match linux_notification_connection(app) {
@@ -698,7 +777,9 @@ fn os_notify(
     );
     match reply.and_then(|m| m.body().deserialize::<u32>()) {
         Ok(id) => {
-            app.state::<Recent>().track_linux(id, action);
+            if let Some(action) = action {
+                app.state::<Recent>().track_linux(id, action);
+            }
             true
         }
         Err(e) => {
@@ -781,32 +862,7 @@ fn linux_notification_connection(app: &AppHandle) -> zbus::Result<zbus::blocking
                     let Some(target) = listener_app.state::<Recent>().take_linux(id) else {
                         continue;
                     };
-                    if let Some(ref notice_id) = target.notice_id {
-                        listener_app
-                            .state::<Recent>()
-                            .lifecycle(notice_id, "activated");
-                    }
-                    let handle = listener_app.clone();
-                    let _ = listener_app.run_on_main_thread(move || {
-                        if !crate::lock::is_unlocked(&handle) {
-                            crate::lock::show_lock_window(&handle);
-                        } else if target.open_updates {
-                            crate::update_service::open_updates(&handle);
-                        } else if let Some(label) = target.account {
-                            crate::window::show_account(&handle, &label);
-                            if let Some(page_id) = target.page_id {
-                                if let Some(view) = handle.get_webview(&label) {
-                                    if let Ok(arg) = serde_json::to_string(&page_id) {
-                                        let _ = view.eval(format!(
-                                            "window.__whatrustNotifClick&&window.__whatrustNotifClick({arg})"
-                                        ));
-                                    }
-                                }
-                            }
-                        } else {
-                            crate::window::show_main(&handle);
-                        }
-                    });
+                    dispatch_click(&listener_app, target);
                 }
                 Some("NotificationClosed") => {
                     let Ok((id, _reason)) = msg.body().deserialize::<(u32, u32)>() else {
@@ -828,15 +884,181 @@ fn linux_notification_connection(app: &AppHandle) -> zbus::Result<zbus::blocking
     Ok(conn)
 }
 
-/// macOS: the notification plugin.
+/// macOS: custom NSUserNotification delivery so the notification click carries
+/// the same account/page target as Linux and Windows. The notification plugin
+/// version pinned in the lockfile has no click callback on macOS.
 #[cfg(target_os = "macos")]
-fn os_notify(app: &AppHandle, title: &str, body: &str, icon: Option<&Path>) -> bool {
-    use tauri_plugin_notification::NotificationExt;
-    let mut b = app.notification().builder().title(title).body(body);
-    if let Some(p) = icon {
-        b = b.icon(p.to_string_lossy());
+static MAC_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+objc2::define_class!(
+    // SAFETY: NSObject has no subclassing requirements; the class only adds
+    // delegate methods and stores no instance variables.
+    #[unsafe(super(objc2_foundation::NSObject))]
+    #[name = "WhatRustNotificationDelegate"]
+    struct MacNotificationDelegate;
+
+    impl MacNotificationDelegate {
+        #[unsafe(method(userNotificationCenter:shouldPresentNotification:))]
+        fn should_present(
+            &self,
+            _center: *mut objc2::runtime::AnyObject,
+            _notification: *mut objc2::runtime::AnyObject,
+        ) -> bool {
+            true
+        }
+
+        #[unsafe(method(userNotificationCenter:didActivateNotification:))]
+        fn did_activate(
+            &self,
+            _center: *mut objc2::runtime::AnyObject,
+            notification: *mut objc2::runtime::AnyObject,
+        ) {
+            // SAFETY: AppKit passes a live NSUserNotification for the callback.
+            unsafe { mac_notification_activated(notification) };
+        }
+
+        #[unsafe(method(userNotificationCenter:didDismissNotification:))]
+        fn did_dismiss(
+            &self,
+            _center: *mut objc2::runtime::AnyObject,
+            notification: *mut objc2::runtime::AnyObject,
+        ) {
+            // SAFETY: AppKit passes a live NSUserNotification for the callback.
+            unsafe { mac_notification_dismissed(notification) };
+        }
     }
-    b.show().is_ok()
+);
+
+#[cfg(target_os = "macos")]
+impl MacNotificationDelegate {
+    fn create() -> objc2::rc::Retained<Self> {
+        use objc2::{AnyThread, ClassType, DefinedClass};
+        let this = Self::alloc().set_ivars(());
+        // SAFETY: NSObject's init has no extra requirements for an ivar-less subclass.
+        unsafe { objc2::msg_send![super(this), init] }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn install_mac_delegate() {
+    use objc2::runtime::{AnyClass, AnyObject};
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: NSUserNotificationCenter is a system singleton and the delegate
+        // is leaked for process lifetime because AppKit stores it unretained.
+        unsafe {
+            let Some(center_class) = AnyClass::get(c"NSUserNotificationCenter") else {
+                return;
+            };
+            let center: *mut AnyObject =
+                objc2::msg_send![center_class, defaultUserNotificationCenter];
+            if center.is_null() {
+                return;
+            }
+            let delegate = MacNotificationDelegate::create();
+            let _: () = objc2::msg_send![center, setDelegate: &*delegate];
+            std::mem::forget(delegate);
+        }
+    });
+}
+
+/// Install the macOS notification click delegate during app setup.
+#[cfg(target_os = "macos")]
+pub fn setup_mac(app: &AppHandle) {
+    let _ = MAC_APP.set(app.clone());
+    install_mac_delegate();
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn mac_notification_key(notification: *mut objc2::runtime::AnyObject) -> Option<String> {
+    if notification.is_null() {
+        return None;
+    }
+    let identifier: *mut objc2_foundation::NSString =
+        unsafe { objc2::msg_send![notification, identifier] };
+    if identifier.is_null() {
+        return None;
+    }
+    Some(unsafe { &*identifier }.to_string())
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn mac_notification_activated(notification: *mut objc2::runtime::AnyObject) {
+    let Some(app) = MAC_APP.get() else {
+        return;
+    };
+    let Some(key) = (unsafe { mac_notification_key(notification) }) else {
+        return;
+    };
+    let action = app.state::<Recent>().take_mac(&key);
+    dispatch_click_or_main(app, action);
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn mac_notification_dismissed(notification: *mut objc2::runtime::AnyObject) {
+    let Some(app) = MAC_APP.get() else {
+        return;
+    };
+    let Some(key) = (unsafe { mac_notification_key(notification) }) else {
+        return;
+    };
+    if let Some(action) = app.state::<Recent>().take_mac(&key) {
+        if let Some(notice_id) = action.notice_id {
+            app.state::<Recent>().lifecycle(&notice_id, "dismissed");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn os_notify(
+    app: &AppHandle,
+    title: &str,
+    body: &str,
+    _icon: Option<&Path>,
+    action: ClickAction,
+) -> bool {
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+    setup_mac(app);
+    let key = action.notice_id.clone().unwrap_or_else(event_id);
+    app.state::<Recent>().track_mac(key.clone(), action);
+    let sent = unsafe {
+        let Some(notification_class) = AnyClass::get(c"NSUserNotification") else {
+            return false;
+        };
+        let Some(center_class) = AnyClass::get(c"NSUserNotificationCenter") else {
+            return false;
+        };
+        let allocated: *mut AnyObject = objc2::msg_send![notification_class, alloc];
+        if allocated.is_null() {
+            return false;
+        }
+        let notification: *mut AnyObject = objc2::msg_send![allocated, init];
+        if notification.is_null() {
+            let _: () = objc2::msg_send![allocated, release];
+            return false;
+        }
+        let title = NSString::from_str(title);
+        let body = NSString::from_str(body);
+        let identifier = NSString::from_str(&key);
+        let _: () = objc2::msg_send![notification, setTitle: &*title];
+        let _: () = objc2::msg_send![notification, setInformativeText: &*body];
+        let _: () = objc2::msg_send![notification, setIdentifier: &*identifier];
+        let center: *mut AnyObject = objc2::msg_send![center_class, defaultUserNotificationCenter];
+        if center.is_null() {
+            let _: () = objc2::msg_send![notification, release];
+            return false;
+        }
+        let _: () = objc2::msg_send![center, deliverNotification: notification];
+        let _: () = objc2::msg_send![notification, release];
+        true
+    };
+    if !sent {
+        app.state::<Recent>().take_mac(&key);
+    }
+    sent
 }
 #[derive(Clone)]
 #[cfg(windows)]
@@ -999,9 +1221,8 @@ fn windows_toast(
     title: &str,
     body: &str,
     icon: Option<std::path::PathBuf>,
-    account: Option<String>,
+    click: Option<ClickAction>,
     delivery: Option<Delivery>,
-    open_updates: bool,
 ) {
     use windows::{
         core::{IInspectable, HSTRING},
@@ -1059,23 +1280,17 @@ fn windows_toast(
                 ))?;
                 toast.SetGroup(&HSTRING::from("messages"))?;
             }
-            let click = app.clone();
-            let clicked = delivery.clone();
+            let clicked_app = app.clone();
+            let clicked_delivery = delivery.clone();
+            let clicked_action = click.clone();
             toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
                 move |_, _| {
-                    if let Some(d) = &clicked {
-                        click.state::<Recent>().lifecycle(&d.id, "activated");
+                    if let Some(d) = &clicked_delivery {
                         if d.native {
-                            crate::window::native_report(&click, &d.identity, "clicked");
+                            crate::window::native_report(&clicked_app, &d.identity, "clicked");
                         }
                     }
-                    if open_updates {
-                        crate::update_service::open_updates(&click);
-                    } else if let Some(label) = &account {
-                        crate::window::show_account(&click, label);
-                    } else {
-                        crate::window::show_main(&click);
-                    }
+                    dispatch_click(&clicked_app, clicked_action.clone().unwrap_or_default());
                     Ok(())
                 },
             ))?;
@@ -1364,7 +1579,7 @@ mod tests {
         for id in 1..=120 {
             recent.track_linux(
                 id,
-                LinuxAction {
+                ClickAction {
                     notice_id: Some(format!("event-{id}")),
                     account: Some("wa-default".into()),
                     page_id: Some(format!("n{id}")),
@@ -1382,7 +1597,7 @@ mod tests {
         // Re-using an id replaces the earlier target cleanly.
         recent.track_linux(
             50,
-            LinuxAction {
+            ClickAction {
                 notice_id: None,
                 account: None,
                 page_id: None,

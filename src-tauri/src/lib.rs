@@ -295,6 +295,8 @@ pub fn run() {
             // way to see notification failures on a Windows GUI build with no
             // console. See dlog.rs.
             dlog::init();
+            #[cfg(target_os = "macos")]
+            notify::setup_mac(handle);
             #[cfg(target_os = "linux")]
             dlog::log(&gpu::describe(&gpu::drm_cards(std::path::Path::new(
                 "/sys/class/drm",
