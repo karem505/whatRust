@@ -60,6 +60,11 @@ pub struct Settings {
     /// folder. Checked when saved and again before each download; a folder that
     /// has gone away or is no longer writable falls back to Downloads.
     pub download_dir: Option<String>,
+    /// Ask where to save each file with the system's Save As dialog (issue #289)
+    /// instead of saving straight into the download folder. Off by default on
+    /// Linux/macOS, where downloads were automatic; on Windows it is on by
+    /// default because that was already the behaviour there.
+    pub ask_where_to_save: bool,
     /// Extract a finished `.zip` download into the download folder and delete
     /// the archive (issue #160). Off by default.
     pub auto_extract_zips: bool,
@@ -148,6 +153,7 @@ impl Default for Settings {
             menu_bar_icon: true,
             language: crate::i18n::system_default().to_string(),
             download_dir: None,
+            ask_where_to_save: cfg!(windows),
             auto_extract_zips: false,
             custom_icon: false,
             proxy_mode: crate::proxy::MODE_OFF.to_string(),
@@ -602,6 +608,7 @@ mod tests {
         assert_eq!(s.download_dir, None);
         assert!(!s.custom_icon);
         assert!(!s.auto_extract_zips);
+        assert_eq!(s.ask_where_to_save, cfg!(windows));
         assert!(!s.sidebar_resize, "the chat list divider is opt-in");
         let blank = Settings {
             download_dir: Some("  ".into()),

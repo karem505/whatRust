@@ -244,6 +244,7 @@ pub fn run() {
             commands::set_settings,
             commands::open_settings,
             commands::pick_download_dir,
+            commands::open_download_folder,
             commands::pick_notification_sound,
             commands::choose_app_icon,
             commands::set_account_photo,

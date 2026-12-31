@@ -39,6 +39,7 @@ fn main() {
             "import_backup",
             "open_settings",
             "pick_download_dir",
+            "open_download_folder",
             "pick_notification_sound",
             "choose_app_icon",
             "reset_app_icon",

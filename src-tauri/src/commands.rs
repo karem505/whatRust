@@ -670,7 +670,10 @@ pub async fn pick_download_dir(
     lock::require_unlocked(&app)?;
     use tauri_plugin_dialog::DialogExt;
     let mut dialog = app.dialog().file().set_title(tr("Pasta de downloads"));
-    if let Some(dir) = app.path().download_dir().ok().filter(|d| d.is_dir()) {
+    let start =
+        crate::downloads::configured_dir(crate::settings::load(&app).download_dir.as_deref())
+            .or_else(|| app.path().download_dir().ok().filter(|d| d.is_dir()));
+    if let Some(dir) = start {
         dialog = dialog.set_directory(dir);
     }
     let Some(picked) = dialog.set_parent(&window.window()).blocking_pick_folder() else {
@@ -679,6 +682,23 @@ pub async fn pick_download_dir(
     let path = picked.into_path().map_err(|e| e.to_string())?;
     crate::downloads::validate_dir(&path)?;
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Open the configured download folder (or the system Downloads folder) in the
+/// system file manager (issue #289).
+#[tauri::command]
+pub fn open_download_folder(window: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+    if is_remote(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    let settings = crate::settings::load(&app);
+    let dir = crate::downloads::configured_dir(settings.download_dir.as_deref())
+        .or_else(|| app.path().download_dir().ok())
+        .filter(|d| d.is_dir())
+        .ok_or_else(|| tr("A pasta não existe.").into_owned())?;
+    crate::opener::open_file(&app, dir);
+    Ok(())
 }
 
 /// Ask for a notification sound file (Windows). Returns the chosen path, or
