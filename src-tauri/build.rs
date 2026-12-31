@@ -30,6 +30,7 @@ fn main() {
             "switcher_accounts",
             "switch_account",
             "zoom_step",
+            "shortcut_action",
             "paste_clipboard",
             // settings window
             "get_settings",

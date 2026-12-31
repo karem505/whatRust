@@ -166,10 +166,51 @@
       return { title: title, options: o };
     }
   };
+  function shortcutAccel() {
+    var map = window.__whatrustShortcuts;
+    if (map && typeof map === "object" && Object.prototype.hasOwnProperty.call(map, "privacy_blur_panel"))
+      return String(map.privacy_blur_panel || "");
+    return "CmdOrCtrl+Shift+P";
+  }
+  function matchesPanelShortcut(e) {
+    if (e.isComposing || e.keyCode === 229) return false;
+    var accel = shortcutAccel();
+    if (!accel.trim()) return false;
+    var isMac = /Mac|iPhone|iPad/.test((typeof navigator !== "undefined" && navigator.platform) || "");
+    var parts = accel.replace(/Cmd\s*\/\s*Ctrl/gi, "CmdOrCtrl").split("+").map(function (p) { return p.trim(); }).filter(Boolean);
+    var key = parts.pop();
+    var want = { ctrl: false, meta: false, alt: false, shift: false };
+    parts.forEach(function (part) {
+      var m = part.toLowerCase();
+      if (m === "cmdorctrl" || m === "commandorcontrol" || m === "commandorctrl") { if (isMac) want.meta = true; else want.ctrl = true; }
+      else if (m === "cmd" || m === "command" || m === "super" || m === "meta") want.meta = true;
+      else if (m === "ctrl" || m === "control") want.ctrl = true;
+      else if (m === "alt" || m === "option") want.alt = true;
+      else if (m === "shift") want.shift = true;
+    });
+    if (!!e.ctrlKey !== want.ctrl || !!e.metaKey !== want.meta || !!e.altKey !== want.alt || !!e.shiftKey !== want.shift) return false;
+    var t = String(key || "").toUpperCase();
+    if (/^[A-Z]$/.test(t)) return e.code === "Key" + t || String(e.key || "").toUpperCase() === t;
+    if (/^[0-9]$/.test(t)) return e.code === "Digit" + t || e.code === "Numpad" + t || String(e.key || "") === t;
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(t)) return e.code === key || String(e.key || "").toUpperCase() === t;
+    switch (t) {
+      case "SLASH": return e.code === "Slash" || e.key === "/" || e.key === "?";
+      case "COMMA": return e.code === "Comma" || e.key === ",";
+      case "PERIOD": return e.code === "Period" || e.key === ".";
+      case "MINUS": return e.code === "Minus" || e.key === "-";
+      case "EQUAL": return e.code === "Equal" || e.key === "=" || e.key === "+";
+      case "TAB": return e.code === "Tab" || e.key === "Tab";
+      case "SPACE": return e.code === "Space" || e.key === " ";
+      case "ARROWUP": case "UP": return e.code === "ArrowUp";
+      case "ARROWDOWN": case "DOWN": return e.code === "ArrowDown";
+      case "ARROWLEFT": case "LEFT": return e.code === "ArrowLeft";
+      case "ARROWRIGHT": case "RIGHT": return e.code === "ArrowRight";
+      default: return e.code === key || String(e.key || "").toUpperCase() === t;
+    }
+  }
   window.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && panel && !panel.hidden) { panel.hidden = true; return; }
-    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
-    if (e.code === "KeyP") { e.preventDefault(); e.stopPropagation(); togglePanel(); }
+    if (matchesPanelShortcut(e)) { e.preventDefault(); e.stopPropagation(); togglePanel(); }
   }, true);
   function init() { build(); apply(); }
   // WebView2 runs init scripts before the parser creates <html>, so

@@ -246,7 +246,9 @@
 
       <section class="group" id="sec-atalhos">
         <h2 class="group-title">Atalhos</h2>
-        <div class="boxed-list">
+
+        <h3 class="shortcut-group-title">Atalhos globais</h3>
+        <div class="boxed-list shortcut-list">
           <label class="row">
             <span class="row-text"><span class="row-title">Atalho para mostrar ou ocultar</span>
               <span class="row-subtitle">Uma combinação de teclas para mostrar ou ocultar o aplicativo</span></span>
@@ -255,25 +257,311 @@
           <div class="row">
             <span class="row-text"><span class="row-title">Atalho</span></span>
             <div class="hotkey-row">
-              <input type="text" id="hotkey" placeholder="Cmd/Ctrl+Shift+W" aria-label="Atalho" />
-              <button type="button" id="record_hotkey" class="secondary">Gravar</button>
+              <input type="text" id="hotkey" class="shortcut-input" aria-label="Atalho" />
+              <button type="button" id="record_hotkey" class="secondary shortcut-record" data-input="hotkey" data-btn="record_hotkey">Gravar</button>
             </div>
           </div>
           <label class="row">
             <span class="row-text"><span class="row-title">Atalho para desfocar</span>
-              <span class="row-subtitle">Liga ou desliga o desfoque de privacidade em todas as contas. Para escolher o que é desfocado, pressione Ctrl+Shift+P (⌘+Shift+P no Mac) numa janela do WhatsApp.</span></span>
+              <span class="row-subtitle">Liga ou desliga o desfoque de privacidade em todas as contas. Para escolher o que é desfocado, use o atalho do painel de desfoque numa janela do WhatsApp.</span></span>
             <input type="checkbox" class="switch" id="blur_hotkey_enabled" />
           </label>
           <div class="row">
             <span class="row-text"><span class="row-title">Atalho</span></span>
             <div class="hotkey-row">
-              <input type="text" id="blur_hotkey" placeholder="Cmd/Ctrl+Shift+B" aria-label="Atalho" />
-              <button type="button" id="record_blur_hotkey" class="secondary">Gravar</button>
+              <input type="text" id="blur_hotkey" class="shortcut-input" aria-label="Atalho" />
+              <button type="button" id="record_blur_hotkey" class="secondary shortcut-record" data-input="blur_hotkey" data-btn="record_blur_hotkey">Gravar</button>
+            </div>
+          </div>
+          <label class="row">
+            <span class="row-text"><span class="row-title">Atalho para bloquear o aplicativo</span>
+              <span class="row-subtitle">Bloqueia o aplicativo imediatamente em todas as contas.</span></span>
+            <input type="checkbox" class="switch" id="lock_hotkey_enabled" />
+          </label>
+          <div class="row">
+            <span class="row-text"><span class="row-title">Atalho</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="lock_hotkey" class="shortcut-input" aria-label="Atalho" />
+              <button type="button" id="record_lock_hotkey" class="secondary shortcut-record" data-input="lock_hotkey" data-btn="record_lock_hotkey">Gravar</button>
+            </div>
+          </div>
+          <label class="row">
+            <span class="row-text"><span class="row-title">Atalho para não perturbe</span>
+              <span class="row-subtitle">Liga ou desliga o modo Não perturbe.</span></span>
+            <input type="checkbox" class="switch" id="dnd_hotkey_enabled" />
+          </label>
+          <div class="row">
+            <span class="row-text"><span class="row-title">Atalho</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="dnd_hotkey" class="shortcut-input" aria-label="Atalho" />
+              <button type="button" id="record_dnd_hotkey" class="secondary shortcut-record" data-input="dnd_hotkey" data-btn="record_dnd_hotkey">Gravar</button>
             </div>
           </div>
         </div>
         <p id="hotkey_hint" class="hotkey-hint" hidden></p>
-        <p class="group-note">No Linux/Wayland, configure <code>whatrust --toggle</code> nos atalhos do sistema.</p>
+        <p class="group-note">Os atalhos globais funcionam mesmo com o whatRust em segundo plano.</p>
+
+        <div id="wayland_note" hidden>
+          <p class="group-note">No Linux/Wayland, configure os comandos abaixo nos atalhos do sistema:</p>
+          <div class="wayland-commands">
+            <div class="wayland-command"><code>whatrust --toggle</code><button type="button" class="secondary copy-command" data-copy="whatrust --toggle">Copiar</button></div>
+            <div class="wayland-command"><code>whatrust --lock</code><button type="button" class="secondary copy-command" data-copy="whatrust --lock">Copiar</button></div>
+            <div class="wayland-command"><code>whatrust --blur</code><button type="button" class="secondary copy-command" data-copy="whatrust --blur">Copiar</button></div>
+            <div class="wayland-command"><code>whatrust --dnd</code><button type="button" class="secondary copy-command" data-copy="whatrust --dnd">Copiar</button></div>
+          </div>
+          <p class="group-note">Copie o comando e cole-o em um atalho personalizado do ambiente Wayland.</p>
+        </div>
+
+        <h3 class="shortcut-group-title">Atalhos do aplicativo</h3>
+        <p class="group-note">Clique em um campo e pressione a combinação de teclas. Use Limpar para desativar um atalho.</p>
+        <p id="hotkey_conflicts" class="hotkey-hint" role="alert" hidden></p>
+        <div class="boxed-list shortcut-list" id="app_shortcuts">
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Desfoque de privacidade</span>
+              <span class="row-subtitle">Abre o painel de desfoque na janela do WhatsApp.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_privacy_blur_panel" class="shortcut-input shortcut-map-input" data-action="privacy_blur_panel" data-default="CmdOrCtrl+Shift+P" aria-label="Atalho" />
+              <button type="button" id="record_sc_privacy_blur_panel" class="secondary shortcut-record" data-input="sc_privacy_blur_panel" data-btn="record_sc_privacy_blur_panel">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="privacy_blur_panel">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="privacy_blur_panel">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Ampliar</span>
+              <span class="row-subtitle">Aumenta o tamanho do WhatsApp.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_zoom_in" class="shortcut-input shortcut-map-input" data-action="zoom_in" data-default="CmdOrCtrl+=" aria-label="Atalho" />
+              <button type="button" id="record_sc_zoom_in" class="secondary shortcut-record" data-input="sc_zoom_in" data-btn="record_sc_zoom_in">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="zoom_in">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="zoom_in">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Reduzir</span>
+              <span class="row-subtitle">Diminui o tamanho do WhatsApp.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_zoom_out" class="shortcut-input shortcut-map-input" data-action="zoom_out" data-default="CmdOrCtrl+-" aria-label="Atalho" />
+              <button type="button" id="record_sc_zoom_out" class="secondary shortcut-record" data-input="sc_zoom_out" data-btn="record_sc_zoom_out">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="zoom_out">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="zoom_out">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Tamanho padrão</span>
+              <span class="row-subtitle">Restaura o tamanho padrão do WhatsApp.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_zoom_reset" class="shortcut-input shortcut-map-input" data-action="zoom_reset" data-default="CmdOrCtrl+0" aria-label="Atalho" />
+              <button type="button" id="record_sc_zoom_reset" class="secondary shortcut-record" data-input="sc_zoom_reset" data-btn="record_sc_zoom_reset">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="zoom_reset">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="zoom_reset">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Próxima conta</span>
+              <span class="row-subtitle">Abre a próxima conta.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_next_account" class="shortcut-input shortcut-map-input" data-action="next_account" data-default="CmdOrCtrl+Tab" aria-label="Atalho" />
+              <button type="button" id="record_sc_next_account" class="secondary shortcut-record" data-input="sc_next_account" data-btn="record_sc_next_account">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="next_account">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="next_account">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta anterior</span>
+              <span class="row-subtitle">Abre a conta anterior.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_prev_account" class="shortcut-input shortcut-map-input" data-action="prev_account" data-default="CmdOrCtrl+Shift+Tab" aria-label="Atalho" />
+              <button type="button" id="record_sc_prev_account" class="secondary shortcut-record" data-input="sc_prev_account" data-btn="record_sc_prev_account">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="prev_account">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="prev_account">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Próxima conta com não lidas</span>
+              <span class="row-subtitle">Abre a próxima conta com conversas não lidas.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_next_unread" class="shortcut-input shortcut-map-input" data-action="next_unread" data-default="Alt+Shift+Down" aria-label="Atalho" />
+              <button type="button" id="record_sc_next_unread" class="secondary shortcut-record" data-input="sc_next_unread" data-btn="record_sc_next_unread">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="next_unread">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="next_unread">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Adicionar conta</span>
+              <span class="row-subtitle">Abre a tela de contas nas Configurações.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_add_account" class="shortcut-input shortcut-map-input" data-action="add_account" data-default="CmdOrCtrl+Shift+N" aria-label="Atalho" />
+              <button type="button" id="record_sc_add_account" class="secondary shortcut-record" data-input="sc_add_account" data-btn="record_sc_add_account">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="add_account">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="add_account">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Bloquear o aplicativo</span>
+              <span class="row-subtitle">Bloqueia o aplicativo agora.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_lock_app" class="shortcut-input shortcut-map-input" data-action="lock_app" data-default="CmdOrCtrl+Shift+L" aria-label="Atalho" />
+              <button type="button" id="record_sc_lock_app" class="secondary shortcut-record" data-input="sc_lock_app" data-btn="record_sc_lock_app">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="lock_app">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="lock_app">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Ativar ou desativar Não perturbe</span>
+              <span class="row-subtitle">Liga ou desliga o modo Não perturbe.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_toggle_dnd" class="shortcut-input shortcut-map-input" data-action="toggle_dnd" data-default="CmdOrCtrl+Shift+D" aria-label="Atalho" />
+              <button type="button" id="record_sc_toggle_dnd" class="secondary shortcut-record" data-input="sc_toggle_dnd" data-btn="record_sc_toggle_dnd">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="toggle_dnd">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="toggle_dnd">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Abrir Configurações</span>
+              <span class="row-subtitle">Abre as Configurações do whatRust.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_open_settings" class="shortcut-input shortcut-map-input" data-action="open_settings" data-default="CmdOrCtrl+Comma" aria-label="Atalho" />
+              <button type="button" id="record_sc_open_settings" class="secondary shortcut-record" data-input="sc_open_settings" data-btn="record_sc_open_settings">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="open_settings">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="open_settings">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Ver atalhos do WhatsApp Web</span>
+              <span class="row-subtitle">Rola até a referência de atalhos do WhatsApp Web.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_hotkeys_reference" class="shortcut-input shortcut-map-input" data-action="hotkeys_reference" data-default="CmdOrCtrl+Slash" aria-label="Atalho" />
+              <button type="button" id="record_sc_hotkeys_reference" class="secondary shortcut-record" data-input="sc_hotkeys_reference" data-btn="record_sc_hotkeys_reference">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="hotkeys_reference">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="hotkeys_reference">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Recarregar a conta</span>
+              <span class="row-subtitle">Recarrega a página do WhatsApp.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_reload_account" class="shortcut-input shortcut-map-input" data-action="reload_account" data-default="CmdOrCtrl+R" aria-label="Atalho" />
+              <button type="button" id="record_sc_reload_account" class="secondary shortcut-record" data-input="sc_reload_account" data-btn="record_sc_reload_account">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="reload_account">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="reload_account">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Sair do whatRust</span>
+              <span class="row-subtitle">Fecha o whatRust.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_quit_app" class="shortcut-input shortcut-map-input" data-action="quit_app" data-default="CmdOrCtrl+Q" aria-label="Atalho" />
+              <button type="button" id="record_sc_quit_app" class="secondary shortcut-record" data-input="sc_quit_app" data-btn="record_sc_quit_app">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="quit_app">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="quit_app">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 1</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_1" class="shortcut-input shortcut-map-input" data-action="account_1" data-default="CmdOrCtrl+1" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_1" class="secondary shortcut-record" data-input="sc_account_1" data-btn="record_sc_account_1">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_1">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_1">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 2</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_2" class="shortcut-input shortcut-map-input" data-action="account_2" data-default="CmdOrCtrl+2" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_2" class="secondary shortcut-record" data-input="sc_account_2" data-btn="record_sc_account_2">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_2">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_2">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 3</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_3" class="shortcut-input shortcut-map-input" data-action="account_3" data-default="CmdOrCtrl+3" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_3" class="secondary shortcut-record" data-input="sc_account_3" data-btn="record_sc_account_3">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_3">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_3">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 4</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_4" class="shortcut-input shortcut-map-input" data-action="account_4" data-default="CmdOrCtrl+4" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_4" class="secondary shortcut-record" data-input="sc_account_4" data-btn="record_sc_account_4">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_4">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_4">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 5</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_5" class="shortcut-input shortcut-map-input" data-action="account_5" data-default="CmdOrCtrl+5" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_5" class="secondary shortcut-record" data-input="sc_account_5" data-btn="record_sc_account_5">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_5">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_5">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 6</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_6" class="shortcut-input shortcut-map-input" data-action="account_6" data-default="CmdOrCtrl+6" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_6" class="secondary shortcut-record" data-input="sc_account_6" data-btn="record_sc_account_6">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_6">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_6">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 7</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_7" class="shortcut-input shortcut-map-input" data-action="account_7" data-default="CmdOrCtrl+7" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_7" class="secondary shortcut-record" data-input="sc_account_7" data-btn="record_sc_account_7">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_7">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_7">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 8</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_8" class="shortcut-input shortcut-map-input" data-action="account_8" data-default="CmdOrCtrl+8" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_8" class="secondary shortcut-record" data-input="sc_account_8" data-btn="record_sc_account_8">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_8">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_8">Limpar</button>
+            </div>
+          </div>
+          <div class="row shortcut-row">
+            <span class="row-text"><span class="row-title">Conta 9</span>
+              <span class="row-subtitle">Abre a conta nesta posição.</span></span>
+            <div class="hotkey-row">
+              <input type="text" id="sc_account_9" class="shortcut-input shortcut-map-input" data-action="account_9" data-default="CmdOrCtrl+9" aria-label="Atalho" />
+              <button type="button" id="record_sc_account_9" class="secondary shortcut-record" data-input="sc_account_9" data-btn="record_sc_account_9">Gravar</button>
+              <button type="button" class="secondary shortcut-reset" data-action="account_9">Redefinir</button>
+              <button type="button" class="secondary shortcut-clear" data-action="account_9">Limpar</button>
+            </div>
+          </div>
+        </div>
+
+        <details id="whatsapp_shortcuts" class="shortcut-reference">
+          <summary>Atalhos do WhatsApp Web</summary>
+          <p class="group-note">Estes atalhos pertencem ao WhatsApp Web e não podem ser alterados aqui.</p>
+          <div class="reference-table">
+            <div class="reference-row"><span>Pesquisar conversas</span><code>Ctrl+K</code></div>
+            <div class="reference-row"><span>Nova conversa</span><code>Ctrl+N</code></div>
+            <div class="reference-row"><span>Novo grupo</span><code>Ctrl+Shift+N</code></div>
+            <div class="reference-row"><span>Pesquisar mensagens</span><code>Ctrl+Shift+F</code></div>
+            <div class="reference-row"><span>Arquivar conversa</span><code>Ctrl+E</code></div>
+            <div class="reference-row"><span>Marcar como não lida</span><code>Ctrl+Shift+U</code></div>
+            <div class="reference-row"><span>Silenciar conversa</span><code>Ctrl+M</code></div>
+            <div class="reference-row"><span>Fechar conversa</span><code>Esc</code></div>
+          </div>
+        </details>
       </section>
 
       <section class="group" id="sec-seguranca">

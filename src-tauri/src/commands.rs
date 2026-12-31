@@ -216,6 +216,9 @@ pub struct SettingsView {
     /// Whether additional accounts can be added: macOS < 14 cannot give them an
     /// isolated WKWebsiteDataStore, so the Accounts add row is disabled there.
     pub accounts_supported: bool,
+    /// Linux: running under Wayland, where in-process global shortcuts do not
+    /// fire; the UI offers the CLI flags for OS shortcuts there.
+    pub wayland: bool,
 }
 
 #[tauri::command]
@@ -243,6 +246,10 @@ pub fn get_settings(window: tauri::Webview, app: tauri::AppHandle) -> Result<Set
         single_window_supported: !cfg!(windows)
             && crate::window::ensure_isolation_supported().is_ok(),
         accounts_supported: crate::window::ensure_isolation_supported().is_ok(),
+        wayland: cfg!(target_os = "linux")
+            && (std::env::var_os("WAYLAND_DISPLAY").is_some()
+                || std::env::var("XDG_SESSION_TYPE")
+                    .is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))),
     })
 }
 
@@ -941,6 +948,53 @@ pub fn zoom_step(
     }
     crate::window::apply_zoom_all(&app, zoom);
     Ok(zoom)
+}
+
+/// Build a wayland-aware bridge action from the page (issue #287): lock, DND,
+/// settings/hotkeys navigation, reload or quit. Remote pages may only name one
+/// of these narrow actions; all settings-only commands stay denied by ACL.
+#[tauri::command]
+pub async fn shortcut_action(
+    window: tauri::Webview,
+    app: tauri::AppHandle,
+    action: String,
+) -> Result<(), String> {
+    if is_remote(&window) {
+        crate::integration::remote(&window)?;
+    } else if !crate::integration::trusted_local(&window) {
+        return Err("forbidden".into());
+    }
+    lock::require_unlocked(&app)?;
+    match action.as_str() {
+        "lock_app" | "lock" => {
+            if !applock::load(&app).is_active() {
+                return Err(tr("O bloqueio não está ativado.").into());
+            }
+            lock::lock_now(&app);
+        }
+        "toggle_dnd" | "dnd" => {
+            crate::settings::toggle_dnd(&app)?;
+        }
+        "open_settings" | "settings" => {
+            crate::window::open_settings_window(&app);
+        }
+        "hotkeys_reference" | "hotkeys" => {
+            crate::window::open_settings_section(&app, "sec-atalhos");
+        }
+        "add_account" => {
+            crate::window::open_settings_section(&app, "sec-contas");
+        }
+        "reload_account" | "reload" => {
+            window
+                .eval("window.location.reload()")
+                .map_err(|e| e.to_string())?;
+        }
+        "quit_app" | "quit" => {
+            app.exit(0);
+        }
+        _ => return Err("bad action".into()),
+    }
+    Ok(())
 }
 
 #[tauri::command]

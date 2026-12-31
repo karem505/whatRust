@@ -1,5 +1,6 @@
 use crate::i18n::trf;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -14,6 +15,16 @@ pub struct Settings {
     /// (Ctrl+Shift+B is the browsers' bookmarks bar) from users who never asked.
     pub blur_hotkey_enabled: bool,
     pub blur_hotkey: String,
+    /// Global shortcut that locks the app immediately (issue #287). Off by
+    /// default, like the privacy-blur shortcut, so an update never grabs a key.
+    pub lock_hotkey_enabled: bool,
+    pub lock_hotkey: String,
+    /// Global shortcut that toggles Do Not Disturb (issue #287). Opt-in.
+    pub dnd_hotkey_enabled: bool,
+    pub dnd_hotkey: String,
+    /// In-app shortcut bindings keyed by action name (see `SHORTCUT_DEFAULTS`).
+    /// An empty string disables that action; missing actions use the default.
+    pub shortcuts: BTreeMap<String, String>,
     pub notifications: bool,
     /// Play WhatsApp's own message alert tones and give the native toasts a
     /// sound. Off silences both; calls still ring. On by default.
@@ -132,6 +143,11 @@ impl Default for Settings {
             hotkey: "CmdOrCtrl+Shift+W".to_string(),
             blur_hotkey_enabled: false,
             blur_hotkey: "CmdOrCtrl+Shift+B".to_string(),
+            lock_hotkey_enabled: false,
+            lock_hotkey: "CmdOrCtrl+Shift+L".to_string(),
+            dnd_hotkey_enabled: false,
+            dnd_hotkey: "CmdOrCtrl+Shift+D".to_string(),
+            shortcuts: default_shortcuts(),
             notifications: true,
             notification_sound: true,
             notification_volume: 100,
@@ -171,6 +187,117 @@ impl Default for Settings {
     }
 }
 
+/// In-app shortcut defaults (issue #287). The action names are shared with
+/// `bridge.js` and the Settings → Hotkeys editor. Values use Tauri accelerator
+/// syntax; an empty value in `Settings::shortcuts` disables the action.
+pub const SHORTCUT_DEFAULTS: &[(&str, &str)] = &[
+    ("privacy_blur_panel", "CmdOrCtrl+Shift+P"),
+    ("zoom_in", "CmdOrCtrl+="),
+    ("zoom_out", "CmdOrCtrl+-"),
+    ("zoom_reset", "CmdOrCtrl+0"),
+    ("account_1", "CmdOrCtrl+1"),
+    ("account_2", "CmdOrCtrl+2"),
+    ("account_3", "CmdOrCtrl+3"),
+    ("account_4", "CmdOrCtrl+4"),
+    ("account_5", "CmdOrCtrl+5"),
+    ("account_6", "CmdOrCtrl+6"),
+    ("account_7", "CmdOrCtrl+7"),
+    ("account_8", "CmdOrCtrl+8"),
+    ("account_9", "CmdOrCtrl+9"),
+    ("lock_app", "CmdOrCtrl+Shift+L"),
+    ("toggle_dnd", "CmdOrCtrl+Shift+D"),
+    ("open_settings", "CmdOrCtrl+Comma"),
+    ("hotkeys_reference", "CmdOrCtrl+Slash"),
+    ("reload_account", "CmdOrCtrl+R"),
+    ("quit_app", "CmdOrCtrl+Q"),
+    ("next_account", "CmdOrCtrl+Tab"),
+    ("prev_account", "CmdOrCtrl+Shift+Tab"),
+    ("add_account", "CmdOrCtrl+Shift+N"),
+    ("next_unread", "Alt+Shift+Down"),
+];
+
+/// The full default in-app shortcut map.
+pub fn default_shortcuts() -> BTreeMap<String, String> {
+    SHORTCUT_DEFAULTS
+        .iter()
+        .map(|(action, accel)| ((*action).to_string(), (*accel).to_string()))
+        .collect()
+}
+
+/// Accept the friendlier form shown in the Settings UI when a hand-edited or
+/// imported file contains it.
+pub fn normalize_shortcut(accel: &str) -> String {
+    let mut out = accel.trim().to_string();
+    for variant in [
+        "Cmd/Ctrl",
+        "Cmd/Ctrl",
+        "Command/Ctrl",
+        "Command/Ctrl",
+        "Cmd / Ctrl",
+        "cmd / ctrl",
+    ] {
+        if out
+            .to_ascii_lowercase()
+            .starts_with(&variant.to_ascii_lowercase())
+        {
+            out = format!("CmdOrCtrl{}", &out[variant.len()..]);
+            break;
+        }
+    }
+    out.replace("Cmd/Ctrl", "CmdOrCtrl")
+        .replace("Command/Ctrl", "CmdOrCtrl")
+}
+
+/// Serialized shortcut map injected into WhatsApp pages as
+/// `window.__whatrustShortcuts` and used for live updates from Settings.
+pub fn shortcuts_json(s: &Settings) -> String {
+    serde_json::to_string(&resolve_shortcuts(s)).unwrap_or_else(|_| "{}".into())
+}
+
+/// The configured in-app shortcut map with defaults for actions an older or
+/// hand-edited settings file omitted.
+pub fn resolve_shortcuts(s: &Settings) -> BTreeMap<String, String> {
+    let mut out = default_shortcuts();
+    for (action, accel) in &s.shortcuts {
+        if SHORTCUT_DEFAULTS.iter().any(|(a, _)| a == action) {
+            out.insert(action.clone(), normalize_shortcut(accel));
+        }
+    }
+    out
+}
+
+/// Pairs of in-app action names whose configured accelerators collide.
+pub fn conflicting_shortcuts(s: &Settings) -> Vec<(String, String)> {
+    let map = resolve_shortcuts(s);
+    let entries: Vec<(&str, &str)> = SHORTCUT_DEFAULTS
+        .iter()
+        .filter_map(|(action, _)| {
+            let value = map.get(*action).map(String::as_str).unwrap_or("");
+            (!value.trim().is_empty()).then_some((*action, value))
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (i, (a, av)) in entries.iter().enumerate() {
+        for (b, bv) in &entries[i + 1..] {
+            if shortcut_eq(av, bv) {
+                out.push(((*a).to_string(), (*b).to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn shortcut_eq(a: &str, b: &str) -> bool {
+    #[cfg(desktop)]
+    {
+        same_shortcut(a, b)
+    }
+    #[cfg(not(desktop))]
+    {
+        normalize_shortcut(a).eq_ignore_ascii_case(&normalize_shortcut(b))
+    }
+}
+
 /// Settings → Rendering values (Linux; see `gpu`).
 pub const RENDERING_AUTO: &str = "auto";
 pub const RENDERING_SOFTWARE: &str = "software";
@@ -198,13 +325,62 @@ pub fn same_shortcut(a: &str, b: &str) -> bool {
 /// Is `pressed` the privacy-blur shortcut (enabled, valid, and distinct from
 /// the show/hide shortcut, which always wins a tie)?
 #[cfg(desktop)]
+#[allow(dead_code)]
 pub fn is_blur_shortcut(s: &Settings, pressed: &tauri_plugin_global_shortcut::Shortcut) -> bool {
-    s.blur_hotkey_enabled
-        && !same_shortcut(&s.blur_hotkey, &s.hotkey)
-        && s.blur_hotkey
-            .trim()
-            .parse::<tauri_plugin_global_shortcut::Shortcut>()
-            .is_ok_and(|b| &b == pressed)
+    global_shortcut_action(s, pressed) == Some(GlobalShortcutAction::Blur)
+}
+
+/// A global (OS-wide) shortcut action (issue #287).
+#[cfg(desktop)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalShortcutAction {
+    Toggle,
+    Blur,
+    Lock,
+    Dnd,
+}
+
+/// Which enabled global shortcut (if any) `pressed` names. When two actions
+/// share a combination, the earlier one wins: show/hide first, matching the
+/// historical tie rule between show/hide and privacy blur.
+#[cfg(desktop)]
+pub fn global_shortcut_action(
+    s: &Settings,
+    pressed: &tauri_plugin_global_shortcut::Shortcut,
+) -> Option<GlobalShortcutAction> {
+    let matches = |enabled: bool, value: &str| {
+        enabled
+            && !value.trim().is_empty()
+            && value
+                .trim()
+                .parse::<tauri_plugin_global_shortcut::Shortcut>()
+                .is_ok_and(|b| &b == pressed)
+    };
+    if matches(s.hotkey_enabled, &s.hotkey) {
+        return Some(GlobalShortcutAction::Toggle);
+    }
+    if matches(s.blur_hotkey_enabled, &s.blur_hotkey) {
+        return Some(GlobalShortcutAction::Blur);
+    }
+    if matches(s.lock_hotkey_enabled, &s.lock_hotkey) {
+        return Some(GlobalShortcutAction::Lock);
+    }
+    if matches(s.dnd_hotkey_enabled, &s.dnd_hotkey) {
+        return Some(GlobalShortcutAction::Dnd);
+    }
+    None
+}
+
+/// Toggle Do Not Disturb (`quiet_hours`) and persist + apply it. Used by the
+/// Settings shortcut, the `--dnd` CLI flag and the global shortcut.
+pub fn toggle_dnd(app: &AppHandle) -> Result<bool, String> {
+    static DND: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = crate::lock::guard(&DND);
+    let mut s = load(app);
+    s.quiet_hours = !s.quiet_hours;
+    save(app, &s).map_err(|e| e.to_string())?;
+    let _ = apply(app, &s);
+    Ok(s.quiet_hours)
 }
 
 pub fn start_hidden(preference: bool, args: &[String]) -> bool {
@@ -330,6 +506,11 @@ impl Settings {
         self.theme = crate::theme::sanitize(&self.theme);
         self.rendering = sanitize_rendering(&self.rendering);
         self.sleep_idle_hours = self.sleep_idle_hours.min(24 * 7);
+        self.hotkey = normalize_shortcut(&self.hotkey);
+        self.blur_hotkey = normalize_shortcut(&self.blur_hotkey);
+        self.lock_hotkey = normalize_shortcut(&self.lock_hotkey);
+        self.dnd_hotkey = normalize_shortcut(&self.dnd_hotkey);
+        self.shortcuts = resolve_shortcuts(&self);
         if parse_hhmm(&self.quiet_start).is_none() {
             self.quiet_start = "22:00".into();
         }
@@ -460,6 +641,7 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
         refresh_unread_display(app);
     }
     crate::window::apply_notification_sound(app, s);
+    crate::window::apply_shortcuts_all(app, s);
     crate::appicon::apply(app, s.custom_icon, false);
     crate::decorations::apply_all(app, &s.title_bar);
     crate::theme::apply(app, &s.theme);
@@ -555,26 +737,44 @@ pub fn apply(app: &AppHandle, s: &Settings) -> Option<String> {
         use tauri_plugin_global_shortcut::GlobalShortcutExt;
         let gs = app.global_shortcut();
         let _ = gs.unregister_all();
-        if s.hotkey_enabled && !s.hotkey.trim().is_empty() {
-            if let Err(e) = gs.register(s.hotkey.as_str()) {
-                warnings.push(trf(
+        let global = [
+            (s.hotkey_enabled, s.hotkey.as_str()),
+            (s.blur_hotkey_enabled, s.blur_hotkey.as_str()),
+            (s.lock_hotkey_enabled, s.lock_hotkey.as_str()),
+            (s.dnd_hotkey_enabled, s.dnd_hotkey.as_str()),
+        ];
+        let mut registered: Vec<&str> = Vec::new();
+        for (enabled, value) in global {
+            if !enabled || value.trim().is_empty() {
+                continue;
+            }
+            if registered.iter().any(|prev| same_shortcut(prev, value)) {
+                if same_shortcut(value, &s.hotkey) && same_shortcut(value, &s.blur_hotkey) {
+                    warnings.push(trf(
+                        "O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}",
+                        &[&value],
+                    ));
+                } else {
+                    warnings.push(trf(
+                        "Os atalhos globais não podem ser iguais: {0}",
+                        &[&value],
+                    ));
+                }
+                continue;
+            }
+            match gs.register(value) {
+                Ok(()) => registered.push(value),
+                Err(e) => warnings.push(trf(
                     "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
                     &[&e],
-                ));
+                )),
             }
         }
-        if s.blur_hotkey_enabled && !s.blur_hotkey.trim().is_empty() {
-            if same_shortcut(&s.blur_hotkey, &s.hotkey) {
-                warnings.push(trf(
-                    "O atalho para desfocar não pode ser igual ao atalho de mostrar/ocultar: {0}",
-                    &[&s.blur_hotkey],
-                ));
-            } else if let Err(e) = gs.register(s.blur_hotkey.as_str()) {
-                warnings.push(trf(
-                    "Não foi possível registrar o atalho (ele pode estar em uso): {0}",
-                    &[&e],
-                ));
-            }
+        for (a, b) in conflicting_shortcuts(s) {
+            warnings.push(trf(
+                "Os atalhos globais não podem ser iguais: {0}",
+                &[&format!("{a} / {b}")],
+            ));
         }
         if warnings.is_empty() {
             None
