@@ -24,9 +24,8 @@ struct Inner {
     /// Destination chosen at request time, by URL. macOS reports no path when a
     /// download finishes, so the toast needs the one we picked.
     requested: HashMap<String, PathBuf>,
-    /// Windows staged destination by URL (issue #151): avoids relying solely on
+    /// Staged destination by URL (issue #151/#289): avoids relying solely on
     /// engine-reported path string matching when a download finishes.
-    #[cfg(any(windows, test))]
     staged: HashMap<String, PathBuf>,
 }
 
@@ -34,7 +33,6 @@ struct Inner {
 const KEEP: usize = 200;
 
 impl Downloads {
-    #[cfg(any(not(windows), test))]
     pub fn requested(&self, url: &str, destination: &Path) {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if inner.requested.len() >= KEEP {
@@ -45,7 +43,6 @@ impl Downloads {
             .insert(url.to_string(), destination.to_path_buf());
     }
 
-    #[cfg(any(windows, test))]
     pub fn requested_staged(&self, url: &str, destination: &Path) {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if inner.requested.len() >= KEEP {
@@ -62,11 +59,10 @@ impl Downloads {
             .insert(url.to_string(), destination.to_path_buf());
     }
 
-    /// Resolve a staged Windows download when `Finished` fires: accepts either an
+    /// Resolve a staged download when `Finished` fires: accepts either an
     /// engine-reported path inside [`staging_dir`] or the destination recorded by
     /// [`requested_staged`] for `url` (so short/long path or case differences from
-    /// WebView2 never bypass the Save As dialog).
-    #[cfg(any(windows, test))]
+    /// the page/engine never bypass the Save As dialog).
     pub fn take_staged(&self, url: &str, reported: Option<&Path>) -> Option<PathBuf> {
         let tracked = {
             let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -113,7 +109,6 @@ impl Downloads {
     pub fn failed(&self, url: &str) {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         inner.requested.remove(url);
-        #[cfg(any(windows, test))]
         inner.staged.remove(url);
     }
 
@@ -211,7 +206,6 @@ pub fn configured_dir(configured: Option<&str>) -> Option<PathBuf> {
 /// Move a destination chosen by the engine (which names files against the
 /// default folder) into `dir`, keeping the file name and the engine's
 /// `name (1).ext` scheme so nothing already there is overwritten.
-#[cfg(any(not(windows), test))]
 pub fn place_in(dir: &Path, destination: &mut PathBuf) {
     let full = destination
         .file_name()
@@ -234,7 +228,6 @@ pub fn place_in(dir: &Path, destination: &mut PathBuf) {
 /// gives `blob:` downloads an empty suggested name, so wry ends up with the
 /// download folder itself, or with `" (1)"` after its de-dup step replaced the
 /// folder's own name one level up.
-#[cfg(any(not(windows), test))]
 fn is_unnamed(destination: &Path) -> bool {
     let Some(name) = destination.file_name().and_then(|n| n.to_str()) else {
         return true;
@@ -248,7 +241,6 @@ fn is_unnamed(destination: &Path) -> bool {
 }
 
 /// `yyyymmdd-hhmmss` (UTC) for a Unix time, for generated file names.
-#[cfg(any(not(windows), test))]
 pub fn timestamp_name(unix_secs: u64) -> String {
     let days = (unix_secs / 86_400) as i64;
     let rem = unix_secs % 86_400;
@@ -274,7 +266,6 @@ pub fn timestamp_name(unix_secs: u64) -> String {
 /// `<download_dir>/whatsapp-<stamp>` (never overwriting an existing file). The
 /// extension is added later from the file's content (`add_sniffed_extension`),
 /// as the engine reports no MIME type here.
-#[cfg(any(not(windows), test))]
 pub fn name_unnamed(destination: &mut PathBuf, download_dir: &Path, stamp: &str) {
     if !is_unnamed(destination) {
         return;
@@ -359,7 +350,6 @@ pub fn drop_alias_extension(name: &str) -> &str {
 
 /// Apply [`drop_alias_extension`] to the file name of a download destination,
 /// without taking the name of a file already there.
-#[cfg(any(not(windows), test))]
 pub fn fix_alias_extension(destination: &mut PathBuf) {
     let Some(name) = destination.file_name().and_then(|n| n.to_str()) else {
         return;
@@ -692,7 +682,6 @@ pub fn extract_zip(zip: &Path, dir: &Path) -> Result<usize, String> {
     }
 }
 
-#[cfg(any(windows, test))]
 fn strip_verbatim(path: &Path) -> PathBuf {
     let s = path.as_os_str().to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
@@ -707,7 +696,6 @@ fn strip_verbatim(path: &Path) -> PathBuf {
 /// Canonicalize `path` (or its nearest existing ancestor) and drop Windows'
 /// `\\?\` verbatim prefix so 8.3 short paths (`HYPEAM~1`) and long paths
 /// compare equal without pulling in an external crate.
-#[cfg(any(windows, test))]
 fn normalize_existing_or_parent(path: &Path) -> PathBuf {
     if let Ok(canon) = std::fs::canonicalize(path) {
         return strip_verbatim(&canon);
@@ -728,7 +716,6 @@ fn normalize_existing_or_parent(path: &Path) -> PathBuf {
     strip_verbatim(path)
 }
 
-#[cfg(any(windows, test))]
 fn sanitize_stage_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base
@@ -745,7 +732,6 @@ fn sanitize_stage_filename(name: &str) -> String {
     }
 }
 
-#[cfg(any(windows, test))]
 fn path_starts_with(path: &Path, base: &Path) -> bool {
     let cand = normalize_existing_or_parent(path);
     let base = normalize_existing_or_parent(base);
@@ -775,18 +761,16 @@ fn path_starts_with(path: &Path, base: &Path) -> bool {
     }
 }
 
-/// Windows (issue #122): the Save As dialog used to run inside WebView2's
-/// download-starting callback, and from the second download of a session on it
-/// never produced a file. Downloads now land in a private staging folder first
-/// and the dialog runs afterwards, off that callback, when the file is complete.
-#[cfg(any(windows, test))]
+/// Saved downloads that use the Save As dialog (issue #122 on Windows, #289
+/// everywhere) land in a private staging folder first and the dialog runs
+/// afterwards, off the engine's download-starting callback, when the file is
+/// complete.
 pub fn staging_dir() -> PathBuf {
     normalize_existing_or_parent(&std::env::temp_dir().join("whatrust-downloads"))
 }
 
 /// A fresh, empty folder under [`staging_dir`] for one download, with the
 /// suggested file name inside it.
-#[cfg(any(windows, test))]
 pub fn stage_destination(name: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -803,14 +787,12 @@ pub fn stage_destination(name: &str) -> PathBuf {
     dir.join(sanitize_stage_filename(name))
 }
 
-#[cfg(any(windows, test))]
 pub fn is_staged(path: &Path) -> bool {
     path_starts_with(path, &staging_dir())
 }
 
 /// Move a finished file to where the user chose (rename, or copy + delete across
 /// drives), then drop its staging folder.
-#[cfg(any(windows, test))]
 pub fn move_staged(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_err() {
         std::fs::copy(from, to)?;
@@ -821,7 +803,6 @@ pub fn move_staged(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Delete a staged file and its (now empty) staging folder.
-#[cfg(any(windows, test))]
 pub fn discard_staged(path: &Path) {
     let _ = std::fs::remove_file(path);
     if let Some(dir) = path.parent() {

@@ -227,32 +227,40 @@ macro_rules! account_webview {
             // download machinery at all — on Linux nobody answers WebKit's
             // `decide-destination` and the engine cancels every download, so WhatsApp's
             // "Download" button (videos, images, documents) silently did nothing.
-            // Let the user choose each Windows destination. Other platforms retain
-            // their existing Downloads-folder flow.
+            // Ask where to save each file when the setting is on (the default on
+            // Windows, issue #122); otherwise save into the download folder.
             .on_download(|webview, event| {
                 let app = webview.app_handle();
                 let downloads = app.state::<crate::downloads::Downloads>();
                 match event {
                     tauri::webview::DownloadEvent::Requested { url, destination } => {
-                        #[cfg(windows)]
-                        {
-                            let suggested = destination
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("download");
-                            // Issue #123: `photo.jpg.jpeg` -> `photo.jpg`.
-                            let suggested = crate::downloads::drop_alias_extension(suggested);
-                            // Issue #122: no dialog inside this callback (from the second
-                            // download on it produced no file). Download into a staging
-                            // folder; the Save As dialog runs once it has finished.
-                            *destination = crate::downloads::stage_destination(suggested);
-                        }
-                        #[cfg(not(windows))]
-                        {
+                        let settings = crate::settings::load(app);
+                        if settings.ask_where_to_save {
+                            let stamp = crate::downloads::timestamp_name(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0),
+                            );
+                            let suggested = if destination.is_dir()
+                                || destination.file_name().is_none()
+                            {
+                                format!("whatsapp-{stamp}")
+                            } else {
+                                destination
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .map(crate::downloads::drop_alias_extension)
+                                    .unwrap_or("download")
+                                    .to_string()
+                            };
+                            *destination = crate::downloads::stage_destination(&suggested);
+                            downloads.requested_staged(url.as_str(), destination);
+                        } else {
                             // A custom folder (issue #40), if it is still usable; otherwise
                             // the OS Downloads folder, as before.
                             let custom_dir = crate::downloads::configured_dir(
-                                crate::settings::load(app).download_dir.as_deref(),
+                                settings.download_dir.as_deref(),
                             );
                             let base = app.path().download_dir().ok();
                             ensure_download_destination(destination, base.clone());
@@ -272,11 +280,8 @@ macro_rules! account_webview {
                             if let Some(dir) = &custom_dir {
                                 crate::downloads::place_in(dir, destination);
                             }
+                            downloads.requested(url.as_str(), destination);
                         }
-                        #[cfg(windows)]
-                        downloads.requested_staged(url.as_str(), destination);
-                        #[cfg(not(windows))]
-                        downloads.requested(url.as_str(), destination);
                         // Log routing only — never the file name (matches dlog's no-PII rule).
                         crate::dlog::log(&format!(
                             "download: requested scheme={} dest_abs={}",
@@ -289,41 +294,39 @@ macro_rules! account_webview {
                             "download: finished success={success} path_known={}",
                             path.is_some()
                         ));
-                        #[cfg(windows)]
-                        {
-                            let staged = downloads.take_staged(url.as_str(), path.as_deref());
-                            crate::dlog::log(&format!(
-                                "download: windows staging resolved={}",
-                                staged.is_some()
-                            ));
-                            if success {
-                                if let Some(staged) = staged {
-                                    // Issue #122 / #151: ask where to save only now, off the engine's callback.
-                                    let (webview, url, owner) = (
-                                        webview.clone(),
-                                        url.clone(),
-                                        webview.window().hwnd().ok().map(|h| h.0 as isize),
-                                    );
-                                    std::thread::spawn(move || {
-                                        let app = webview.app_handle().clone();
-                                        let staged = crate::downloads::add_sniffed_extension(staged);
-                                        let chosen = save_staged_download(&app, &staged, owner);
-                                        if chosen.is_none() {
-                                            crate::dlog::log("download: save dialog cancelled");
-                                            crate::downloads::discard_staged(&staged);
+                        let staged = downloads.take_staged(url.as_str(), path.as_deref());
+                        crate::dlog::log(&format!(
+                            "download: staged resolved={}",
+                            staged.is_some()
+                        ));
+                        if success {
+                            if let Some(staged) = staged {
+                                // Issue #122 / #151 / #289: ask where to save only now,
+                                // off the engine's download callback.
+                                let (webview, url) = (webview.clone(), url.clone());
+                                #[cfg(windows)]
+                                let owner = webview.window().hwnd().ok().map(|h| h.0 as isize);
+                                #[cfg(not(windows))]
+                                let owner: Option<isize> = None;
+                                std::thread::spawn(move || {
+                                    let app = webview.app_handle().clone();
+                                    let staged = crate::downloads::add_sniffed_extension(staged);
+                                    let chosen = save_staged_download(&app, &staged, owner);
+                                    if chosen.is_none() {
+                                        crate::dlog::log("download: save dialog cancelled");
+                                        crate::downloads::discard_staged(&staged);
+                                    }
+                                    match chosen {
+                                        Some(path) => {
+                                            finish_download(&webview, &url, true, Some(path), false)
                                         }
-                                        match chosen {
-                                            Some(path) => {
-                                                finish_download(&webview, &url, true, Some(path), false)
-                                            }
-                                            None => finish_download(&webview, &url, false, None, true),
-                                        }
-                                    });
-                                    return true;
-                                }
-                            } else if let Some(staged) = staged {
-                                crate::downloads::discard_staged(&staged);
+                                        None => finish_download(&webview, &url, false, None, true),
+                                    }
+                                });
+                                return true;
                             }
+                        } else if let Some(staged) = staged {
+                            crate::downloads::discard_staged(&staged);
                         }
                         finish_download(&webview, &url, success, path.clone(), false);
                     }
@@ -471,6 +474,41 @@ fn save_staged_download(
             .as_deref(),
         owner.map(|h| windows::Win32::Foundation::HWND(h as *mut core::ffi::c_void)),
     )?;
+    match crate::downloads::move_staged(staged, &chosen) {
+        Ok(()) => Some(chosen),
+        Err(e) => {
+            crate::dlog::log(&format!("download: move from staging failed: {e}"));
+            Some(staged.to_path_buf())
+        }
+    }
+}
+
+/// Non-Windows (issue #289): the save dialog runs after the download finished
+/// in staging, off the engine's callback, using the dialog plugin's native picker.
+#[cfg(not(windows))]
+fn save_staged_download(
+    app: &AppHandle,
+    staged: &std::path::Path,
+    _owner: Option<isize>,
+) -> Option<std::path::PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    let suggested = staged
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
+    let initial =
+        crate::downloads::configured_dir(crate::settings::load(app).download_dir.as_deref())
+            .or_else(|| app.path().download_dir().ok());
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(tr("Salvar arquivo"))
+        .set_file_name(suggested);
+    if let Some(dir) = initial.filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let picked = dialog.blocking_save_file()?;
+    let chosen = picked.into_path().ok()?;
     match crate::downloads::move_staged(staged, &chosen) {
         Ok(()) => Some(chosen),
         Err(e) => {
@@ -1617,7 +1655,6 @@ fn base64_encode(data: &[u8]) -> String {
 /// absolute path with a file name as-is; otherwise rebuild it as
 /// `<download_dir>/<file name>` (file name defaulting to "download", directory
 /// defaulting to the temp dir if the platform can't name a Downloads folder).
-#[cfg(any(not(windows), test))]
 fn ensure_download_destination(
     destination: &mut std::path::PathBuf,
     download_dir: Option<std::path::PathBuf>,
