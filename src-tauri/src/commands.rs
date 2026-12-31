@@ -273,6 +273,12 @@ pub fn set_settings(
             }
         }
     }
+    if settings.transcribe_voice
+        && (!stored.transcribe_voice || settings.transcribe_command != stored.transcribe_command)
+        && crate::voice::parse_command(&settings.transcribe_command).is_none()
+    {
+        return Err(tr("Informe um comando de transcrição válido.").into());
+    }
     // The icon is only switched through choose_app_icon / reset_app_icon.
     settings.custom_icon = stored.custom_icon;
     crate::proxy::validate(&mut settings)?;
@@ -429,6 +435,8 @@ fn merge_backup(
     settings.custom_icon = stored.custom_icon;
     settings.download_dir = stored.download_dir.clone();
     settings.notification_sound_file = stored.notification_sound_file.clone();
+    settings.transcribe_voice = stored.transcribe_voice;
+    settings.transcribe_command = stored.transcribe_command.clone();
     let mut list = backup.accounts;
     list.sort_by_key(|a| a.order);
     // Multiple accounts need macOS 14+ (data_store_identifier). On an older Mac
@@ -1520,6 +1528,8 @@ mod tests {
             settings: Settings {
                 zoom: 0.9,
                 download_dir: Some("/elsewhere".into()),
+                transcribe_voice: true,
+                transcribe_command: "from-the-backup {input}".into(),
                 ..Settings::default()
             },
             accounts: vec![
@@ -1545,6 +1555,8 @@ mod tests {
         assert_eq!(added, 1);
         assert_eq!(s.zoom, 0.9);
         assert_eq!(s.download_dir.as_deref(), Some("D:/here"));
+        assert!(!s.transcribe_voice, "a backup must not turn on a command");
+        assert_eq!(s.transcribe_command, "");
         assert!(warnings.is_empty());
         let mut list = f.accounts.clone();
         list.sort_by_key(|a| a.order);
