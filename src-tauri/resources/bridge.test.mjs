@@ -1187,6 +1187,8 @@ async function testSettingsGearFollowsAppName() {
   assert(gear.title === "Signal settings", "live app-name change updates the gear title");
   const off = makeHarness({ header: new FakeElement("header"), noOverlay: true });
   assert(!off.document.getElementById("__whatrust_settings"), "page_overlays off skips the gear");
+  const single = makeHarness({ header: new FakeElement("header"), windows: true });
+  assert(!single.document.getElementById("__whatrust_settings"), "integration mode skips the duplicate gear");
 }
 
 const tests = [
