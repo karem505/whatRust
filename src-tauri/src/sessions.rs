@@ -440,7 +440,7 @@ pub fn activate(app: &AppHandle, label: &str) {
     }
 }
 
-fn activate_on_main(app: &AppHandle, label: &str) {
+pub(crate) fn activate_on_main(app: &AppHandle, label: &str) {
     let _health = crate::ui_health::enter("account activation");
     if !crate::lock::is_unlocked(app) {
         *crate::lock::guard(&state(app).pending) = Some(label.to_string());

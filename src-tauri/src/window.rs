@@ -2103,6 +2103,23 @@ pub fn show_account(app: &AppHandle, label: &str) {
     }
 }
 
+/// Show an account on the UI thread. Notification clicks use this so a page
+/// click is forwarded only after the account has actually been activated.
+pub fn show_account_on_main(app: &AppHandle, label: &str) {
+    #[cfg(windows)]
+    {
+        crate::sessions::activate_on_main(app, label);
+    }
+    #[cfg(not(windows))]
+    {
+        if crate::sessions::enabled() {
+            crate::sessions::activate_on_main(app, label);
+        } else {
+            show_account_legacy(app, label);
+        }
+    }
+}
+
 #[cfg(not(windows))]
 fn show_account_legacy(app: &AppHandle, label: &str) {
     if !crate::lock::is_unlocked(app) {
