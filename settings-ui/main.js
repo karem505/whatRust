@@ -234,6 +234,9 @@ async function load() {
   document.getElementById("hotkey").value = window.HotkeyFmt.toDisplay(s.hotkey || "CmdOrCtrl+Shift+W");
   document.getElementById("blur_hotkey").value = window.HotkeyFmt.toDisplay(s.blur_hotkey || "CmdOrCtrl+Shift+B");
   selectNearestZoom(Number.isFinite(s.zoom) ? s.zoom : ZOOM_DEFAULT);
+  const appName = typeof s.app_name === "string" && s.app_name.trim() ? s.app_name : "whatRust";
+  document.getElementById("app_name").value = appName;
+  if (typeof I18n.setAppName === "function") I18n.setAppName(appName);
   const lang = LANGS.includes(s.language) ? s.language : "en";
   document.getElementById("language").value = lang;
   if (I18n.lang() !== lang) I18n.setLang(lang);
@@ -304,6 +307,7 @@ async function save() {
   s.title_bar = document.getElementById("title_bar").value || "auto";
   s.rendering = document.getElementById("rendering").value || "auto";
   s.language = document.getElementById("language").value;
+  s.app_name = document.getElementById("app_name").value;
   s.download_dir = downloadDir;
   s.notification_sound_file = notificationSoundFile;
   for (const id of VOLUMES) s[id] = Number(document.getElementById(id).value);
@@ -321,6 +325,9 @@ async function save() {
   try {
     const warn = await invoke("set_settings", { settings: s });
     const saved = await invoke("get_settings");
+    const savedName = typeof saved.app_name === "string" && saved.app_name.trim() ? saved.app_name : "whatRust";
+    document.getElementById("app_name").value = savedName;
+    if (typeof I18n.setAppName === "function") I18n.setAppName(savedName);
     proxySaved = { proxy_mode: saved.proxy_mode, proxy_host: saved.proxy_host, proxy_port: saved.proxy_port };
     document.getElementById("proxy_host").value = saved.proxy_host;
     syncProxyRestart();

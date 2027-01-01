@@ -680,13 +680,14 @@ fn os_notify(
     hints.insert("desktop-entry", Value::from(entry.as_str()));
     hints.insert("urgency", Value::from(1u8));
     hints.insert("category", Value::from("im.received"));
+    let app_name = crate::i18n::app_name();
     let reply = conn.call_method(
         Some("org.freedesktop.Notifications"),
         "/org/freedesktop/Notifications",
         Some("org.freedesktop.Notifications"),
         "Notify",
         &(
-            "whatRust",
+            app_name.as_str(),
             0u32,
             app_icon.as_str(),
             title,
@@ -717,7 +718,7 @@ fn os_notify(
 fn os_notify_without_actions(title: &str, body: &str, icon: Option<&Path>) -> bool {
     use notify_rust::{Hint, Notification, Urgency};
     let mut n = Notification::new();
-    n.appname("whatRust")
+    n.appname(&crate::i18n::app_name())
         .summary(title)
         .body(body)
         .hint(Hint::DesktopEntry(desktop_entry(

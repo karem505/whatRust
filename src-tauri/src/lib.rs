@@ -306,15 +306,17 @@ pub fn run() {
                 "scrollers: overlay already selected"
             });
 
-            // Windows: register our AppUserModelID so WinRT toast notifications
-            // actually render for the installed app (no-op elsewhere). Must run
-            // before any account window can fire a notification. See aumid.rs.
-            aumid::register(handle);
-
             // A reset only runs while no WebViews hold the session stores open.
             // Failure aborts startup before reading accounts or creating a view.
             applock::complete_pending_reset(handle).map_err(std::io::Error::other)?;
             i18n::set(i18n::Lang::from_code(&s.language));
+            i18n::set_app_name(&s.app_name);
+
+            // Windows: register our AppUserModelID so WinRT toast notifications
+            // actually render for the installed app (no-op elsewhere). Must run
+            // before any account window can fire a notification. Uses the
+            // user-facing app name for the toast header. See aumid.rs.
+            aumid::register(handle);
             if smoke_mode {
                 s.start_minimized = true;
                 settings::save(handle, &s)?;

@@ -29,13 +29,13 @@ pub fn register(app: &AppHandle) {
     {
         let config = app.config();
         let aumid = &config.identifier;
-        let display = config.product_name.as_deref().unwrap_or("whatRust");
+        let display = crate::i18n::app_name();
         let icon = app
             .path()
             .app_local_data_dir()
             .ok()
             .and_then(|dir| write_icon(&dir));
-        win::register(aumid, display, icon.as_deref());
+        win::register(aumid, &display, icon.as_deref());
     }
 }
 

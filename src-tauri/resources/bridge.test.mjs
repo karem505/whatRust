@@ -96,6 +96,7 @@ class FakeElement {
     this.textContent = "";
     this.className = "";
     this.title = "";
+    this.style = {};
   }
   get isConnected() {
     let n = this;
@@ -119,6 +120,9 @@ class FakeElement {
     this.children.push(c);
     return c;
   }
+  append(...nodes) {
+    nodes.forEach((n) => this.appendChild(n));
+  }
   removeChild(c) {
     this.children = this.children.filter((x) => x !== c);
     c.parentNode = null;
@@ -128,7 +132,7 @@ class FakeElement {
     (this.listeners[type] ||= []).push(fn);
   }
   click() {
-    for (const fn of this.listeners.click || []) fn({ isTrusted: true });
+    for (const fn of this.listeners.click || []) fn({ isTrusted: true, stopPropagation() {} });
   }
   // Every element below this one, depth-first.
   all() {
@@ -208,6 +212,7 @@ function makeHarness(options = {}) {
     querySelector(sel) {
       if (sel === "title") return options.titleEl || null;
       if (sel === "#pane-side") return options.paneEl || null;
+      if (sel === "#side header, #app header") return options.header || null;
       if (options.lazyInputs) {
         if (sel === '[data-icon="plus"]' && !options.svgIcons) return plusButton;
         const first = this.querySelectorAll(sel)[0];
@@ -225,6 +230,9 @@ function makeHarness(options = {}) {
     Notification: options.nativeNotification,
     ServiceWorkerRegistration: options.serviceWorkerRegistration,
     __WHATRUST_WINDOWS__: !!options.windows,
+    __WHATRUST_NO_OVERLAY: !!options.noOverlay,
+    __WR_APP_NAME: options.appName,
+    __WR_LANG: options.lang,
     __whatrustPreferNative: !!options.preferNative,
     __whatrustSound: options.sound !== false,
     __whatrustSoundVolume: options.soundVolume,
@@ -1162,8 +1170,30 @@ async function testBlankWindowProbeLogsStructuralFactsOnly() {
   assert(line && /ready=complete/.test(line) && /pane=0/.test(line) && /inner=/.test(line), "probe line has the facts: " + line);
 }
 
+async function testSettingsGearFollowsAppName() {
+  console.log("injected settings button opens settings and follows the app name (#269)");
+  const header = new FakeElement("header");
+  const h = makeHarness({ header, appName: "WhatsApp", lang: "en" });
+  h.document.body.appendChild(header);
+  h.window.__wrRelang();
+  const gear = h.document.getElementById("__whatrust_settings");
+  assert(!!gear, "settings gear is injected into the WhatsApp header");
+  assert(gear.title === "WhatsApp settings", "title uses the chosen app name (got " + gear.title + ")");
+  assert(gear.attrs["aria-label"] === "WhatsApp settings", "aria-label uses the chosen app name");
+  gear.click();
+  assert(h.invocations.some((x) => x.cmd === "open_app_panel"), "clicking the gear opens the settings panel");
+  h.window.__WR_APP_NAME = "Signal";
+  h.window.__wrRelang();
+  assert(gear.title === "Signal settings", "live app-name change updates the gear title");
+  const off = makeHarness({ header: new FakeElement("header"), noOverlay: true });
+  assert(!off.document.getElementById("__whatrust_settings"), "page_overlays off skips the gear");
+  const single = makeHarness({ header: new FakeElement("header"), windows: true });
+  assert(!single.document.getElementById("__whatrust_settings"), "integration mode skips the duplicate gear");
+}
+
 const tests = [
   testBlankWindowProbeLogsStructuralFactsOnly,
+  testSettingsGearFollowsAppName,
   testAttachMenuFoundByIconTitleInANonEnglishUi,
   testMenuEntryIsClickedAsSoonAsTheMenuRenders,
   testElementsOnThePageBeforeTheMenuAreNeverClicked,

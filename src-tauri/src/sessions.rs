@@ -161,7 +161,7 @@ pub fn initialize(app: &AppHandle, hidden: bool) -> tauri::Result<Window> {
     }
     let icon = crate::appicon::current(app);
     let w = WindowBuilder::new(app, "main")
-        .title("whatRust")
+        .title(crate::i18n::app_name())
         .background_color(tauri::utils::config::Color(22, 23, 23, 255))
         .inner_size(1100., 800.)
         .min_inner_size(560., 480.)
@@ -319,7 +319,7 @@ fn install_menu(app: &AppHandle, w: &Window) -> tauri::Result<()> {
     let reload = MenuItemBuilder::with_id("app.reload", tr("Recarregar conta")).build(app)?;
     let lock = MenuItemBuilder::with_id("app.lock", tr("Bloquear")).build(app)?;
     let quit = MenuItemBuilder::with_id("app.quit", tr("Sair do whatRust")).build(app)?;
-    let submenu = SubmenuBuilder::new(app, "whatRust")
+    let submenu = SubmenuBuilder::new(app, crate::i18n::app_name())
         .items(&[&accounts, &settings, &back, &privacy, &reload, &lock, &quit])
         .build()?;
     let menu = MenuBuilder::new(app).item(&submenu).build()?;
@@ -519,7 +519,7 @@ pub fn window_title(app: &AppHandle, label: &str) -> String {
         .filter(|a| Some(a.id.as_str()) != shown)
         .collect();
     others.sort_by_key(|a| a.order);
-    let mut title = format!("whatRust — {name}");
+    let mut title = format!("{} — {name}", crate::i18n::app_name());
     for a in others {
         if let Some(n) = unread
             .get(&a.id)

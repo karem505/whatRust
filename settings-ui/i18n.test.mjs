@@ -36,6 +36,29 @@ check("English is the identity for Portuguese and translates known keys", () => 
   assert.equal(t("Abrir {0}", ["Ana"]), "Abrir Ana");
 });
 
+check("app name replaces whatRust in visible text and keeps technical ids", () => {
+  try {
+    I18n.setAppName("  WhatsApp  ");
+    assert.equal(I18n.appName(), "WhatsApp");
+    assert.equal(t("Configurações do whatRust"), "Configurações do WhatsApp");
+    assert.equal(t("whatrust --toggle"), "whatrust --toggle");
+    I18n.setLang("en");
+    assert.equal(t("whatRust — Configurações"), "WhatsApp — Settings");
+    assert.equal(t("whatRust settings"), "WhatsApp settings");
+    I18n.setAppName("   ");
+    assert.equal(I18n.appName(), "whatRust");
+    I18n.setAppName("whatRust Pro");
+    assert.equal(t("whatRust settings"), "whatRust Pro settings");
+    assert.equal(t("whatRust Pro settings"), "whatRust Pro settings");
+    I18n.setAppName("XwhatRustY");
+    assert.equal(t("whatRust settings"), "XwhatRustY settings");
+    assert.equal(t("XwhatRustY settings"), "XwhatRustY settings");
+  } finally {
+    I18n.setLang("pt-BR");
+    I18n.setAppName("whatRust");
+  }
+});
+
 check("placeholders match between Portuguese and English", () => {
   for (const [pt, en] of Object.entries(EN)) {
     for (let i = 0; i < 4; i++) {
