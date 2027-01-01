@@ -700,7 +700,7 @@ pub fn show_with_icon(app: &AppHandle, title: &str, body: &str, icon: Option<&Pa
     windows_toast(app, title, body, icon.map(Path::to_path_buf), None, None);
     #[cfg(target_os = "linux")]
     {
-        let _ = os_notify(app, title, body, icon, None);
+        let _ = os_notify(app, title, body, icon, Some(ClickAction::default()));
     }
     #[cfg(target_os = "macos")]
     {
@@ -896,23 +896,24 @@ objc2::define_class!(
     // delegate methods and stores no instance variables.
     #[unsafe(super(objc2_foundation::NSObject))]
     #[name = "WhatRustNotificationDelegate"]
+    #[ivars = ()]
     struct MacNotificationDelegate;
 
     impl MacNotificationDelegate {
         #[unsafe(method(userNotificationCenter:shouldPresentNotification:))]
         fn should_present(
             &self,
-            _center: *mut objc2::runtime::AnyObject,
-            _notification: *mut objc2::runtime::AnyObject,
-        ) -> bool {
-            true
+            _center: &objc2::runtime::AnyObject,
+            _notification: &objc2::runtime::AnyObject,
+        ) -> objc2::runtime::Bool {
+            objc2::runtime::Bool::YES
         }
 
         #[unsafe(method(userNotificationCenter:didActivateNotification:))]
         fn did_activate(
             &self,
-            _center: *mut objc2::runtime::AnyObject,
-            notification: *mut objc2::runtime::AnyObject,
+            _center: &objc2::runtime::AnyObject,
+            notification: &objc2::runtime::AnyObject,
         ) {
             // SAFETY: AppKit passes a live NSUserNotification for the callback.
             unsafe { mac_notification_activated(notification) };
@@ -921,8 +922,8 @@ objc2::define_class!(
         #[unsafe(method(userNotificationCenter:didDismissNotification:))]
         fn did_dismiss(
             &self,
-            _center: *mut objc2::runtime::AnyObject,
-            notification: *mut objc2::runtime::AnyObject,
+            _center: &objc2::runtime::AnyObject,
+            notification: &objc2::runtime::AnyObject,
         ) {
             // SAFETY: AppKit passes a live NSUserNotification for the callback.
             unsafe { mac_notification_dismissed(notification) };
@@ -933,7 +934,8 @@ objc2::define_class!(
 #[cfg(target_os = "macos")]
 impl MacNotificationDelegate {
     fn create() -> objc2::rc::Retained<Self> {
-        use objc2::{AnyThread, ClassType, DefinedClass};
+        #[allow(unused_imports)]
+        use objc2::{AllocAnyThread, ClassType, DefinedClass};
         let this = Self::alloc().set_ivars(());
         // SAFETY: NSObject's init has no extra requirements for an ivar-less subclass.
         unsafe { objc2::msg_send![super(this), init] }
@@ -972,10 +974,7 @@ pub fn setup_mac(app: &AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
-unsafe fn mac_notification_key(notification: *mut objc2::runtime::AnyObject) -> Option<String> {
-    if notification.is_null() {
-        return None;
-    }
+unsafe fn mac_notification_key(notification: &objc2::runtime::AnyObject) -> Option<String> {
     let identifier: *mut objc2_foundation::NSString =
         unsafe { objc2::msg_send![notification, identifier] };
     if identifier.is_null() {
@@ -985,7 +984,7 @@ unsafe fn mac_notification_key(notification: *mut objc2::runtime::AnyObject) -> 
 }
 
 #[cfg(target_os = "macos")]
-unsafe fn mac_notification_activated(notification: *mut objc2::runtime::AnyObject) {
+unsafe fn mac_notification_activated(notification: &objc2::runtime::AnyObject) {
     let Some(app) = MAC_APP.get() else {
         return;
     };
@@ -997,7 +996,7 @@ unsafe fn mac_notification_activated(notification: *mut objc2::runtime::AnyObjec
 }
 
 #[cfg(target_os = "macos")]
-unsafe fn mac_notification_dismissed(notification: *mut objc2::runtime::AnyObject) {
+unsafe fn mac_notification_dismissed(notification: &objc2::runtime::AnyObject) {
     let Some(app) = MAC_APP.get() else {
         return;
     };

@@ -486,7 +486,9 @@
         while (activeNotifs.size > 100) activeNotifs.delete(activeNotifs.keys().next().value);
       }
       notePath("page Notification()");
-      nativeNotify(title, options.body, options.icon, id);
+      if (!nativeNotify(title, options.body, options.icon, id) && activeNotifs) {
+        activeNotifs.delete(id);
+      }
     }
     ShimNotification.prototype.close = function () {
       if (activeNotifs && this._id) activeNotifs.delete(this._id);
