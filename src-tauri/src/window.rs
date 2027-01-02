@@ -188,8 +188,9 @@ macro_rules! account_webview {
             // below): on Linux/webkit2gtk the
             // native webview never delivers a file drop into the page DOM (broken on Wayland;
             // on X11 the GTK drop is accepted — the "+" cursor shows — but it still never
-            // reaches WhatsApp Web), so relying on in-page HTML5 drop simply does not work
-            // there. The handler is what hands us the dropped paths via `WindowEvent::DragDrop`.
+            // reaches WhatsApp Web), and on macOS WKWebView does not reliably route dropped
+            // images into WhatsApp's attachment flow when the attach menu is closed (#163).
+            // The handler is what hands us the dropped paths via `WindowEvent::DragDrop`.
             // Belt-and-braces: cancel any `file://` navigation so a stray drop can never
             // navigate the window away and tear down the live WhatsApp session.
             .on_navigation(|url| url.scheme() != "file")
@@ -509,12 +510,10 @@ pub(crate) fn build_account_window(
         .icon(icon.clone())?;
     let builder = account_webview!(builder, app, label).visible(!start_hidden);
 
-    // macOS: WKWebView can deliver Finder drops directly to WhatsApp's own drop
-    // zone. Tauri's handler consumes them before the page sees a drag event, then
-    // our bridge has to locate WhatsApp's changing/localized attachment controls.
-    // A QUEUED ack only confirms receipt of bytes; that injection can still fail
-    // silently without ever opening the attachment preview. Let WebKit deliver
-    // the original drag events and File objects, as it does in Safari.
+    // macOS (issue #163): WKWebView does not reliably turn drops from Finder or
+    // the screenshot thumbnail into WhatsApp's attachment flow when the attach
+    // menu is closed. Keep Tauri's handler enabled and stream the drop through
+    // bridge.js like Linux, which opens the menu and injects the files itself.
     //
     // Windows (issue #31): WebView2 is Chromium and delivers OS file drops to the
     // page natively, so WhatsApp's own drop zone works exactly as in Chrome. With
@@ -524,7 +523,7 @@ pub(crate) fn build_account_window(
     // later, so nothing got registered and every drop was silently swallowed.
     // Let WebView2 handle drops; `register_drop_handler` stays wired but inert
     // here, and the `file://` navigation guard above still applies.
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(windows)]
     let builder = builder.disable_drag_drop_handler();
 
     let builder = apply_isolation(builder, account, app);
@@ -573,10 +572,10 @@ pub(crate) fn build_account_view(
         WebviewUrl::External("https://web.whatsapp.com/".parse().expect("valid url")),
     );
     let builder = account_webview!(builder, app, label);
-    // Windows/macOS let the engine deliver file drops to the page itself. On
-    // Linux the page never receives them, so Tauri's handler stays on and
+    // Windows lets WebView2 deliver file drops to the page itself. On Linux and
+    // macOS the page path is unreliable (#163), so Tauri's handler stays on and
     // `register_view_drop_handler` streams them into the visible account.
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(windows)]
     let builder = builder.disable_drag_drop_handler();
     #[cfg(windows)]
     let builder = {
@@ -607,7 +606,7 @@ pub(crate) fn build_account_view(
     #[cfg(not(windows))]
     {
         enable_webview_media(&view);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         register_view_drop_handler(app, &view);
     }
     crate::dlog::log("account view: native child created");
@@ -1084,10 +1083,10 @@ fn register_drop_handler(win: &WebviewWindow) {
     });
 }
 
-/// Single-window mode (Linux): each account's child webview gets its own drop
-/// target and worker. A drop is only streamed when this view is the account the
-/// user is looking at; a hidden account never receives one.
-#[cfg(target_os = "linux")]
+/// Single-window mode (Linux/macOS): each account's child webview gets its own
+/// drop target and worker. A drop is only streamed when this view is the account
+/// the user is looking at; a hidden account never receives one.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn register_view_drop_handler(app: &AppHandle, view: &tauri::Webview) {
     let drop_tx = spawn_drop_worker(view.clone());
     let app = app.clone();

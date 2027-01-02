@@ -888,7 +888,9 @@
   //    so Rust captures the drop (window.rs
   //    `register_drop_handler`) and STREAMS the file bytes here through
   //    `__whatrustDropFeed` as begin/chunk/end/commit messages keyed by a drop id.
-  //    macOS and Windows use native webview drops and do not enter this pipeline.
+  //    Windows uses native WebView2 drops and does not enter this pipeline.
+  //    macOS uses this pipeline too (issue #163); a native WKWebView drop that
+  //    still reaches the page is also intercepted below and routed here.
   //    Chunks arrive BATCHED ({op:"chunk", parts:[b64,b64,...]}) because a
   //    synchronous WebKit eval handler that decodes every chunk inline would freeze
   //    the page's main thread for the whole transfer. Base64 stanzas are queued raw
@@ -1420,5 +1422,34 @@
     window.addEventListener("paste", function (e) {
       if (drop.pasteNeedsNativeRead(e && e.clipboardData)) drop.pasteFromClipboard();
     }, true);
+
+    // Fallback for a native OS file drop that reaches the page instead of the
+    // Rust capture handler (macOS WKWebView, issue #163). Route the dropped
+    // Files through the same attach flow, which opens the attach menu even if
+    // it was closed. Windows leaves this to WhatsApp's own WebView2 drop zone;
+    // Linux drops are consumed by Tauri's handler before reaching the DOM.
+    drop.nativeFiles = function (list) {
+      var files = [];
+      for (var i = 0; i < list.length; i++) files.push(list[i]);
+      return files;
+    };
+    drop.onNativeDrop = function (e) {
+      if (window.__WHATRUST_WINDOWS__) return;
+      var dt = e && e.dataTransfer;
+      var list = dt && dt.files;
+      if (!list || !list.length) return;
+      var files = drop.nativeFiles(list);
+      if (!files.length) return;
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
+      drop.log("native drop: injecting " + files.length + " file(s)");
+      drop.runQueued(function () {
+        return drop.injectBatch(files).catch(function (err) {
+          drop.log("native drop inject error: " + err);
+          drop.attachFailed();
+        });
+      });
+    };
+    window.addEventListener("drop", drop.onNativeDrop, true);
   } catch (e) {}
 })();
