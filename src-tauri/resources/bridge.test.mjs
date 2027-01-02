@@ -1153,6 +1153,24 @@ async function testAttachMenuFoundByIconTitleInANonEnglishUi() {
   }
 }
 
+async function testNativeDomFileDropUsesAttachFlow() {
+  console.log("a native DOM file drop opens the attach menu and injects (#163)");
+  const h = makeHarness({ lazyInputs: true, svgIcons: true, menuDelayMs: 30 });
+  const file = new FakeFile([Buffer.from("pngbytes")], "screenshot.png", { type: "image/png" });
+  let prevented = false, stopped = false;
+  const event = {
+    dataTransfer: { files: [file] },
+    preventDefault() { prevented = true; },
+    stopPropagation() { stopped = true; },
+  };
+  for (const fn of h.listeners.drop || []) fn(event);
+  assert(prevented && stopped, "the bridge takes over the native drop");
+  const t0 = Date.now();
+  while (!h.mediaInput.batches.length && Date.now() - t0 < 2500) await sleep(10);
+  assert(h.mediaInput.batches.length === 1, "the dropped image reaches the media input");
+  assert(h.mediaInput.batches[0][0].name === "screenshot.png", "the dropped file keeps its name");
+}
+
 async function testBlankWindowProbeLogsStructuralFactsOnly() {
   console.log("blank-window probe logs structure, never text (#87)");
   const h = makeHarness();
@@ -1163,6 +1181,7 @@ async function testBlankWindowProbeLogsStructuralFactsOnly() {
 }
 
 const tests = [
+  testNativeDomFileDropUsesAttachFlow,
   testBlankWindowProbeLogsStructuralFactsOnly,
   testAttachMenuFoundByIconTitleInANonEnglishUi,
   testMenuEntryIsClickedAsSoonAsTheMenuRenders,
